@@ -246,6 +246,21 @@ export function buildFieldIndex(root: Element): FieldIndex {
     datasources.set(name, { name, label: attr(ds, 'caption') || name, columns });
   }
 
+  // A published data source keeps its captions on the column stubs inside each
+  // worksheet's <datasource-dependencies>, not on the data source itself. Those
+  // stubs name their data source, so they fill the gaps of that one only.
+  for (const block of descendants(root, 'datasource-dependencies')) {
+    const ds = datasources.get(attr(block, 'datasource') || '');
+    if (!ds) continue;
+    for (const col of childElements(block, 'column')) {
+      const meta = columnMeta(col, ds.name === PARAMETERS_DATASOURCE);
+      if (!meta) continue;
+      const known = ds.columns.get(meta.name);
+      if (!known) ds.columns.set(meta.name, meta);
+      else fillGaps(known, meta);
+    }
+  }
+
   const global = new Map<string, ColumnMeta>();
   for (const col of descendants(root, 'column')) {
     const meta = columnMeta(col, false);
@@ -345,14 +360,16 @@ export interface ResolvedField {
   tableCount: boolean;
 }
 
-const PSEUDO_FIELDS: Record<string, string> = {
-  ':Measure Names': 'Measure Names',
-  'Multiple Values': 'Measure Values',
-};
+// A Map, because column names come from the workbook: a column called
+// "constructor" must not find a property of Object.
+const PSEUDO_FIELDS = new Map<string, string>([
+  [':Measure Names', 'Measure Names'],
+  ['Multiple Values', 'Measure Values'],
+]);
 
 /** Measure Names / Measure Values placeholder, or null for a real field. */
 export function pseudoFieldLabel(column: string): string | null {
-  return PSEUDO_FIELDS[column] ?? null;
+  return PSEUDO_FIELDS.get(column) ?? null;
 }
 
 /**

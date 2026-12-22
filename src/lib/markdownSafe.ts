@@ -2,38 +2,47 @@
 // captions, formulas and SQL come from a file anyone can write, so none of it
 // may start a heading, list, quote, link or HTML tag, break out of a table cell
 // or a code fence, or forge a TODO marker the migration check would count.
-// Pure string functions, no imports: they run in the browser and in Node.
+// Pure string functions: they run in the browser and in Node.
+
+import { stripInvisible } from './textSafety';
 
 /** Control characters, including the line and paragraph separators. */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
-/** Zero-width and direction-changing characters can hide text from a reader. */
-const INVISIBLE = /[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 const LONE_SURROGATES = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 
 /** The start of the marker the migration check counts. Kept in step with layoutSkeleton. */
 const MARKER_HEAD = 'TODO(tableau-lineage:';
 
+/** ASCII letters compare without case. Written by hand so the text's own length and offsets never shift (toLowerCase can change them). */
+function sameAscii(text: string, at: number, head: string): boolean {
+  for (let k = 0; k < head.length; k++) {
+    let c = text.charCodeAt(at + k);
+    if (c >= 65 && c <= 90) c += 32;
+    if (c !== head.charCodeAt(k)) return false;
+  }
+  return true;
+}
+
 /** Workbook text must never be able to forge a marker. Done after every removal that could join pieces. */
 function defang(text: string): string {
   const head = MARKER_HEAD.toLowerCase();
+  if (text.length < head.length) return text;
   let out = '';
-  let i = 0;
-  const lower = text.toLowerCase();
-  for (;;) {
-    const at = lower.indexOf(head, i);
-    if (at < 0) break;
-    out += text.slice(i, at) + 'TODO (tableau-lineage:';
-    i = at + head.length;
+  let from = 0;
+  for (let at = 0; at <= text.length - head.length; at++) {
+    if (sameAscii(text, at, head)) {
+      out += text.slice(from, at) + 'TODO (tableau-lineage:';
+      at += head.length - 1;
+      from = at + 1;
+    }
   }
-  return out + text.slice(i);
+  return out + text.slice(from);
 }
 
 /** One line: bad surrogates replaced, controls turned into spaces, invisible characters dropped, spaces collapsed. */
 function oneLine(text: string): string {
-  return String(text)
-    .replace(LONE_SURROGATES, '\ufffd')
+  return stripInvisible(String(text).replace(LONE_SURROGATES, '\ufffd'))
     .replace(CONTROL, ' ')
-    .replace(INVISIBLE, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -72,13 +81,28 @@ export function mdCell(text: string, max: number = CELL_MAX): string {
 }
 
 /**
+ * A pipe in a table cell is written \| . Parsers disagree on what a backslash
+ * before that pipe means (an escaped backslash and a cell break, or an escaped
+ * pipe), so a pipe that follows a backslash is replaced by U+2223 instead.
+ */
+function escapePipes(t: string): string {
+  let out = '';
+  for (let i = 0; i < t.length; i++) {
+    const ch = t.charAt(i);
+    if (ch !== '|') out += ch;
+    else out += i > 0 && t.charAt(i - 1) === '\\' ? '\u2223' : '\\|';
+  }
+  return out;
+}
+
+/**
  * An inline code span. The backtick fence is longer than any backtick run in the
  * text, so the text cannot end the span early. Never empty. In a table cell pass
  * { table: true } so pipes are escaped.
  */
 export function mdCode(text: string, opts?: { table?: boolean }): string {
   let t = defang(oneLine(text));
-  if (opts?.table) t = t.split('|').join('\\|');
+  if (opts?.table) t = escapePipes(t);
   if (t === '') return '` `';
   let longest = 0;
   for (const run of t.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
@@ -94,12 +118,13 @@ export function mdCode(text: string, opts?: { table?: boolean }): string {
  * for code this tool generated itself.
  */
 export function mdFence(text: string, lang = '', opts?: { keepMarkers?: boolean }): string {
-  let t = String(text)
-    .replace(LONE_SURROGATES, '\ufffd')
-    .replace(/\r\n?|[\u0085\u2028\u2029]/g, '\n')
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, '')
-    .replace(INVISIBLE, '')
-    .replace(/\n+$/, '');
+  let t = stripInvisible(
+    String(text)
+      .replace(LONE_SURROGATES, '\ufffd')
+      .replace(/\r\n?|[\u0085\u2028\u2029]/g, '\n')
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, ''),
+  ).replace(/\n+$/, '');
+  // Last step after every removal above, so no removal can join the pieces of a marker afterwards.
   if (!opts?.keepMarkers) t = defang(t);
   let longest = 0;
   for (const run of t.match(/`+/g) ?? []) longest = Math.max(longest, run.length);

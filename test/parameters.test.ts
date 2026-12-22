@@ -75,3 +75,49 @@ describe('parameter domain and range in inline XML', () => {
     expect(p.allowed_values).toEqual([{ value: '"a"' }]);
   });
 });
+
+describe('parameters are not calculated fields, and keep their qualifier when a field shares the caption', () => {
+  const xml = fs.readFileSync(path.join(__dirname, 'fixtures', 'model-columns.twb'), 'utf8');
+  const result = extractFromXml(xml);
+  const field = (n: string) => {
+    const f = result.fields.find((x) => x.field_name === n);
+    if (!f) throw new Error(`no field ${n}`);
+    return f;
+  };
+
+  it('lists a parameter once, under parameters, and not as a calculation', () => {
+    expect(result.parameters.map((p) => p.name)).toEqual(['Region', 'Top N']);
+    expect(result.fields.map((f) => f.field_name).sort()).toEqual(['Double Amount', 'Is Region', 'Is Top']);
+    expect(result.stats.calculated_fields).toBe(3);
+  });
+
+  it('prints [Parameters].[caption] only when a field has the same caption', () => {
+    expect(field('Is Region').formula).toBe('[Parameters].[Region] = [Region]');
+    expect(field('Is Top').formula).toBe('[Double Amount] > [Top N]');
+  });
+
+  it('keeps fields and parameters apart in the dependency lists', () => {
+    expect(field('Is Region').parameter_dependencies).toEqual(['Region']);
+    expect(field('Is Region').ingredients).toEqual(['Region']);
+    expect(field('Is Top').parameter_dependencies).toEqual(['Top N']);
+    expect(field('Is Top').ingredients).toEqual(['Double Amount']);
+  });
+
+  it('returns a calculation with no caption without brackets, and matches it as an ingredient', () => {
+    expect(field('Double Amount').field_name).toBe('Double Amount');
+    expect(result.rawFields).not.toContain('Double Amount');
+    expect(result.rawFields).not.toContain('[Double Amount]');
+  });
+
+  it('counts the data sources of the workbook, not only those with a calculation, and not Parameters', () => {
+    const two = `<workbook><datasources>
+      <datasource name='Parameters'/>
+      <datasource name='a' caption='A'><column name='[x]' datatype='string'/></datasource>
+      <datasource name='b' caption='B'><column name='[Calc]' datatype='real'><calculation class='tableau' formula='1'/></column></datasource>
+    </datasources><worksheets><worksheet name='S'><table><view><datasources><datasource name='a'/></datasources></view></table></worksheet></worksheets></workbook>`;
+    const r = extractFromXml(two);
+    expect(r.stats.datasources).toBe(2);
+    expect(result.stats.datasources).toBe(1);
+  });
+});
+

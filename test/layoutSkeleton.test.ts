@@ -146,7 +146,7 @@ describe.each(FRAMEWORKS)('%s skeleton of the demo dashboard', (fw) => {
 describe('known lines of the demo dashboard', () => {
   it('streamlit: a sheet container, a multi-select and a slider', () => {
     const code = codeOf(demo, 'streamlit');
-    expect(code).toContain('with st.container(key="sheet-total-patients", height=96):');
+    expect(code).toContain('with st.container(key="sheet-total-patients", height=96, border=False):');
     expect(code).toContain('st.multiselect("cancer_type", options=[], key="filter-cancer-type")');
     expect(code).toContain(
       'st.slider("Survival Target (Months)", min_value=0, max_value=100, key="param-survival-target-months")',
@@ -192,8 +192,8 @@ describe('known lines of the demo dashboard', () => {
 
   it('streamlit: a 16 px gap becomes a spacer and an 8 px gap becomes nothing', () => {
     const code = codeOf(demo, 'streamlit');
-    expect(code).toContain('st.container(height=16)');
-    expect(code).not.toContain('st.container(height=8)');
+    expect(code).toContain('st.container(height=16, border=False)');
+    expect(code).not.toContain('st.container(height=8');
     expect(code).toContain('Gap of 16 px');
   });
 
@@ -266,8 +266,8 @@ describe('floating objects', () => {
   it('streamlit: puts it after the main layout with a note on what it sits over', () => {
     const code = codeOf(v, 'streamlit');
     expect(code).toContain('Streamlit cannot overlay objects');
-    expect(code).toContain(`${v.objects[2].slot} floats over ${v.objects[0].slot}`);
-    expect(code).toContain('left 10.00%, top 12.50%, width 20.00%, height 10.00%');
+    expect(code).toContain(`# ${v.objects[2].slot}: left 10.00%, top 12.50%, width 20.00%, height 10.00% of the canvas.`);
+    expect(code).toContain(`# It floats over ${v.objects[0].slot}.`);
     expect(code.indexOf('Streamlit cannot overlay')).toBeGreaterThan(code.indexOf(v.objects[1].slot));
     expect(markersOf(code).sort()).toEqual([...slots].sort());
   });
@@ -429,7 +429,7 @@ describe('controls', () => {
     ['list', 'st.radio("F", options=[], key="filter-f")', 'dcc.RadioItems(id="filter-f-input", options=[])', '<fieldset id="filter-f-input">', '<fieldset id="filter-f-input">'],
     ['slider', 'st.slider("F", min_value=0, max_value=100, key="filter-f")', 'dcc.Slider(id="filter-f-input", min=0, max=100)', '<input id="filter-f-input" type="range" min="0" max="100">', '<input id="filter-f-input" type="range" min={0} max={100} />'],
     ['range', 'st.slider("F", min_value=0, max_value=100, value=(0, 100), key="filter-f")', 'dcc.RangeSlider(id="filter-f-input", min=0, max=100)', '<input id="filter-f-input-max" type="range" min="0" max="100">', '<input id="filter-f-input-max" type="range" min={0} max={100} />'],
-    ['datetime', 'st.date_input("F", key="filter-f")', 'dcc.DatePickerRange(id="filter-f-input")', '<input id="filter-f-input" type="date">', '<input id="filter-f-input" type="date" />'],
+    ['datetime', 'st.date_input("F", value=[], key="filter-f")', 'dcc.DatePickerRange(id="filter-f-input")', '<input id="filter-f-input-max" type="date">', '<input id="filter-f-input-max" type="date" />'],
     ['type_in', 'st.text_input("F", key="filter-f")', 'dcc.Input(id="filter-f-input", type="text")', '<input id="filter-f-input" type="text">', '<input id="filter-f-input" type="text" />'],
     [null, 'st.selectbox("F", options=[], key="filter-f")', 'dcc.Dropdown(id="filter-f-input", options=[])', '<select id="filter-f-input"></select>', '<select id="filter-f-input" />'],
     ['somethingnew', 'st.selectbox("F", options=[], key="filter-f")', 'dcc.Dropdown(id="filter-f-input", options=[])', '<select id="filter-f-input"></select>', '<select id="filter-f-input" />'],
@@ -490,7 +490,7 @@ describe('other kinds of object', () => {
     expect(code).toContain('Exports the dashboard as pdf.');
     expect(code).toContain('Shows or hides 2 zones.');
     expect(code).toMatch(/Kind in the file: extension/);
-    expect(code).toMatch(/# TODO\(tableau-lineage:blank-spacer\)[^\n]*\n\s*st\.container\(key="blank-spacer"\)/);
+    expect(code).toMatch(/# TODO\(tableau-lineage:blank-spacer\)[^\n]*\n\s*st\.container\(key="blank-spacer", border=False\)/);
     expect(code).not.toContain('<img');
     expect(code).not.toContain('iframe');
     expect(markersOf(code)).toHaveLength(9);
@@ -635,14 +635,20 @@ env:
     const r = renderSkeleton('d', demo, 'streamlit', { platform: 'databricks-apps' });
     expect(r.files.map((f) => f.path)).toEqual(['app.py', 'app.yaml', 'requirements.txt']);
     expect(r.files[1].code).toBe(yamlStreamlit);
-    expect(r.files[2].code).toBe('streamlit\nplotly\npandas\ndatabricks-sql-connector\ndatabricks-sdk\n');
+    expect(r.files[2].code).toBe('streamlit\nplotly\npandas\ndatabricks-sql-connector[pyarrow]\ndatabricks-sdk\n');
     const app = r.files[0].code;
     expect(app).toMatch(/^import os\nimport streamlit as st$/m);
-    expect(app).toContain('from databricks import sql\nfrom databricks.sdk.core import Config\n\ncfg = Config()  # reads the app\'s own credentials from the environment\n');
+    expect(app).toContain('from databricks import sql\nfrom databricks.sdk.core import Config\n');
+    // Config() is built on the first query, not at import, so the layout renders without credentials.
+    expect(app).toContain("@lru_cache(maxsize=1)\ndef get_config():");
+    expect(app).toContain("return Config()  # reads the app's own credentials from the environment");
+    expect(app).not.toMatch(/^cfg = Config\(\)/m);
+    expect(app).toContain('    cfg = get_config()\n');
     // The SQL connector wants a bare host name, and cfg.host is a URL.
-    expect(app).toContain('SERVER_HOSTNAME = (cfg.host or "").removeprefix("https://").removeprefix("http://").rstrip("/")\n\n\ndef run_query(query: str):');
-    expect(app).toContain('server_hostname=SERVER_HOSTNAME,');
+    expect(app).toContain('server_hostname = (cfg.host or "").removeprefix("https://").removeprefix("http://").rstrip("/")');
+    expect(app).toContain('server_hostname=server_hostname,');
     expect(app).not.toContain('server_hostname=cfg.host');
+    expect(app).toContain('credentials_provider=lambda: cfg.authenticate,');
     expect(app).toContain('http_path=f"/sql/1.0/warehouses/{os.getenv(\'DATABRICKS_WAREHOUSE_ID\')}",');
     expect(app).toContain('return cursor.fetchall_arrow().to_pandas()');
     expect(app.indexOf('import streamlit as st')).toBeLessThan(app.indexOf('def run_query'));
@@ -977,6 +983,337 @@ describe('renderSkeleton with hints', () => {
       expect(() => runPython(code, ['-m', 'py_compile'])).not.toThrow();
       expect(markersOf(code).sort()).toEqual(v.objects.map((o) => o.slot).sort());
       expect(code).not.toContain('import os\n    ');
+    }
+  });
+});
+
+// ── Filter controls, aliases, Streamlit layout, sizes, safety ────────────────
+
+describe('filter hints', () => {
+  const filterVariant = (control: string | null): LayoutVariant =>
+    makeVariant(canvas, [box('Age', 0, 0, 300, 40, { kind: 'filter', control, field: 'Age' }), box('Chart', 0, 100, 300, 300)]);
+  const gen = (v: LayoutVariant, fw: SkeletonFramework, h: SlotHint): string =>
+    renderSkeleton('T', v, fw, { hints: new Map([[v.objects[0].slot, h]]) }).files[0].code;
+  const range: SlotHint = { filterKind: 'quantitative', rangeLow: '30', rangeHigh: '60' };
+
+  it('a quantitative slider filter is a two-ended control that starts at the saved range, in every framework', () => {
+    const v = filterVariant('slider');
+    expect(gen(v, 'streamlit', range)).toContain('st.slider("Age", min_value=30, max_value=60, value=(30, 60), key="filter-age")');
+    expect(gen(v, 'dash', range)).toContain('dcc.RangeSlider(id="filter-age-input", min=30, max=60, value=[30, 60]),');
+    const html = gen(v, 'html', range);
+    expect(html).toContain('<input id="filter-age-input-min" type="range" min="30" max="60" value="30">');
+    expect(html).toContain('<input id="filter-age-input-max" type="range" min="30" max="60" value="60">');
+    const react = gen(v, 'react', range);
+    expect(react).toContain('<input id="filter-age-input-min" type="range" min={30} max={60} defaultValue={30} />');
+    expect(react).toContain('<input id="filter-age-input-max" type="range" min={30} max={60} defaultValue={60} />');
+    for (const fw of FRAMEWORKS) expect(gen(v, fw, range)).toContain('Saved range of this filter in the workbook: 30 to 60.');
+  });
+
+  it('saved decimal bounds are written as decimals everywhere', () => {
+    const v = filterVariant('slider');
+    expect(gen(v, 'streamlit', { filterKind: 'quantitative', rangeLow: '0.5', rangeHigh: '9' })).toContain('min_value=0.5, max_value=9.0, value=(0.5, 9.0)');
+  });
+
+  it('bounds that are not stored keep placeholders and say so', () => {
+    const v = filterVariant('slider');
+    for (const h of [{ filterKind: 'quantitative' }, { filterKind: 'quantitative', rangeLow: '5' }, { filterKind: 'quantitative', rangeLow: '9', rangeHigh: '3' }]) {
+      const st = gen(v, 'streamlit', h);
+      expect(st).toContain('st.slider("Age", min_value=0, max_value=100, value=(0, 100), key="filter-age")');
+      expect(st).toContain('The bounds 0 to 100 are placeholders.');
+      expect(gen(v, 'dash', h)).toContain('dcc.RangeSlider(id="filter-age-input", min=0, max=100),');
+    }
+    expect(gen(v, 'html', { filterKind: 'quantitative' })).toContain('The file stores no range for this filter.');
+  });
+
+  it('a slider filter that is not quantitative, or has no hint, stays a single slider', () => {
+    const v = filterVariant('slider');
+    expect(gen(v, 'streamlit', { filterKind: 'categorical' })).toContain('st.slider("Age", min_value=0, max_value=100, key="filter-age")');
+    expect(renderSkeleton('T', v, 'streamlit').files[0].code).toContain('st.slider("Age", min_value=0, max_value=100, key="filter-age")');
+  });
+
+  it('saved members are the options and the default, with the saved selection in a comment', () => {
+    const v = filterVariant('checkdropdown');
+    const h: SlotHint = { filterKind: 'categorical', members: ['East', 'West'] };
+    expect(gen(v, 'streamlit', h)).toContain('st.multiselect("Age", options=["East", "West"], default=["East", "West"], key="filter-age")');
+    expect(gen(v, 'dash', h)).toContain('dcc.Dropdown(id="filter-age-input", options=["East", "West"], value=["East", "West"], multi=True),');
+    expect(gen(v, 'html', h)).toContain('<option value="East" selected>East</option>');
+    expect(gen(v, 'react', h)).toContain('defaultValue={["East", "West"]}');
+    for (const fw of FRAMEWORKS) expect(gen(v, fw, h)).toContain('Saved selection in the workbook: only "East", "West".');
+  });
+
+  it('excluded members are named in a comment and set no default', () => {
+    const v = filterVariant('checkdropdown');
+    const h: SlotHint = { filterKind: 'categorical', members: ['East'], excludeMembers: true };
+    for (const fw of FRAMEWORKS) {
+      const code = gen(v, fw, h);
+      expect(code).toContain('Saved selection in the workbook: all values except "East".');
+      expect(code).not.toContain('default=["East"]');
+      expect(code).not.toContain('selected>East');
+    }
+    expect(gen(v, 'streamlit', h)).toContain('options=[], key="filter-age"');
+  });
+
+  it('a single-select filter takes a lone saved member as its value', () => {
+    const v = filterVariant('dropdown');
+    expect(gen(v, 'streamlit', { members: ['East'] })).toContain('st.selectbox("Age", options=["East"], index=0, key="filter-age")');
+    expect(gen(v, 'dash', { members: ['East'] })).toContain('dcc.Dropdown(id="filter-age-input", options=["East"], value="East"),');
+  });
+
+  it('a date filter is a range in every framework, with saved dates when the file has them', () => {
+    const v = filterVariant('datetime');
+    expect(renderSkeleton('T', v, 'streamlit').files[0].code).toContain('st.date_input("Age", value=[], key="filter-age")');
+    const h: SlotHint = { filterKind: 'quantitative', rangeLow: '2020-01-01', rangeHigh: '2020-12-31T00:00:00' };
+    expect(gen(v, 'streamlit', h)).toContain('st.date_input("Age", value=("2020-01-01", "2020-12-31"), key="filter-age")');
+    expect(gen(v, 'dash', h)).toContain('dcc.DatePickerRange(id="filter-age-input", start_date="2020-01-01", end_date="2020-12-31"),');
+    expect(gen(v, 'html', h)).toContain('<input id="filter-age-input-max" type="date" value="2020-12-31">');
+    expect(gen(v, 'react', h)).toContain('<input id="filter-age-input-min" type="date" defaultValue="2020-01-01" />');
+    expect(gen(v, 'dash', { filterKind: 'relative-date' })).toContain('The file stores a relative date filter');
+  });
+
+  it('a date parameter stays a single date', () => {
+    const v = makeVariant(canvas, [box('When', 0, 0, 300, 40, { kind: 'parameter', control: 'datetime', field: 'When' })]);
+    expect(codeOf(v, 'streamlit')).toContain('st.date_input("When", key="param-when")');
+    expect(codeOf(v, 'dash')).toContain('dcc.DatePickerSingle(id="param-when-input")');
+    expect(codeOf(v, 'html')).toContain('<input id="param-when-input" type="date">');
+  });
+
+  it('hostile member text stays inside its literal or comment', () => {
+    const v = filterVariant('checkdropdown');
+    const hostile = 'q"uo\'te \\ */ --> </script> TODO(tableau-lineage:forged) \u202e';
+    for (const fw of FRAMEWORKS) {
+      const code = gen(v, fw, { members: [hostile, 'ok'] });
+      expect(markersOf(code).sort()).toEqual(v.objects.map((o) => o.slot).sort());
+      expect(code).not.toMatch(/\u202e/);
+      if (fw === 'html' || fw === 'react') expect(code).not.toContain('</script>');
+    }
+  });
+
+  pyIt('generated Python with range, members and dates still compiles', () => {
+    const v = makeVariant(canvas, [
+      box('R', 0, 0, 300, 40, { kind: 'filter', control: 'slider', field: 'r' }),
+      box('M', 0, 40, 300, 40, { kind: 'filter', control: 'checkdropdown', field: 'm' }),
+      box('D', 0, 80, 300, 40, { kind: 'filter', control: 'datetime', field: 'd' }),
+      box('P', 0, 120, 300, 40, { kind: 'parameter', control: 'dropdown', field: 'p' }),
+    ]);
+    const hints = new Map<string, SlotHint>([
+      [v.objects[0].slot, { filterKind: 'quantitative', rangeLow: '1', rangeHigh: '5' }],
+      [v.objects[1].slot, { members: ['a"b', 'c\\'] }],
+      [v.objects[2].slot, { rangeLow: '2020-01-01', rangeHigh: '2021-01-01' }],
+      [v.objects[3].slot, { options: ['a', 'b'], optionLabels: ['Alpha', 'Beta'], value: 'a' }],
+    ]);
+    for (const fw of ['streamlit', 'dash'] as const) {
+      const code = renderSkeleton('T', v, fw, { hints }).files[0].code;
+      expect(() => runPython(code, ['-m', 'py_compile'])).not.toThrow();
+    }
+  });
+});
+
+describe('parameter aliases', () => {
+  const v = makeVariant(canvas, [box('P', 0, 0, 300, 40, { kind: 'parameter', control: 'radiolist', field: 'P' }), box('Q', 0, 50, 300, 40, { kind: 'parameter', control: 'dropdown', field: 'Q' })]);
+  const hint: SlotHint = { options: ['a', 'b'], optionLabels: ['Alpha', 'Beta'], value: 'b' };
+  const gen = (fw: SkeletonFramework): string => renderSkeleton('T', v, fw, { hints: new Map([[v.objects[0].slot, hint], [v.objects[1].slot, hint]]) }).files[0].code;
+
+  it('are the visible text, and the stored value stays the value', () => {
+    expect(gen('streamlit')).toContain('st.radio("P", options=["a", "b"], format_func={"a": "Alpha", "b": "Beta"}.get, index=1, key="param-p")');
+    expect(gen('dash')).toContain('dcc.RadioItems(id="param-p-input", options=[{"label": "Alpha", "value": "a"}, {"label": "Beta", "value": "b"}], value="b"),');
+    expect(gen('html')).toContain('<option value="b" selected>Beta</option>');
+    expect(gen('html')).toContain('value="a"> Alpha</label>');
+    expect(gen('react')).toContain('<option value={"a"}>{"Alpha"}</option>');
+  });
+
+  it('are ignored when they do not match the options one to one or equal the values', () => {
+    const code = renderSkeleton('T', v, 'streamlit', { hints: new Map([[v.objects[0].slot, { ...hint, optionLabels: ['Alpha'] }], [v.objects[1].slot, { ...hint, optionLabels: ['a', 'b'] }]]) }).files[0].code;
+    expect(code).not.toContain('format_func');
+  });
+});
+
+describe('Streamlit layout', () => {
+  const demo2 = demoDashboard();
+  it('holds the page to the canvas width, with no border on any container', () => {
+    const code = codeOf(demo2, 'streamlit');
+    expect(code).toContain('with st.container(width=1000, border=False):');
+    for (const line of code.split('\n')) {
+      if (/st\.container\(/.test(line) && !line.trim().startsWith('#')) expect(line, line).toContain('border=False');
+    }
+    expect(code).not.toMatch(/st\.container\([^)]*height=\d+\)(?!, border)/);
+  });
+
+  it('does not cap the width of a layout that is not fixed size', () => {
+    const v = makeVariant(makeCanvas(null, null, 'automatic'), [box('A', 0, 0, 50000, 100000), box('B', 50000, 0, 50000, 100000)]);
+    const r = renderSkeleton('T', v, 'streamlit');
+    expect(r.files[0].code).not.toContain('st.container(width=');
+    expect(r.notes.some((n) => n.includes('as wide as the canvas'))).toBe(false);
+  });
+
+  it('says what Streamlit keeps and what it does not', () => {
+    const r = renderSkeleton('T', demo2, 'streamlit');
+    expect(r.notes).toContain(
+      'Streamlit keeps the order, the proportions and the sheet heights of this layout, but not pixel positions. Row heights, gaps and widths can differ from the Tableau dashboard.',
+    );
+    expect(renderSkeleton('T', demo2, 'dash').notes.join(' ')).not.toContain('pixel positions');
+  });
+
+  pyIt('the layout with the page width, spacers and floats compiles', () => {
+    expect(() => runPython(codeOf(demo2, 'streamlit'), ['-m', 'py_compile'])).not.toThrow();
+  });
+});
+
+describe('floating object comments', () => {
+  const longTitle = 'A long dashboard title that is an ordinary sentence about the quarterly sales overview of every region';
+  const v = makeVariant(canvas, [
+    box(longTitle, 0, 0, 1000, 700, { kind: 'title', text: longTitle }),
+    box('Go to details', 700, 20, 200, 48, { kind: 'button', floating: true }),
+  ]);
+  it('keep every number on a line of their own, and a clipped line ends in "..."', () => {
+    const code = codeOf(v, 'streamlit');
+    expect(code).toContain('left 70.00%, top 2.50%, width 20.00%, height 6.00% of the canvas.');
+    const floatLines = code.split('\n').filter((l) => l.includes('floats over') || l.includes('button-go-to-details:'));
+    expect(floatLines.length).toBe(2);
+    for (const l of floatLines) expect(l.length).toBeLessThanOrEqual(122);
+  });
+
+  it('safeComment marks a clip', () => {
+    const c = safeComment('word '.repeat(60));
+    expect(c.length).toBeLessThanOrEqual(120);
+    expect(c.endsWith('...')).toBe(true);
+    expect(safeComment('short')).toBe('short');
+  });
+});
+
+describe('deep nesting', () => {
+  // Each level takes a strip off the left, then a strip off the top, so columns nest inside rows inside columns.
+  const deep = (levels: number): LayoutVariant => {
+    const W = 4000;
+    const step = 60;
+    const specs: ObjectSpec[] = [];
+    let x = 0;
+    let y = 0;
+    let w = W;
+    let h = W;
+    for (let i = 0; i < levels; i++) {
+      if (i % 2 === 0) {
+        specs.push(box('S' + i, x, y, step, h));
+        x += step;
+        w -= step;
+      } else {
+        specs.push(box('S' + i, x, y, w, step));
+        y += step;
+        h -= step;
+      }
+    }
+    specs.push(box('Last', x, y, w, h));
+    return makeVariant(makeCanvas(W, W), specs);
+  };
+
+  it('is deeper than Python allows before it is flattened (precondition)', () => {
+    expect(buildFlow(deep(50)).columnDepth).toBeGreaterThan(20);
+  });
+
+  it('streamlit flattens the inner columns in reading order, keeps every object and says so', () => {
+    const v = deep(50);
+    const r = renderSkeleton('T', v, 'streamlit');
+    const code = r.files[0].code;
+    expect(code).toContain('# Nesting is flattened here');
+    expect(markersOf(code).sort()).toEqual(v.objects.map((o) => o.slot).sort());
+    expect(r.notes.some((n) => n.includes('written one after the other in reading order'))).toBe(true);
+    const maxIndent = Math.max(...code.split('\n').map((l) => (l.length - l.trimStart().length) / 4));
+    expect(maxIndent).toBeLessThanOrEqual(17);
+  });
+
+  it('a shallow layout is not flattened', () => {
+    expect(codeOf(deep(6), 'streamlit')).not.toContain('flattened');
+  });
+
+  pyIt('compiles in streamlit and dash', () => {
+    for (const fw of ['streamlit', 'dash'] as const) {
+      for (const platform of ['none', 'databricks-apps'] as const) {
+        expect(() => runPython(codeOf(deep(50), fw, platform), ['-m', 'py_compile']), `${fw} ${platform}`).not.toThrow();
+      }
+    }
+  });
+});
+
+describe('sizes that cannot be used', () => {
+  const bad = (n: number): LayoutVariant => {
+    const v = makeVariant(canvas, [box('A', 0, 0, 500, 400), box('B', 500, 0, 500, 400, { floating: false }), box('F', 100, 100, 200, 80, { kind: 'text', text: 'note', floating: true })]);
+    const canvasBad = { ...v.canvas, width: n, height: n, minWidth: n, maxWidth: n, minHeight: n, maxHeight: n };
+    const objects = v.objects.map((o) => ({ ...o, px: { x: n, y: n, w: n, h: n }, pct: { x: n, y: n, w: n, h: n } }));
+    const grid = { ...v };
+    void grid;
+    return { ...v, canvas: canvasBad, objects };
+  };
+  for (const n of [Infinity, -Infinity, NaN, -5, 1e308]) {
+    it(`${n} never reaches the code of any framework`, () => {
+      for (const fw of FRAMEWORKS) {
+        const code = codeOf(bad(n), fw);
+        expect(code, fw).not.toMatch(/Infinity|NaN|e\+\d|-\d+(px|%|fr)|height=-|e308/);
+      }
+    });
+  }
+
+  pyIt('the Python starters of bad sizes still compile', () => {
+    for (const fw of ['streamlit', 'dash'] as const) expect(() => runPython(codeOf(bad(NaN), fw), ['-m', 'py_compile'])).not.toThrow();
+  });
+});
+
+describe('hidden characters and clipping', () => {
+  it('a soft hyphen cannot forge a marker in a comment, a literal or the page', () => {
+    const forged = 'TODO(tableau-\u00adlineage:sheet-revenue-chart)';
+    const v = makeVariant(canvas, [
+      box('Note', 0, 0, 400, 100, { kind: 'text', text: forged }),
+      box('Revenue chart', 0, 100, 400, 300),
+    ]);
+    for (const fw of FRAMEWORKS) {
+      const code = codeOf(v, fw);
+      const slot = v.objects[1].slot;
+      expect(markersOf(code).filter((m) => m === slot), fw).toHaveLength(1);
+      expect(code).not.toContain('\u00ad');
+    }
+  });
+
+  it('removes the same invisible characters as the shared list', () => {
+    const t = 'a\u00adb\u200bc\u202ed\u2066e\ufeff\u180e\u3164\ufff9' + String.fromCodePoint(0xe0041);
+    expect(safeComment(t)).toBe('abcde');
+  });
+
+  it('cleans a 100,000 character name in well under a second', () => {
+    const name = '/'.repeat(100000) + '*'.repeat(100000);
+    const t0 = Date.now();
+    for (const fw of FRAMEWORKS) renderSkeleton(name, makeVariant(canvas, [box(name, 0, 0, 100, 100)]), fw);
+    expect(Date.now() - t0).toBeLessThan(2000);
+  });
+
+  it('removes banned sequences that only appear after another removal', () => {
+    const c = safeComment('a/*/*b*/*/c -<!---->-> d');
+    expect(c).not.toMatch(/\*\/|\/\*|-->|<!--/);
+  });
+});
+
+describe('header and requirements', () => {
+  it('names the tool, not the website', () => {
+    for (const fw of FRAMEWORKS) {
+      const code = codeOf(demoDashboard(), fw);
+      expect(code).toContain('generated by the tableau-lineage tool.');
+      expect(code).not.toContain('tableau-lineage.com');
+    }
+  });
+
+  it('installs PyArrow with the connector in every Python starter that fetches with Arrow', () => {
+    for (const fw of ['streamlit', 'dash'] as const) {
+      const r = renderSkeleton('T', demoDashboard(), fw, { platform: 'databricks-apps' });
+      const req = r.files.find((f) => f.path === 'requirements.txt');
+      expect(req?.code).toContain('databricks-sql-connector[pyarrow]\n');
+      expect(r.files[0].code).toContain('fetchall_arrow().to_pandas()');
+    }
+  });
+
+  it('builds the Databricks config on the first query, not on import', () => {
+    for (const fw of ['streamlit', 'dash'] as const) {
+      const code = codeOf(demoDashboard(), fw, 'databricks-apps');
+      expect(code).not.toMatch(/^cfg = Config\(\)/m);
+      expect(code.indexOf('def get_config')).toBeGreaterThan(-1);
+      expect(code.indexOf('Config()')).toBeGreaterThan(code.indexOf('def get_config'));
+      expect(code).toContain('http_path=f"/sql/1.0/warehouses/{os.getenv(\'DATABRICKS_WAREHOUSE_ID\')}",');
     }
   });
 });

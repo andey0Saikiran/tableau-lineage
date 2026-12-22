@@ -17,11 +17,13 @@ import {
   parseRoot,
   plainText,
   resolveField,
+  splitBracketGroups,
 } from './xmlHelpers';
 import type { FieldIndex } from './xmlHelpers';
 import { finishVariant } from './layoutCore';
 import type { RawLayoutContainer, RawLayoutObject } from './layoutCore';
 import { LAYOUT_UNITS } from './layoutTypes';
+import { stripInvisible } from './textSafety';
 import type {
   ButtonInfo,
   CanvasSize,
@@ -33,6 +35,7 @@ import type {
   LegendType,
   SizingMode,
   StoryPoint,
+  ToggleTarget,
   UnitRect,
   WorkbookLayout,
   WorkbookThumbnail,
@@ -45,16 +48,31 @@ export { TableauExtractionError };
 const MAX_ZONES = 3000;
 const MAX_DEPTH = 40;
 const MAX_STYLE_PAIRS = 24;
-const MAX_TEXT = 2000;
+const MAX_TEXT = 5000;
 const MAX_LABEL = 60;
+const MAX_NAME = 80;
+const MAX_INSERTS = 40;
+const MAX_INSERT_CHARS = 400;
+const MAX_TOGGLE_SLOTS = 20;
+const MAX_NUMBER = 1e7;
+const MAX_THUMBNAIL_SIDE = 4000;
 const MAX_SHORT = 500;
 const MAX_STORY_POINTS = 200;
 const MAX_DEVICE_LAYOUTS = 20;
 const MAX_TOGGLES = 50;
 const MAX_THUMBNAIL_CHARS = 2_000_000;
-const PNG_BASE64_START = 'iVBORw0KGgo';
 
 const clip = (s: string, n: number): string => (s.length > n ? s.slice(0, n) : s);
+
+/**
+ * A size or position from the file. A value that is not a finite number, is
+ * negative, or is far larger than any real canvas counts as missing, so it can
+ * never turn into Infinity or NaN further down.
+ */
+function sizeNum(el: Element, name: string): number | null {
+  const n = attrNum(el, name);
+  return n != null && n >= 0 && n <= MAX_NUMBER ? n : null;
+}
 
 // ── Control labels ───────────────────────────────────────────────────────────
 
@@ -104,10 +122,10 @@ function readCanvas(sizeEl: Element | null): CanvasSize {
       height: null,
     };
   }
-  const minWidth = attrNum(sizeEl, 'minwidth');
-  const minHeight = attrNum(sizeEl, 'minheight');
-  const maxWidth = attrNum(sizeEl, 'maxwidth');
-  const maxHeight = attrNum(sizeEl, 'maxheight');
+  const minWidth = sizeNum(sizeEl, 'minwidth');
+  const minHeight = sizeNum(sizeEl, 'minheight');
+  const maxWidth = sizeNum(sizeEl, 'maxwidth');
+  const maxHeight = sizeNum(sizeEl, 'maxheight');
   const declared = attr(sizeEl, 'sizing-mode');
   const any = [minWidth, minHeight, maxWidth, maxHeight].some((n) => n != null);
   const all = [minWidth, minHeight, maxWidth, maxHeight].every((n) => n != null);
@@ -118,7 +136,7 @@ function readCanvas(sizeEl: Element | null): CanvasSize {
   else sizing = 'automatic';
   return {
     sizing,
-    declaredSizing: declared,
+    declaredSizing: declared != null ? clip(declared, MAX_NAME) : null,
     minWidth,
     minHeight,
     maxWidth,
@@ -200,7 +218,8 @@ interface DashCtx {
   dashEl: Element;
   sheetNames: Set<string>;
   index: FieldIndex;
-  windows: WindowInfo[];
+  /** Window by lower-case uuid, first one wins. */
+  windowByUuid: Map<string, WindowInfo>;
   /** Zone id -> controlling field caption, for this dashboard. */
   visibility: Map<string, string>;
   /** Sheet name -> zoom type this dashboard's window gives it. */
@@ -247,7 +266,8 @@ const SIMPLE_KINDS: Record<string, ZoneKind> = {
 };
 
 function rawTypeOf(zone: Element): string | null {
-  return attr(zone, 'type-v2') ?? attr(zone, 'type');
+  const raw = attr(zone, 'type-v2') ?? attr(zone, 'type');
+  return raw != null ? clip(raw, MAX_NAME) : null;
 }
 
 /** Horizontal when every child spans almost the container's full height, else vertical. */
@@ -323,19 +343,83 @@ function formattedText(el: Element | null): string {
   const joined = childElements(ft, 'run')
     .map((r) => r.textContent ?? '')
     .join('');
-  return joined.replace(/\u00c6\r?\n/g, '\n');
+  return stripInvisible(joined.replace(/\u00c6\r?\n/g, '\n'));
 }
 
-function dashboardTitleText(dashEl: Element, fallback: string): string {
+interface InsertedText {
+  text: string;
+  inserts: string[];
+}
+
+/**
+ * Text objects and titles hold inserts written as <[data source].[field]>. The
+ * file stores the internal ids; each one is replaced by the field or parameter
+ * caption and stays visibly an insert, <Region>. Anything else between angle
+ * brackets (<Page Name>) is left as written. The scan only looks for "<[" and
+ * reads a short window after it, so the work is linear in the text.
+ */
+function resolveInserts(text: string, index: FieldIndex): InsertedText {
+  if (text.indexOf('<[') < 0) return { text, inserts: [] };
+  const inserts: string[] = [];
+  let out = '';
+  let at = 0;
+  let from = 0;
+  while (true) {
+    const open = text.indexOf('<[', from);
+    if (open < 0) break;
+    const stop = Math.min(text.length, open + MAX_INSERT_CHARS);
+    const close = text.indexOf(']>', open + 2);
+    if (close < 0 || close + 2 > stop) {
+      from = open + 2;
+      continue;
+    }
+    const ref = text.slice(open + 1, close + 1);
+    if (splitBracketGroups(ref).length === 0) {
+      from = open + 2;
+      continue;
+    }
+    const caption = clip(resolveField(parseFieldRef(ref), index).field, MAX_LABEL);
+    out += text.slice(at, open) + '<' + caption + '>';
+    if (!inserts.includes(caption) && inserts.length < MAX_INSERTS) inserts.push(caption);
+    at = close + 2;
+    from = at;
+  }
+  return { text: out + text.slice(at), inserts };
+}
+
+/** Put the (possibly cut) text and its cut markers on a raw object. */
+function setText(o: RawLayoutObject, full: InsertedText): void {
+  o.text = clip(full.text, MAX_TEXT);
+  if (full.text.length > MAX_TEXT) {
+    o.textCutAt = MAX_TEXT;
+    o.textLength = full.text.length;
+  }
+  if (full.inserts.length > 0) o.textInserts = full.inserts;
+}
+
+function dashboardTitleText(dashEl: Element, fallback: string, index: FieldIndex): InsertedText {
   const lo = firstChild(dashEl, 'layout-options');
   const title = lo ? firstChild(lo, 'title') : null;
   const text = formattedText(title);
-  return clip(text.trim() === '' ? fallback : text, MAX_TEXT);
+  return resolveInserts(text.trim() === '' ? fallback : text, index);
 }
 
 function lastPathPart(s: string): string {
   const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
   return i >= 0 ? s.slice(i + 1) : s;
+}
+
+/**
+ * The text right after `key` up to `stop`, read inside a short window. Button
+ * text comes from the file, so no pattern is run over all of it.
+ */
+function between(text: string, key: string, stop: string, window: number): string | null {
+  const i = text.indexOf(key);
+  if (i < 0) return null;
+  const start = i + key.length;
+  const part = text.slice(start, start + window);
+  const j = part.indexOf(stop);
+  return j < 0 ? null : part.slice(0, j);
 }
 
 function buttonInfo(zone: Element, ctx: DashCtx): ButtonInfo | null {
@@ -349,24 +433,35 @@ function buttonInfo(zone: Element, ctx: DashCtx): ButtonInfo | null {
   const info: ButtonInfo = { action: null, target: null, caption: null, tooltip: null, image: null, toggles: [] };
   if (actionAttr.includes('goto-sheet')) {
     info.action = 'navigate';
-    const m = /window-id="?(\{[^}"]*\})/.exec(actionAttr);
-    if (m) {
-      const uuid = m[1].toLowerCase();
-      const w = ctx.windows.find((x) => x.uuid === uuid);
-      info.target = w && w.name ? clip(w.name, MAX_SHORT) : null;
+    let id = between(actionAttr, 'window-id=', '}', 80);
+    if (id != null) {
+      if (id.startsWith('"')) id = id.slice(1);
+      if (id.startsWith('{') && id.indexOf('"') < 0) {
+        const uuid = (id + '}').toLowerCase();
+        const w = ctx.windowByUuid.get(uuid);
+        info.target = w && w.name ? clip(w.name, MAX_SHORT) : null;
+      }
     }
   } else if (metadata === 'pdf' || metadata === 'image' || metadata === 'powerpoint' || exportEl) {
     info.action = 'export';
     if (metadata === 'pdf' || metadata === 'image' || metadata === 'powerpoint') info.target = metadata;
     else {
-      const m = /dashboard-button-export-type="?([a-z]+)/.exec(exportEl?.textContent ?? '');
-      info.target = m ? m[1] : null;
+      const raw = clip(exportEl?.textContent ?? '', 4000);
+      const key = 'dashboard-button-export-type=';
+      const k = raw.indexOf(key);
+      if (k >= 0) {
+        let i = k + key.length;
+        if (raw[i] === '"') i++;
+        let n = i;
+        while (n < raw.length && n - i < 40 && raw[n] >= 'a' && raw[n] <= 'z') n++;
+        info.target = n > i ? raw.slice(i, n) : null;
+      }
     }
   } else if (toggleEl) {
     info.action = 'toggle';
-    const m = /zone-ids=\[([^\]]*)\]/.exec(toggleEl.textContent ?? '');
-    if (m) {
-      info.toggles = m[1]
+    const list = between(clip(toggleEl.textContent ?? '', 20000), 'zone-ids=[', ']', 4000);
+    if (list != null) {
+      info.toggles = list
         .split(/[\s,]+/)
         .filter((s) => s !== '')
         .slice(0, MAX_TOGGLES)
@@ -376,7 +471,7 @@ function buttonInfo(zone: Element, ctx: DashCtx): ButtonInfo | null {
   const state = firstChild(btn, 'button-visual-state');
   if (state) {
     const text = (tag: string): string | null => {
-      const t = plainText(firstChild(state, tag));
+      const t = stripInvisible(plainText(firstChild(state, tag)));
       return t === '' ? null : clip(t, MAX_SHORT);
     };
     info.caption = text('caption');
@@ -404,7 +499,7 @@ function buildVariant(sizeEl: Element | null, zonesEl: Element | null, ctx: Dash
   let scaleX = 1;
   let scaleY = 1;
   if (inPixels) {
-    const num = (z: Element, n: string): number => attrNum(z, n) ?? 0;
+    const num = (z: Element, n: string): number => sizeNum(z, n) ?? 0;
     const maxX = Math.max(0, ...topZones.map((z) => num(z, 'x') + Math.max(0, num(z, 'w'))));
     const maxY = Math.max(0, ...topZones.map((z) => num(z, 'y') + Math.max(0, num(z, 'h'))));
     const cw = canvas.width ?? maxX;
@@ -414,10 +509,10 @@ function buildVariant(sizeEl: Element | null, zonesEl: Element | null, ctx: Dash
     warnings.push('This file stores zone boxes in pixels (is-pixels). They were converted to proportions.');
   }
   const rectOf = (z: Element): UnitRect => ({
-    x: Math.round((attrNum(z, 'x') ?? 0) * scaleX),
-    y: Math.round((attrNum(z, 'y') ?? 0) * scaleY),
-    w: Math.round(Math.max(0, attrNum(z, 'w') ?? 0) * scaleX),
-    h: Math.round(Math.max(0, attrNum(z, 'h') ?? 0) * scaleY),
+    x: Math.round((sizeNum(z, 'x') ?? 0) * scaleX),
+    y: Math.round((sizeNum(z, 'y') ?? 0) * scaleY),
+    w: Math.round((sizeNum(z, 'w') ?? 0) * scaleX),
+    h: Math.round((sizeNum(z, 'h') ?? 0) * scaleY),
   });
 
   // The tiled root: the first top-level container that covers the whole canvas.
@@ -485,7 +580,7 @@ function buildVariant(sizeEl: Element | null, zonesEl: Element | null, ctx: Dash
     const rect = rectOf(z);
     const rawId = attr(z, 'id');
     const hidden = parentHidden || attrBool(z, 'hidden-by-user') === true || attrBool(z, 'hidden') === true;
-    const fixedSize = attrBool(z, 'is-fixed') === true ? attrNum(z, 'fixed-size') : null;
+    const fixedSize = attrBool(z, 'is-fixed') === true ? sizeNum(z, 'fixed-size') : null;
     const style = readStyle(z);
     const visibleWhen = rawId != null ? ctx.visibility.get(rawId) ?? null : null;
     const parentId = parent ? idOf.get(parent) ?? null : null;
@@ -532,7 +627,48 @@ function buildVariant(sizeEl: Element | null, zonesEl: Element | null, ctx: Dash
     if (n && i !== rootIdx) tree.push(n);
   });
 
-  return finishVariant(canvas, tree, objects, containers, warnings);
+  const variant = finishVariant(canvas, tree, objects, containers, warnings);
+  resolveToggleTargets(variant, containers);
+  return variant;
+}
+
+/** Say what each zone id on a show/hide button points at: the slots inside it, or that it is gone. */
+function resolveToggleTargets(variant: LayoutVariant, containers: RawLayoutContainer[]): void {
+  if (!variant.objects.some((o) => o.button != null && o.button.toggles.length > 0)) return;
+  const slotById = new Map<string, string>();
+  for (const o of variant.objects) slotById.set(o.id, o.slot);
+  const containerById = new Map<string, RawLayoutContainer>();
+  for (const c of containers) containerById.set(c.id, c);
+  const inside = (id: string): { slots: string[]; cut: boolean } => {
+    const slots: string[] = [];
+    let cut = false;
+    const seen = new Set<string>();
+    const stack = [id];
+    while (stack.length > 0) {
+      const cur = stack.pop() as string;
+      if (seen.has(cur)) continue;
+      seen.add(cur);
+      const slot = slotById.get(cur);
+      if (slot != null) {
+        if (slots.length < MAX_TOGGLE_SLOTS) slots.push(slot);
+        else cut = true;
+        continue;
+      }
+      const c = containerById.get(cur);
+      if (c) for (let i = c.childIds.length - 1; i >= 0; i--) stack.push(c.childIds[i]);
+    }
+    return { slots, cut };
+  };
+  for (const o of variant.objects) {
+    if (!o.button || o.button.toggles.length === 0) continue;
+    o.button.toggleTargets = o.button.toggles.map((zoneId): ToggleTarget => {
+      if (!slotById.has(zoneId) && !containerById.has(zoneId)) return { zoneId, found: false, slots: [] };
+      const r = inside(zoneId);
+      const t: ToggleTarget = { zoneId, found: true, slots: r.slots };
+      if (r.cut) t.slotsCut = true;
+      return t;
+    });
+  }
 }
 
 function objectFor(
@@ -590,7 +726,8 @@ function objectFor(
       o.sheet = n;
       o.showTitle = attrBool(z, 'show-title');
       o.showCaption = attrBool(z, 'show-caption');
-      o.fit = ctx.fit.get(name ?? '') ?? null;
+      const fitType = ctx.fit.get(name ?? '');
+      o.fit = fitType != null ? clip(fitType, MAX_NAME) : null;
       break;
     }
     case 'filter':
@@ -600,8 +737,8 @@ function objectFor(
       o.field = resolved(param);
       o.label = o.field ?? clip(name ?? '', MAX_SHORT);
       o.sheet = kind === 'filter' && name != null ? clip(name, MAX_SHORT) : null;
-      o.control = mode;
-      o.controlLabel = controlLabel(kind, mode);
+      o.control = mode != null ? clip(mode, MAX_NAME) : null;
+      o.controlLabel = controlLabel(kind, o.control);
       o.options = readOptions(z);
       break;
     }
@@ -621,15 +758,16 @@ function objectFor(
       o.label = clip(name ?? '', MAX_SHORT);
       break;
     case 'title': {
-      const text = dashboardTitleText(ctx.dashEl, ctx.dashName);
-      o.text = text;
-      o.label = clip(text, MAX_LABEL);
+      const full = dashboardTitleText(ctx.dashEl, ctx.dashName, ctx.index);
+      setText(o, full);
+      o.label = clip(full.text, MAX_LABEL);
       break;
     }
     case 'text': {
-      const text = clip(formattedText(z), MAX_TEXT);
-      o.text = text;
-      o.label = clip(text.replace(/\s+/g, ' ').trim(), MAX_LABEL);
+      const full = resolveInserts(formattedText(z), ctx.index);
+      setText(o, full);
+      // The label is only the first words, so only the start of the text is tidied.
+      o.label = clip(clip(full.text, MAX_LABEL * 4).replace(/\s+/g, ' ').trim(), MAX_LABEL);
       break;
     }
     case 'image': {
@@ -742,16 +880,25 @@ export function extractLayoutFromXml(xmlString: string, fileLabel = 'Tableau Wor
   const index = buildFieldIndex(root);
   const windows = readWindows(root);
   const visibility = readVisibility(root, index);
+  const windowByUuid = new Map<string, WindowInfo>();
+  const dashWindowByName = new Map<string, WindowInfo>();
+  for (const w of windows) {
+    if (w.uuid != null && !windowByUuid.has(w.uuid)) windowByUuid.set(w.uuid, w);
+    if (w.cls === 'dashboard' && !dashWindowByName.has(w.name)) dashWindowByName.set(w.name, w);
+  }
 
   const worksheetsEl = firstChild(root, 'worksheets');
   const worksheetNames: string[] = [];
+  const sheetNames = new Set<string>();
   if (worksheetsEl) {
     for (const w of childElements(worksheetsEl, 'worksheet')) {
       const n = attr(w, 'name');
-      if (n && !worksheetNames.includes(n)) worksheetNames.push(n);
+      if (n && !sheetNames.has(n)) {
+        sheetNames.add(n);
+        worksheetNames.push(n);
+      }
     }
   }
-  const sheetNames = new Set(worksheetNames);
 
   const dashboardsEl = firstChild(root, 'dashboards');
   const dashboards: DashboardLayout[] = [];
@@ -760,13 +907,13 @@ export function extractLayoutFromXml(xmlString: string, fileLabel = 'Tableau Wor
   if (dashboardsEl) {
     childElements(dashboardsEl, 'dashboard').forEach((d, i) => {
       const dashName = attr(d, 'name') ?? `Dashboard ${i + 1}`;
-      const dashWindow = windows.find((w) => w.cls === 'dashboard' && w.name === dashName) ?? null;
+      const dashWindow = dashWindowByName.get(dashName) ?? null;
       const ctx: DashCtx = {
         dashName,
         dashEl: d,
         sheetNames,
         index,
-        windows,
+        windowByUuid,
         visibility: (dashWindow?.uuid ? visibility.get(dashWindow.uuid) : undefined) ?? new Map(),
         fit: readFit(dashWindow),
       };
@@ -794,8 +941,12 @@ export function extractLayoutFromXml(xmlString: string, fileLabel = 'Tableau Wor
       for (const sp of storyPoints) if (sp.sheet) captured.add(sp.sheet);
 
       const worksheets: string[] = [];
+      const listed = new Set<string>();
       for (const o of [...base.objects].sort((a, b) => a.order - b.order)) {
-        if (o.kind === 'sheet' && o.sheet && !worksheets.includes(o.sheet)) worksheets.push(o.sheet);
+        if (o.kind === 'sheet' && o.sheet && !listed.has(o.sheet)) {
+          listed.add(o.sheet);
+          worksheets.push(o.sheet);
+        }
       }
       dashboards.push({ ...base, name: dashName, isStory, storyPoints, worksheets, devices });
     });
@@ -814,28 +965,95 @@ export function extractLayoutFromTwbx(buffer: ArrayBuffer, filename = 'Tableau W
 
 // ── Thumbnails ───────────────────────────────────────────────────────────────
 
-export function extractThumbnailsFromXml(xmlString: string): WorkbookThumbnail[] {
+/** The bytes of a short base64 string, or null when it does not decode. */
+function decodeBase64(chunk: string): number[] | null {
+  try {
+    const bin = atob(chunk);
+    const out: number[] = new Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const IEND_CHUNK = [0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82];
+
+const sameBytes = (a: number[], b: number[], at = 0): boolean => b.every((v, i) => a[at + i] === v);
+
+/**
+ * Looks at the two ends of a PNG only: the signature, the IHDR chunk with its
+ * width and height, and the closing IEND chunk. Returns the pixel size, or the
+ * reason the image cannot be a PNG a client can show. Constant work.
+ */
+function checkPng(base64: string): { width: number; height: number } | string {
+  if (base64.length % 4 !== 0) return 'its data is not complete base64';
+  const head = decodeBase64(base64.slice(0, 32));
+  if (!head || head.length < 24 || !sameBytes(head, PNG_SIGNATURE)) return 'it does not start with the PNG signature';
+  if (!sameBytes(head, [0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52], 8)) return 'its first chunk is not a PNG header';
+  const word = (at: number): number => head[at] * 16777216 + head[at + 1] * 65536 + head[at + 2] * 256 + head[at + 3];
+  const width = word(16);
+  const height = word(20);
+  if (width < 1 || height < 1 || width > MAX_THUMBNAIL_SIDE || height > MAX_THUMBNAIL_SIDE) {
+    return `it claims ${width} x ${height} pixels, over the ${MAX_THUMBNAIL_SIDE} x ${MAX_THUMBNAIL_SIDE} this reader keeps`;
+  }
+  const tail = decodeBase64(base64.slice(-24));
+  if (!tail || tail.length < 12 || !sameBytes(tail, IEND_CHUNK, tail.length - 12)) return 'it does not end with a PNG end chunk';
+  return { width, height };
+}
+
+export interface ThumbnailRead {
+  thumbnails: WorkbookThumbnail[];
+  /** One plain note for each stored thumbnail that was left out, and why. */
+  omitted: string[];
+}
+
+/** Thumbnails that pass the PNG checks, plus a note for each one left out. */
+export function readThumbnailsFromXml(xmlString: string): ThumbnailRead {
   const root = parseOrFail(xmlString);
   const holder = firstChild(root, 'thumbnails');
-  const out: WorkbookThumbnail[] = [];
+  const out: ThumbnailRead = { thumbnails: [], omitted: [] };
   if (!holder) return out;
   for (const t of childElements(holder, 'thumbnail')) {
+    const name = clip(attr(t, 'name') ?? '', MAX_SHORT);
+    const skip = (why: string): void => {
+      if (out.omitted.length < 50) out.omitted.push(`The thumbnail "${stripInvisible(name)}" was left out: ${why}.`);
+    };
     const text = t.textContent ?? '';
     // Check the raw length first so a huge blob is never copied.
-    if (text.length > MAX_THUMBNAIL_CHARS * 1.1) continue;
+    if (text.length > MAX_THUMBNAIL_CHARS * 1.1) {
+      skip('it is larger than this reader keeps');
+      continue;
+    }
     const base64 = text.replace(/\s+/g, '');
-    if (base64.length === 0 || base64.length > MAX_THUMBNAIL_CHARS) continue;
-    if (!base64.startsWith(PNG_BASE64_START)) continue;
-    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) continue;
-    out.push({
-      name: clip(attr(t, 'name') ?? '', MAX_SHORT),
-      width: attrNum(t, 'width'),
-      height: attrNum(t, 'height'),
+    if (base64.length === 0) continue;
+    if (base64.length > MAX_THUMBNAIL_CHARS) {
+      skip('it is larger than this reader keeps');
+      continue;
+    }
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
+      skip('its data is not base64');
+      continue;
+    }
+    const png = checkPng(base64);
+    if (typeof png === 'string') {
+      skip(png);
+      continue;
+    }
+    out.thumbnails.push({
+      name,
+      width: sizeNum(t, 'width') ?? png.width,
+      height: sizeNum(t, 'height') ?? png.height,
       mimeType: 'image/png',
       base64,
     });
   }
   return out;
+}
+
+export function extractThumbnailsFromXml(xmlString: string): WorkbookThumbnail[] {
+  return readThumbnailsFromXml(xmlString).thumbnails;
 }
 
 export function extractThumbnailsFromTwbx(buffer: ArrayBuffer): WorkbookThumbnail[] {

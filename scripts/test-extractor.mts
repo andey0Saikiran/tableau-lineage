@@ -147,10 +147,11 @@ console.log('\n=== Tableau lineage extractor — parity & regression tests ===\n
     by.get('Adj')?.ingredients.includes('Discount') === true);
   check('collision: [Adj] keeps param edge to Discount',
     by.get('Adj')?.parameter_dependencies.includes('Discount') === true);
-  // Stored formula must be clean: human-readable, no sentinel, no [Parameters].
+  // The parameter and the field share a caption, so the formula keeps the
+  // [Parameters]. qualifier to tell them apart. No sentinel may remain.
   const adjFormula = by.get('Adj')?.formula ?? '';
-  check('collision: stored formula is clean & readable',
-    adjFormula === '[Discount] - [Discount]' && !adjFormula.includes('[Parameters].') && !adjFormula.includes(String.fromCharCode(1)),
+  check('collision: stored formula keeps [Parameters]. for the parameter, no sentinel',
+    adjFormula === '[Discount] - [Parameters].[Discount]' && !adjFormula.includes(String.fromCharCode(1)),
     JSON.stringify(adjFormula));
 }
 

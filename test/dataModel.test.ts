@@ -63,4 +63,62 @@ describe('data model', () => {
     expect(ds.tables).toHaveLength(200);
     expect(ds.notes).toContain('5 more tables were left out after the first 200.');
   });
+
+  describe('columns', () => {
+    const cols = only('model-columns.twb').columns ?? [];
+    const col = (n: string) => {
+      const c = cols.find((x) => x.name === n);
+      if (!c) throw new Error(`no column ${n}`);
+      return c;
+    };
+
+    it('gives caption, local name, database name, table, type and role for each stored column', () => {
+      expect(col('region_name')).toMatchObject({
+        caption: 'Region',
+        remoteName: 'region_name',
+        table: 'Orders',
+        datatype: 'string',
+        role: 'dimension',
+        type: 'nominal',
+        isCalculation: false,
+        isParameter: false,
+      });
+      expect(col('amount')).toMatchObject({ caption: 'Amount', remoteName: 'amount', role: 'measure', datatype: 'real' });
+    });
+
+    it('leaves the database name and table null for a calculation, and never invents them', () => {
+      expect(col('Double Amount')).toMatchObject({ caption: null, remoteName: null, table: null, isCalculation: true });
+    });
+
+    it('keeps member aliases as stored, and omits the field when there are none', () => {
+      expect(col('stage').aliases).toEqual([
+        { member: '"I"', alias: 'Early (I)' },
+        { member: '"II"', alias: 'Late (II)' },
+      ]);
+      expect(col('amount').aliases).toBeUndefined();
+    });
+
+    it('marks the data source copy of a parameter', () => {
+      expect(col('Parameter 1').isParameter).toBe(true);
+      expect(col('Parameter 1').caption).toBe('Region');
+    });
+
+    it('treats columns named constructor and __proto__ like any other', () => {
+      expect(col('constructor')).toMatchObject({ remoteName: 'constructor', role: 'dimension' });
+      expect(col('__proto__')).toMatchObject({ remoteName: '__proto__', role: 'dimension' });
+    });
+
+    it('does not list capability records as columns', () => {
+      expect(cols.map((c) => c.name)).not.toContain('');
+      expect(cols).toHaveLength(9);
+    });
+
+    it('stops at the ceiling and says so', () => {
+      const rows = Array.from({ length: 5003 }, (_, i) => `<column name='[c${i}]' datatype='string' role='dimension' type='nominal'/>`).join('');
+      const xml = `<workbook><datasources><datasource name='federated.x'><connection class='federated'/>${rows}</datasource></datasources></workbook>`;
+      const ds = extractDataModelFromXml(xml).datasources[0];
+      expect(ds.columns).toHaveLength(5000);
+      expect(ds.notes.join(' ')).toContain('3 more columns');
+    });
+  });
 });

@@ -7,6 +7,7 @@ import {
   extractLayoutFromXml,
   extractThumbnailsFromTwbx,
   extractThumbnailsFromXml,
+  readThumbnailsFromXml,
 } from '../src/lib/layoutExtractor';
 import { TableauExtractionError } from '../src/lib/extractor';
 import type { DashboardLayout, LayoutObject, WorkbookLayout } from '../src/lib/layoutTypes';
@@ -392,13 +393,15 @@ describe('file-format variations', () => {
     expect(byId(d, '3').parentId).toBe('2');
   });
 
-  it('caps text at 2000 characters and style at 24 pairs', () => {
-    const long = 'x'.repeat(5000);
+  it('caps text at 5000 characters, records the cut, and caps style at 24 pairs', () => {
+    const long = 'x'.repeat(6200);
     const fmts = Array.from({ length: 40 }, (_, i) => `<format attr="a${i}" value="v"/>`).join('');
     const d = inline(
       `<zone id="1" x="0" y="0" w="100000" h="100000" type-v2="layout-basic"><zone id="2" x="0" y="0" w="1000" h="1000" type-v2="text"><formatted-text><run>${long}</run></formatted-text><zone-style>${fmts}</zone-style></zone></zone>`,
     );
-    expect(byId(d, '2').text).toHaveLength(2000);
+    expect(byId(d, '2').text).toHaveLength(5000);
+    expect(byId(d, '2').textCutAt).toBe(5000);
+    expect(byId(d, '2').textLength).toBe(6200);
     expect(byId(d, '2').label).toHaveLength(60);
     expect(Object.keys(byId(d, '2').style)).toHaveLength(24);
   });
@@ -455,6 +458,45 @@ describe('thumbnails', () => {
     expect(thumbs[0].base64.startsWith('iVBORw0KGgo')).toBe(true);
   });
 
+  const png = (opts: { w?: number; h?: number; iend?: boolean } = {}): string => {
+    const b = (n: number[]): number[] => n;
+    const be = (n: number): number[] => [(n / 16777216) & 255, (n >> 16) & 255, (n >> 8) & 255, n & 255];
+    const bytes = [
+      ...b([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]),
+      ...be(opts.w ?? 2),
+      ...be(opts.h ?? 2),
+      ...b([8, 6, 0, 0, 0, 1, 2, 3, 4, 9, 9, 9, 9]),
+      ...(opts.iend === false ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]),
+    ];
+    return Buffer.from(bytes).toString('base64');
+  };
+  const withThumb = (data: string) => `<workbook><thumbnails><thumbnail name="T" width="2" height="2">${data}</thumbnail></thumbnails></workbook>`;
+
+  it('keeps a PNG with a good signature, header size and end chunk', () => {
+    expect(extractThumbnailsFromXml(withThumb(png()))).toHaveLength(1);
+  });
+
+  it('leaves out a PNG start followed by something else, with a note', () => {
+    const html = Buffer.from('\x89PNG\r\n\x1a\n<html><script>alert(1)</script></html>', 'latin1').toString('base64');
+    const read = readThumbnailsFromXml(withThumb(html));
+    expect(read.thumbnails).toEqual([]);
+    expect(read.omitted).toHaveLength(1);
+    expect(read.omitted[0]).toContain('PNG');
+  });
+
+  it('leaves out an image whose header claims more than 4000 x 4000 pixels, or none', () => {
+    expect(extractThumbnailsFromXml(withThumb(png({ w: 60000, h: 60000 })))).toEqual([]);
+    expect(extractThumbnailsFromXml(withThumb(png({ w: 4001, h: 10 })))).toEqual([]);
+    expect(extractThumbnailsFromXml(withThumb(png({ w: 4000, h: 4000 })))).toHaveLength(1);
+    expect(extractThumbnailsFromXml(withThumb(png({ w: 0, h: 5 })))).toEqual([]);
+  });
+
+  it('leaves out an image that does not end with an end chunk', () => {
+    const read = readThumbnailsFromXml(withThumb(png({ iend: false })));
+    expect(read.thumbnails).toEqual([]);
+    expect(read.omitted[0]).toContain('end chunk');
+  });
+
   it('drops a thumbnail over 2,000,000 characters', () => {
     const big = `iVBORw0KGgo${'A'.repeat(2_000_000)}`;
     const xml = `<workbook><thumbnails><thumbnail name="Big" width="1" height="1">${big}</thumbnail></thumbnails></workbook>`;
@@ -464,6 +506,116 @@ describe('thumbnails', () => {
   it('returns nothing for a workbook with no thumbnails', () => {
     expect(extractThumbnailsFromXml('<workbook/>')).toEqual([]);
     expect(extractThumbnailsFromTwbx(arrayBuffer(DEMO))).toBeInstanceOf(Array);
+  });
+});
+
+describe('text objects and titles', () => {
+  const layout = layoutOf('layout-inserts.twb');
+  const d = dash(layout, 'Overview');
+
+  it('resolves inserts to field and parameter captions and keeps them visibly inserts', () => {
+    expect(byId(d, '2').text).toBe('Sales for <Sales> in <Page Name>');
+    expect(byId(d, '2').textInserts).toEqual(['Sales']);
+    expect(byId(d, '3').text).toBe('Showing top <Top N> by <Region> and <Top N>, then <Unknown Thing>.');
+    expect(byId(d, '3').textInserts).toEqual(['Top N', 'Region', 'Unknown Thing']);
+  });
+
+  it('sets no insert list and no cut marker on plain text that fits', () => {
+    const plain = inline(
+      '<zone id="1" x="0" y="0" w="100000" h="100000" type-v2="layout-basic"><zone id="2" x="0" y="0" w="1000" h="1000" type-v2="text"><formatted-text><run>Hello &lt;Page Name&gt; and 1 &lt; 2</run></formatted-text></zone></zone>',
+    );
+    expect(byId(plain, '2').text).toBe('Hello <Page Name> and 1 < 2');
+    expect(byId(plain, '2').textInserts).toBeUndefined();
+    expect(byId(plain, '2').textCutAt).toBeUndefined();
+    expect(byId(plain, '2').textLength).toBeUndefined();
+  });
+
+  it('leaves an unclosed or non-field insert as written', () => {
+    const odd = inline(
+      '<zone id="1" x="0" y="0" w="100000" h="100000" type-v2="layout-basic"><zone id="2" x="0" y="0" w="1000" h="1000" type-v2="text"><formatted-text><run>a &lt;[x].[y] b &lt;[ never closed</run></formatted-text></zone></zone>',
+    );
+    expect(byId(odd, '2').text).toBe('a <[x].[y] b <[ never closed');
+    expect(byId(odd, '2').textInserts).toBeUndefined();
+  });
+
+  it('counts the cut against the text after inserts are resolved, and removes invisible characters', () => {
+    const run = `<[federated.shop1].[none:Region Code:nk]>${'y'.repeat(5100)}\u202Ez`;
+    const xml = xmlOf('layout-inserts.twb').replace("Showing top &lt;[Parameters].[Parameter 3]&gt;", run.replace(/</g, '&lt;').replace(/>/g, '&gt;'));
+    const o = byId(dash(extractLayoutFromXml(xml), 'Overview'), '3');
+    expect(o.text?.startsWith('<Region>yyy')).toBe(true);
+    expect(o.textCutAt).toBe(5000);
+    expect(o.textLength).toBeGreaterThan(5100);
+    expect(o.text).not.toContain('\u202E');
+  });
+});
+
+describe('show and hide buttons', () => {
+  const d = dash(layoutOf('layout-inserts.twb'), 'Overview');
+
+  it('lists the slots inside the target zone and says when the zone is gone', () => {
+    const b = d.objects.find((o) => o.id === '7')?.button;
+    expect(b?.toggles).toEqual(['4', '9']);
+    expect(b?.toggleTargets).toEqual([
+      { zoneId: '4', found: true, slots: ['sheet-revenue', 'sheet-trend'] },
+      { zoneId: '9', found: false, slots: [] },
+    ]);
+  });
+
+  it('points a button at a single object by its slot', () => {
+    expect(d.objects.find((o) => o.id === '8')?.button?.toggleTargets).toEqual([
+      { zoneId: '5', found: true, slots: ['sheet-revenue'] },
+    ]);
+  });
+
+  it('caps the slots listed for a big target zone', () => {
+    const kids = Array.from({ length: 30 }, (_, i) => `<zone id="${i + 10}" name="Sheet One" x="0" y="${i * 100}" w="1000" h="100"/>`).join('');
+    const big = inline(
+      `<zone id="1" x="0" y="0" w="100000" h="100000" type-v2="layout-basic"><zone id="2" x="0" y="0" w="100000" h="50000" type-v2="layout-flow" param="vert">${kids}</zone><zone id="3" type-v2="dashboard-object" x="0" y="60000" w="1000" h="1000"><button action="tsc:toggle"><toggle-action>zone-ids=[2]</toggle-action></button></zone></zone>`,
+    );
+    const t = big.objects.find((o) => o.id === '3')?.button?.toggleTargets?.[0];
+    expect(t?.slots).toHaveLength(20);
+    expect(t?.slotsCut).toBe(true);
+  });
+
+  it('reads button text in linear time, even when the text is huge', () => {
+    const junk = '{'.repeat(400000);
+    const xml = `<workbook><worksheets><worksheet name="A"/></worksheets><dashboards><dashboard name="D"><zones><zone id="1" x="0" y="0" w="100000" h="100000" type-v2="layout-basic"><zone id="2" type-v2="dashboard-object" x="0" y="0" w="1000" h="1000"><button action="tsc:goto-sheet window-id=&quot;${junk}"/></zone><zone id="3" type-v2="dashboard-object" x="0" y="0" w="1000" h="1000"><button action="tsc:toggle"><toggle-action>zone-ids=[${'1,'.repeat(200000)}</toggle-action></button></zone></zone></zones></dashboard></dashboards></workbook>`;
+    const started = Date.now();
+    const l = extractLayoutFromXml(xml);
+    expect(Date.now() - started).toBeLessThan(1500);
+    expect(l.dashboards[0].objects).toHaveLength(2);
+  });
+});
+
+describe('sizes that are not usable numbers', () => {
+  it('treats infinite, negative and absurd sizes and positions as missing', () => {
+    const d = inline(
+      '<zone id="1" x="0" y="0" w="100000" h="100000" type-v2="layout-basic"><zone id="2" x="-5" y="1e308" w="Infinity" h="-30" type-v2="text" is-fixed="true" fixed-size="1e308"><formatted-text><run>x</run></formatted-text></zone><zone id="3" x="0" y="0" w="1000" h="1000" name="Sheet One"/></zone>',
+      { size: '<size maxheight="1e308" maxwidth="-10" minheight="NaN" minwidth="1000" sizing-mode="range"/>' },
+    );
+    const o = byId(d, '2');
+    expect(o.rect).toEqual({ x: 0, y: 0, w: 0, h: 0 });
+    expect(o.fixedSize).toBeNull();
+    expect(d.canvas.maxHeight).toBeNull();
+    expect(d.canvas.maxWidth).toBeNull();
+    expect(d.canvas.minHeight).toBeNull();
+    expect(d.canvas.width).toBe(1000);
+    const everyNumber = JSON.stringify(d);
+    expect(everyNumber).not.toMatch(/Infinity|NaN|1e\+?308/);
+  });
+});
+
+describe('long strings', () => {
+  it('clips control mode, raw type and fit values, but not zone ids or sheet names', () => {
+    const long = 'm'.repeat(1000);
+    const d = inline(
+      `<zone id="1" x="0" y="0" w="100000" h="100000" type-v2="layout-basic"><zone id="2" x="0" y="0" w="1000" h="1000" type-v2="filter" param="[ds].[Region]" mode="${long}" name="Sheet One"/><zone id="3" x="0" y="1000" w="1000" h="1000" type-v2="${long}"/></zone>`,
+    );
+    const f = byId(d, '2');
+    expect(f.control).toHaveLength(80);
+    expect(f.controlLabel).toHaveLength(80);
+    expect(byId(d, '3').rawType).toHaveLength(80);
+    expect(f.sheet).toBe('Sheet One');
   });
 });
 

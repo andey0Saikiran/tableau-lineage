@@ -1,0 +1,90 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook version='18.1'>
+  <datasources>
+    <datasource name='Parameters' caption='Parameters' hasconnection='false'>
+      <column caption='Region' datatype='string' name='[Parameter 1]' param-domain-type='list' role='measure' type='nominal' value='&quot;East&quot;'>
+        <calculation class='tableau' formula='&quot;East&quot;' />
+      </column>
+      <column caption='Top N' datatype='integer' name='[Parameter 2]' param-domain-type='range' role='measure' type='quantitative' value='5'>
+        <calculation class='tableau' formula='5' />
+      </column>
+    </datasource>
+    <datasource name='federated.shop1' caption='Shop Data'>
+      <connection class='federated'>
+        <named-connections>
+          <named-connection name='sqlserver.aaa' caption='warehouse-db'>
+            <connection class='sqlserver' server='example-host'/>
+          </named-connection>
+        </named-connections>
+        <relation connection='sqlserver.aaa' name='Orders' table='[dbo].[orders]' type='table'/>
+        <metadata-records>
+          <metadata-record class='capability'>
+            <remote-name />
+            <parent-name>[Orders]</parent-name>
+          </metadata-record>
+          <metadata-record class='column'>
+            <remote-name>region_name</remote-name>
+            <local-name>[region_name]</local-name>
+            <parent-name>[Orders]</parent-name>
+            <local-type>string</local-type>
+          </metadata-record>
+          <metadata-record class='column'>
+            <remote-name>amount</remote-name>
+            <local-name>[amount]</local-name>
+            <parent-name>[Orders]</parent-name>
+            <local-type>real</local-type>
+          </metadata-record>
+          <metadata-record class='column'>
+            <remote-name>stage</remote-name>
+            <local-name>[stage]</local-name>
+            <parent-name>[Orders]</parent-name>
+            <local-type>string</local-type>
+          </metadata-record>
+          <metadata-record class='column'>
+            <remote-name>constructor</remote-name>
+            <local-name>[constructor]</local-name>
+            <parent-name>[Orders]</parent-name>
+            <local-type>string</local-type>
+          </metadata-record>
+          <metadata-record class='column'>
+            <remote-name>__proto__</remote-name>
+            <local-name>[__proto__]</local-name>
+            <parent-name>[Orders]</parent-name>
+            <local-type>string</local-type>
+          </metadata-record>
+        </metadata-records>
+      </connection>
+      <column caption='Region' datatype='string' name='[region_name]' role='dimension' type='nominal' />
+      <column caption='Amount' datatype='real' name='[amount]' role='measure' type='quantitative' />
+      <column datatype='string' name='[stage]' role='dimension' type='nominal'>
+        <aliases>
+          <alias key='&quot;I&quot;' value='Early (I)' />
+          <alias key='&quot;II&quot;' value='Late (II)' />
+        </aliases>
+      </column>
+      <column datatype='string' name='[constructor]' role='dimension' type='nominal' />
+      <column datatype='string' name='[__proto__]' role='dimension' type='nominal' />
+      <column caption='Region' datatype='string' name='[Parameter 1]' param-domain-type='list' role='measure' type='nominal' value='&quot;East&quot;'>
+        <calculation class='tableau' formula='&quot;East&quot;' />
+      </column>
+      <column datatype='real' name='[Double Amount]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='[amount] * 2' />
+      </column>
+      <column datatype='boolean' name='[Is Region]' role='dimension' type='nominal'>
+        <calculation class='tableau' formula='[Parameters].[Parameter 1] = [region_name]' />
+      </column>
+      <column datatype='boolean' name='[Is Top]' role='dimension' type='nominal'>
+        <calculation class='tableau' formula='[Double Amount] &gt; [Parameters].[Parameter 2]' />
+      </column>
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='Sheet 1'>
+      <table>
+        <view>
+          <datasources><datasource caption='Shop Data' name='federated.shop1' /></datasources>
+        </view>
+      </table>
+    </worksheet>
+  </worksheets>
+</workbook>

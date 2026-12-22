@@ -124,6 +124,20 @@ export interface ButtonInfo {
   image: string | null;
   /** Zone ids a show/hide button shows and hides. */
   toggles: string[];
+  /** What each id in `toggles` points at in this layout. Same order as `toggles`. */
+  toggleTargets?: ToggleTarget[];
+}
+
+/** A zone a show/hide button names, looked up in the layout that holds the button. */
+export interface ToggleTarget {
+  /** Zone id as the button stores it. */
+  zoneId: string;
+  /** False when the file has no zone with this id (the zone was deleted after the button was made). */
+  found: boolean;
+  /** Slots of the objects inside that zone (the zone itself when it is one object), capped. */
+  slots: string[];
+  /** True when the zone holds more objects than `slots` lists. */
+  slotsCut?: boolean;
 }
 
 export interface LayoutObject {
@@ -172,8 +186,17 @@ export interface LayoutObject {
   /** The control type in plain words, e.g. "multi-select dropdown". */
   controlLabel: string | null;
   legend: LegendType | null;
-  /** Full text of a text or title zone (capped at 2000 characters). */
+  /**
+   * Text of a text or title zone. Inserts such as a field or parameter are
+   * written as <Caption>. Capped at 5000 characters; see `textCutAt`.
+   */
   text: string | null;
+  /** Set only when `text` was cut: the number of characters kept. */
+  textCutAt?: number;
+  /** Set only when `text` was cut: the length of the text in the file (after insert captions were resolved). */
+  textLength?: number;
+  /** Captions of the fields and parameters written into the text as inserts, in order of first use. */
+  textInserts?: string[];
   /** Image path or file name of an image zone. */
   image: string | null;
   /** Address of a web page zone, or the link target of an image. */
@@ -402,6 +425,17 @@ export interface SlotHint {
   step?: string;
   /** Tableau data type: string, integer, real, date, datetime or boolean. */
   datatype?: string;
+  /** For a filter control: the kind the file stores (categorical, quantitative, relative-date). */
+  filterKind?: string;
+  /** For a quantitative filter: the saved ends of the range. Either may be missing. */
+  rangeLow?: string;
+  rangeHigh?: string;
+  /** Visible text for each entry of options (the workbook's aliases), in the same order. Used when it differs from the value. */
+  optionLabels?: string[];
+  /** For a categorical filter: the saved members (capped by the caller). */
+  members?: string[];
+  /** True when the saved members are the ones left out. */
+  excludeMembers?: boolean;
 }
 
 export interface SkeletonFile {
@@ -470,6 +504,17 @@ export interface EncodingSpec {
    */
   channel: string;
   field: FieldRef | null;
+  /** For a viz-extension encoding: the role the extension gave it (for example "level" or "edge"), as stored. */
+  customType?: string | null;
+}
+
+/** The viz extension a sheet draws with, as the worksheet stores it. */
+export interface VizExtensionSpec {
+  /** The extension's id as stored, for example "com.example.extension.name"; null when the file has none. */
+  id: string | null;
+  /** Where the extension is loaded from, as stored. */
+  url: string | null;
+  version: string | null;
 }
 
 export interface ReferenceLineSpec {
@@ -480,12 +525,15 @@ export interface ReferenceLineSpec {
   /** constant, average, median, parameter name, and so on. */
   value: string | null;
   label: string | null;
+  /** How far the line is computed, as stored: per-pane, per-table or per-cell. Null when the file does not say. */
   scope: string | null;
+  /** The field the line is computed from (its value column), for example "AVG(Sales)". Null for a constant line. */
+  computedFrom?: string | null;
 }
 
 export interface PaneSpec {
   id: string | null;
-  /** Mark type exactly as written in <mark class>: Automatic, Bar, Line, Area, Circle, Square, Shape, Text, Pie, GanttBar, Polygon, Multipolygon, Heatmap. */
+  /** Mark type as written in <mark class>: Automatic, Bar, Line, Area, Circle, Square, Shape, Text, Pie, GanttBar, Polygon, Multipolygon, Heatmap. */
   mark: string;
   encodings: EncodingSpec[];
   /** Axis this pane draws on, when the file names one (multi-measure and dual-axis views). */
@@ -506,7 +554,62 @@ export interface SortSpec {
   manualOrder: string[];
 }
 
-export interface WorksheetFilterSpec {
+/** Top N or Bottom N: a <groupfilter function="end"> with its ordering. Words are as stored. */
+export interface FilterTopN {
+  /** "top" or "bottom" as stored; null when the file does not say. */
+  end: string | null;
+  /** The count as stored (a number), or null when it reads a parameter. */
+  count: string | null;
+  /** Caption of the parameter the count reads, when it reads one. */
+  countParameter: string | null;
+  /** What the count counts, as stored (for example "records"). */
+  units: string | null;
+  /** The by-expression as stored, for example COUNTD([show_id]). */
+  by: string | null;
+  /** The same expression with field names replaced by captions; set only when it differs from `by`. */
+  byNamed?: string;
+  /** Direction of the ordering as stored (ASC or DESC). */
+  direction: string | null;
+}
+
+/** Relative date filter, as stored. */
+export interface FilterRelativeDate {
+  /** Period type as stored (year, quarter, month, ...). */
+  period: string | null;
+  firstPeriod: string | null;
+  lastPeriod: string | null;
+  includeFuture: string | null;
+  includeNull: string | null;
+  /** The anchor, when the file stores one. */
+  anchor: string | null;
+}
+
+/** What the file stores about a filter beyond its members, shared by the workbook list and the sheet spec. */
+export interface FilterDetail {
+  /** Derivation of the filtered field as stored on its column instance (Year, Month-Trunc, None, ...). */
+  derivation?: string | null;
+  /** "datasource" when the filter is stored once for every sheet that uses the data source, else "worksheet". */
+  scope?: 'worksheet' | 'datasource';
+  /** Caption of the data source, when scope is "datasource". */
+  scopeDatasource?: string;
+  /** The calculation behind the filtered field, when the field is a calculated field. */
+  calculation?: { name: string; internalName: string; formula: string };
+  topN?: FilterTopN;
+  /** Condition filter expression as stored. */
+  condition?: string;
+  /** The same expression with field names replaced by captions; set only when it differs. */
+  conditionNamed?: string;
+  /** From and to of a categorical range filter, as stored. */
+  rangeFrom?: string | null;
+  rangeTo?: string | null;
+  relativeDate?: FilterRelativeDate;
+  /** The included-values attribute of a quantitative filter, as stored (in-range, non-null, ...). */
+  includedValues?: string | null;
+  /** One sentence built only from the stored facts above. */
+  summary?: string;
+}
+
+export interface WorksheetFilterSpec extends FilterDetail {
   field: string;
   /** categorical, quantitative, relative-date, or as written. */
   kind: string;
@@ -549,7 +652,26 @@ export interface WorksheetSpec {
   panes: PaneSpec[];
   /** Mark type of the first pane, as written. */
   mark: string;
+  /** Set when the sheet draws with a viz extension; the chart is then whatever the extension draws. */
+  vizExtension?: VizExtensionSpec | null;
   chartGuess: ChartGuess;
+  /**
+   * Whether the view aggregates measures (Analysis > Aggregate Measures), as stored in the worksheet's
+   * view. Null when the file does not say.
+   */
+  aggregated?: boolean | null;
+  /**
+   * Labels of the fields that split the marks, in shelf order: every field on rows, columns and the
+   * marks-card channels color, size, shape, text, label, detail (lod) and path that is not aggregated
+   * (a dimension, a date part or truncation, Measure Names). A field on tooltip does not split marks.
+   * An empty list means one mark per pane. INFERRED from the stored shelves and encodings, not a stored
+   * fact, and absent on a viz-extension sheet, where the extension decides what a mark is.
+   */
+  markGrain?: string[];
+  /** Mark labels switched on, from the worksheet's style rules. True when any pane or the sheet shows them; null when the file does not say. */
+  labelsShown?: boolean | null;
+  /** Labels of the field and parameter inserts in the title and caption, in order of first use. */
+  titleInserts?: string[];
   filters: WorksheetFilterSpec[];
   sorts: SortSpec[];
   /** Measures shown through Measure Values, when the sheet uses it. */
@@ -580,14 +702,25 @@ export interface WorkbookAction {
   trigger: string | null;
   /** all, datasource or sheet, from the source element's type attribute. */
   sourceScope: string | null;
+  /**
+   * The dashboard the action starts from, as the source element names it. Null
+   * only when the file names none: the action then fires from its source
+   * sheets, or its data source, wherever they appear.
+   */
   sourceDashboard: string | null;
+  /**
+   * INFERRED, not stored. Set only when the file names no source dashboard but
+   * names source sheets: the dashboards in this workbook that hold one of those
+   * sheets, and so the ones the action can fire from.
+   */
+  sourceDashboardsInferred?: string[];
   /** Sheets that fire the action. Empty with a sourceDashboard means every sheet on it. */
   sourceWorksheets: string[];
   excludedSourceWorksheets: string[];
   targetDashboard: string | null;
   targetWorksheets: string[];
   excludedTargetWorksheets: string[];
-  /** Fields the action filters or highlights on. Empty means all fields. */
+  /** Fields the action filters or highlights on. Empty means all fields. For a parameter action: the source field. */
   fields: string[];
   url: string | null;
   /** Parameter or set changed by a parameter or set action. */
@@ -595,6 +728,26 @@ export interface WorkbookAction {
   set: string | null;
   /** What clearing the selection does, when the file records it. */
   onClear: string | null;
+  /** Parameter action: the field whose value is assigned to the parameter, as a caption. */
+  sourceField?: string | null;
+  /** Parameter action: how the source field is aggregated (agg-type), as written. */
+  aggregation?: string | null;
+  /** Parameter action: the value assigned when the selection is cleared (clear-option value), as written. */
+  onClearValue?: string | null;
+  /** Filter and highlight actions: the auto-clear attribute of the activation, as stored. Null when absent. */
+  autoClear?: boolean | null;
+  /** Set action: the add-or-remove-marks value, as written. */
+  addOrRemove?: string | null;
+  /** URL action: url-action-type as written ("browser", "specific-zone"); null when the file stores none. */
+  urlActionType?: string | null;
+  /** URL action: url-action-target as written, the id of a zone on the source dashboard. */
+  urlTargetZone?: string | null;
+  /** URL action: slot of that zone in the source dashboard's layout, when it can be found. */
+  urlTargetSlot?: string | null;
+  /** URL action: a plain note when the target zone cannot be resolved. */
+  urlTargetNote?: string | null;
+  /** URL action: the caption of the link as it shows in the menu, when it differs from the action caption. */
+  linkCaption?: string | null;
   /** Every <param name value> of the command, as written. */
   params: Record<string, string>;
 }
@@ -648,6 +801,30 @@ export interface DataRelationship {
   on: string | null;
 }
 
+/** One column of a data source, with the names it goes by in Tableau and in the database. */
+export interface DataColumn {
+  /** Column name inside the workbook, without brackets: "Sales", or "Calculation_123" for a calculation. */
+  name: string;
+  /** Caption shown in Tableau; null when the column has none. */
+  caption: string | null;
+  /** Column name in the database or file, from the data source's metadata; null when the file does not store one. */
+  remoteName: string | null;
+  /** Table the metadata says the column comes from, without brackets; null when the file does not store one. */
+  table: string | null;
+  /** Data type as stored on the column, else the type in the metadata; null when neither is stored. */
+  datatype: string | null;
+  role: 'dimension' | 'measure' | null;
+  /** nominal, ordinal or quantitative, as written; null when not stored. */
+  type: string | null;
+  /** True when the column holds a calculation. */
+  isCalculation: boolean;
+  /** True for the data source's copy of a parameter (older workbooks); the parameter itself is listed with the parameters. */
+  isParameter: boolean;
+  hidden: boolean;
+  /** Display names for members of the column, as stored: the member is written with its quotes for text values. Absent when none. */
+  aliases?: { member: string; alias: string }[];
+}
+
 export interface DatasourceModel {
   /** Internal name, e.g. "federated.0abc123". */
   name: string;
@@ -661,6 +838,8 @@ export interface DatasourceModel {
   relationships: DataRelationship[];
   unions: string[];
   notes: string[];
+  /** Every column of the data source, from its metadata records and column elements. */
+  columns?: DataColumn[];
 }
 
 export interface DataModel {

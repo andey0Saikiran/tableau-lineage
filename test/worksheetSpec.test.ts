@@ -238,7 +238,7 @@ describe('sorts', () => {
 describe('reference lines', () => {
   const lines = sheet(fields, 'Reference Lines').panes[0].referenceLines;
   it('reads a constant line with its value and scope', () => {
-    expect(lines[0]).toEqual({ kind: 'line', axisField: 'SUM(Sales)', value: 'constant 500', label: 'automatic', scope: 'per-pane' });
+    expect(lines[0]).toEqual({ kind: 'line', axisField: 'SUM(Sales)', value: 'constant 500', label: 'automatic', scope: 'per-pane', computedFrom: null });
   });
   it('reads a line that follows a parameter', () => {
     expect(lines[1]).toMatchObject({ kind: 'line', value: 'constant Target Sales', label: 'Goal', scope: 'per-table' });
@@ -272,7 +272,8 @@ describe('filters', () => {
 describe('title, caption, fit, data sources and dashboards', () => {
   it('keeps tokens in a custom title and turns the run separator into a newline', () => {
     const s = sheet(sheets, 'Titled Sheet');
-    expect(s.title).toBe('<Sheet Name> vs <[Parameters].[Parameter 1]>\nsecond line');
+    expect(s.title).toBe('<Sheet Name> vs <Target Sales>\nsecond line');
+    expect(s.titleInserts).toEqual(['Target Sales']);
     expect(s.caption).toBe('Source: shop orders');
   });
 
@@ -376,7 +377,8 @@ describe('the demo workbook', () => {
   it('rates the demo chart guesses by how the type was found', () => {
     expect(sheet(demo, 'Patients by Cancer Type').chartGuess.confidence).toBe('high');
     expect(sheet(demo, 'Treatment Cost Trends Over Time').chartGuess.confidence).toBe('high');
-    expect(sheet(demo, 'Patient Distribution by Stage').chartGuess.confidence).toBe('high');
+    // The pie has fields on rows and columns too, so the type is less certain than a bare pie.
+    expect(sheet(demo, 'Patient Distribution by Stage').chartGuess.confidence).toBe('medium');
     expect(sheet(demo, 'Treatment Cost vs Survival Correlation').chartGuess.confidence).toBe('medium');
     expect(sheet(demo, 'Total Patients').chartGuess.confidence).toBe('medium');
   });
@@ -405,4 +407,159 @@ describe('every fixture parses', () => {
       }
     });
   }
+});
+
+describe('chart facts: viz extensions, mixed marks, grain, labels, inserts', () => {
+  const facts = xml('spec-chartfacts.twb');
+
+  it('reads a viz extension from the .true twin and lists its encodings once', () => {
+    const s = sheet(facts, 'Extension Sheet');
+    expect(s.mark).toBe('VizExtension');
+    expect(s.vizExtension).toEqual({
+      id: 'com.example.extension.flowmap',
+      url: 'https://extensions.example.test/flowmap/index.html',
+      version: '1.5.0',
+    });
+    expect(s.chartGuess.type).toBe('viz extension (com.example.extension.flowmap)');
+    expect(s.panes[0].encodings.map((e) => [e.channel, e.customType ?? null, e.field?.field])).toEqual([
+      ['custom', 'level', 'Region'],
+      ['custom', 'edge', 'Sales'],
+      ['tooltip', null, 'Profit'],
+    ]);
+    expect(s.markGrain).toBeUndefined();
+    expect(s.notes.join(' ')).toContain('viz extension');
+  });
+
+  it('pairs the viz extension twins by column when the file writes no encoding id', () => {
+    const s = sheet(facts, 'Extension No Ids');
+    expect(s.panes[0].encodings.map((e) => e.channel)).toEqual(['custom', 'custom', 'tooltip']);
+  });
+
+  it('leaves vizExtension null on an ordinary sheet', () => {
+    expect(sheet(facts, 'Combo').vizExtension).toBeNull();
+  });
+
+  it('names Pie plus Circle on a repeated measure a donut chart', () => {
+    const g = sheet(facts, 'Donut').chartGuess;
+    expect(g.type).toBe('donut chart');
+    expect(g.confidence).toBe('medium');
+  });
+
+  it('calls different marks on several panes a combination chart', () => {
+    const g = sheet(facts, 'Combo').chartGuess;
+    expect(g.type).toBe('combination chart');
+    expect(g.confidence).toBe('medium');
+    expect(g.reason).toContain('Bar, Line');
+  });
+
+  it('takes the explicit mark of another pane when the default pane is Automatic, with less trust', () => {
+    const s = sheet(facts, 'Area On Second Pane');
+    expect(s.mark).toBe('Automatic');
+    expect(s.chartGuess.type).toBe('area chart');
+    expect(s.chartGuess.confidence).toBe('medium');
+  });
+
+  it('does not call a Pie plus Circle without a repeated measure a donut', () => {
+    const panes = [
+      { id: null, mark: 'Pie', encodings: [], xAxisName: null, yAxisName: null, referenceLines: [] },
+      { id: '1', mark: 'Circle', encodings: [], xAxisName: null, yAxisName: null, referenceLines: [] },
+    ];
+    const empty = { expression: '', fields: [] };
+    const g = guessChart({ mark: 'Pie', rows: empty, cols: empty, panes });
+    expect(g.type).toBe('pie chart');
+    expect(g.confidence).toBe('low');
+  });
+
+  it('keeps an Automatic sheet with no explicit mark on the shelf-based guess', () => {
+    expect(sheet(charts, 'KPI Auto').chartGuess.confidence).toBe('low');
+  });
+
+  it('lowers the confidence of a pie that also has fields on rows or columns, and says why', () => {
+    const shelves = sheet(facts, 'Pie With Shelves').chartGuess;
+    expect(shelves.type).toBe('pie chart');
+    expect(shelves.confidence).toBe('medium');
+    expect(shelves.reason).toContain('rows or columns');
+    expect(sheet(facts, 'Pie Plain').chartGuess.confidence).toBe('high');
+  });
+
+  it('reads whether the view aggregates', () => {
+    expect(sheet(facts, 'Combo').aggregated).toBe(true);
+    expect(sheet(facts, 'Disaggregated').aggregated).toBe(false);
+    expect(sheet(sheets, 'Titled Sheet').aggregated).toBeNull();
+  });
+
+  it('lists the fields that split the marks and leaves out measures and tooltip', () => {
+    expect(sheet(facts, 'Grain').markGrain).toEqual(['Region', 'MONTH(Order Date)', 'Category', 'MONTH-TRUNC(Order Date)']);
+    expect(sheet(facts, 'One Mark').markGrain).toEqual([]);
+  });
+
+  it('keeps date parts and date truncations apart', () => {
+    const labels = sheet(facts, 'Grain').markGrain ?? [];
+    expect(labels).toContain('MONTH(Order Date)');
+    expect(labels).toContain('MONTH-TRUNC(Order Date)');
+  });
+
+  it('counts Measure Names as splitting marks and measures as splitting only when the view does not aggregate', () => {
+    expect(sheet(facts, 'Measure Names Sort').markGrain).toEqual(['Measure Names']);
+    expect(sheet(facts, 'Disaggregated').markGrain).toEqual(['Sales', 'Profit']);
+  });
+
+  it('reads mark labels as on, off or not said', () => {
+    expect(sheet(facts, 'Labels On').labelsShown).toBe(true);
+    expect(sheet(facts, 'Labels Off').labelsShown).toBe(false);
+    expect(sheet(facts, 'Labels Unsaid').labelsShown).toBeNull();
+  });
+
+  it('resolves inserts in the title and caption to field labels and lists them', () => {
+    const s = sheet(facts, 'Inserts');
+    expect(s.title).toBe('Total <SUM(Sales)> for <Sheet Name> at <Target Sales> and <SUM(Sales)> <[broken');
+    expect(s.caption).toBe('By <Region>');
+    expect(s.titleInserts).toEqual(['SUM(Sales)', 'Target Sales', 'Region']);
+    expect(sheet(facts, 'Combo').titleInserts).toEqual([]);
+  });
+
+  it('prints Measure Names members of a manual sort as field labels, and other members as written', () => {
+    const s = sheet(facts, 'Measure Names Sort');
+    expect(s.sorts[0].manualOrder).toEqual(['SUM(Profit)', 'SUM(Sales)']);
+    expect(s.sorts[1].manualOrder).toEqual(['[18,24]', 'East']);
+  });
+
+  it('says what a reference line is computed from and its scope as stored', () => {
+    const lines = sheet(facts, 'Reference Lines').panes[0].referenceLines;
+    expect(lines[0]).toMatchObject({ value: 'average', scope: 'per-pane', computedFrom: 'SUM(Sales)' });
+    expect(lines[1]).toMatchObject({ value: 'constant 500', scope: 'per-table', computedFrom: null });
+  });
+
+  it('survives a column, a sheet and a mark class named like Object methods', () => {
+    const s = sheet(facts, 'constructor');
+    expect(s.cols.fields[0].field).toBe('constructor');
+    expect(s.cols.fields[0].source).toBe('field');
+    expect(s.markGrain).toEqual(['constructor']);
+    expect(typeof s.chartGuess.type).toBe('string');
+    expect(typeof sheet(facts, 'Proto Mark').chartGuess.type).toBe('string');
+  });
+
+  it('clips long strings the file controls and never throws on them', () => {
+    const long = 'x'.repeat(20000);
+    const src = fs
+      .readFileSync(path.join(FIXTURES, 'spec-chartfacts.twb'), 'utf8')
+      .replace('<mark class="Pie"/><encodings><wedge-size', `<mark class="${long}"/><encodings><wedge-size`)
+      .split('<datasource caption="Shop Orders"')
+      .join(`<datasource caption="${long}"`);
+    const out = extractWorksheetSpecsFromXml(src, 'long');
+    for (const s of out) {
+      expect(JSON.stringify(s).length).toBeLessThan(60000);
+    }
+    expect(out.find((s) => s.name === 'Pie With Shelves')?.mark.length).toBe(500);
+    expect(out[0].datasources[0].length).toBe(500);
+  });
+
+  it('keeps the demo working with the new facts', () => {
+    const demo = extractWorksheetSpecsFromTwbx(toBuffer(DEMO), 'demo.twbx');
+    expect(demo).toHaveLength(12);
+    for (const s of demo) {
+      expect(typeof s.aggregated === 'boolean' || s.aggregated === null).toBe(true);
+      expect(Array.isArray(s.markGrain)).toBe(true);
+    }
+  });
 });

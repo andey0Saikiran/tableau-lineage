@@ -13,11 +13,14 @@ import { extractFiltersFromXml, type WorkbookFilter } from './filterExtractor';
 import { filterExcludes, readSheetFilters } from './sheetFilters';
 import {
   attr,
+  attrBool,
   buildFieldIndex,
   buildInstanceIndex,
   childElements,
   descendants,
+  fcpVariant,
   firstChild,
+  localName,
   parseFieldRef,
   parseRoot,
   pseudoFieldLabel,
@@ -36,6 +39,7 @@ import type {
   ReferenceLineSpec,
   ShelfSpec,
   SortSpec,
+  VizExtensionSpec,
   WorksheetSpec,
 } from './layoutTypes';
 
@@ -48,9 +52,17 @@ const MAX_SORTS = 100;
 const MAX_MEMBERS = 50;
 const MAX_TEXT = 2000;
 const MAX_NAME = 500;
+const MAX_NOTES = 40;
+const MAX_INSERTS = 100;
+const MAX_DATASOURCES = 50;
+const MAX_DASHBOARD_REFS = 200;
 
 function clip(s: string, max = MAX_NAME): string {
   return s.length > max ? s.slice(0, max) : s;
+}
+
+function clipOrNull(s: string | null): string | null {
+  return s == null ? null : clip(s);
 }
 
 // ── Field labels ─────────────────────────────────────────────────────────────
@@ -142,7 +154,9 @@ function makeRef(raw: string, ctx: RefContext): FieldRef {
     else if (parsed.suffix === 'qk') pill = 'continuous';
   }
 
-  const pseudo = pseudoFieldLabel(parsed.column);
+  // Only a real label counts: a column named like an Object method must not come back as a function.
+  const pseudoRaw = pseudoFieldLabel(parsed.column);
+  const pseudo = typeof pseudoRaw === 'string' ? pseudoRaw : null;
   let source: FieldRef['source'];
   if (parsed.column === ':Measure Names') source = 'measure-names';
   else if (parsed.column === 'Multiple Values') source = 'measure-values';
@@ -159,11 +173,11 @@ function makeRef(raw: string, ctx: RefContext): FieldRef {
   return {
     raw: clip(raw),
     field: clip(field),
-    datasource: resolved.datasourceLabel,
-    derivation: inst ? inst.derivation : null,
+    datasource: resolved.datasourceLabel == null ? null : clip(resolved.datasourceLabel),
+    derivation: inst && inst.derivation != null ? clip(inst.derivation) : null,
     pill,
     role,
-    dataType: meta?.datatype ?? stub?.datatype ?? null,
+    dataType: clipOrNull(meta?.datatype ?? stub?.datatype ?? null),
     source,
     tableCalc: inst ? inst.tableCalc : false,
   };
@@ -248,7 +262,7 @@ function referenceLineKind(rl: Element): string {
 }
 
 function readReferenceLine(rl: Element, ctx: RefContext): ReferenceLineSpec {
-  const formula = attr(rl, 'formula');
+  const formula = clipOrNull(attr(rl, 'formula'));
   const parts: string[] = [];
   if (formula) parts.push(formula);
   const param = attr(rl, 'reference-parameter');
@@ -264,27 +278,57 @@ function readReferenceLine(rl: Element, ctx: RefContext): ReferenceLineSpec {
     axisField: labelOf(attr(rl, 'axis-column'), ctx),
     value: parts.length ? clip(parts.join(' ')) : null,
     label: clip(attr(rl, 'label') || attr(rl, 'label-type') || '') || null,
-    scope: attr(rl, 'scope'),
+    scope: clipOrNull(attr(rl, 'scope')),
+    computedFrom: labelOf(attr(rl, 'value-column'), ctx),
   };
 }
 
+/** Of two twins written behind a feature-flag prefix, the .true one is the one in use. */
+function preferTrue(list: Element[]): Element | null {
+  return list.find((e) => fcpVariant(e) === 'true') ?? list[0] ?? null;
+}
+
+function readVizExtension(panesEl: Element | null): VizExtensionSpec | null {
+  if (!panesEl) return null;
+  for (const pane of childElements(panesEl, 'pane')) {
+    const addIn = preferTrue(childElements(pane, 'add-in'));
+    if (!addIn) continue;
+    return {
+      id: clipOrNull(attr(addIn, 'add-in-id')),
+      url: clipOrNull(attr(addIn, 'extension-url')),
+      version: clipOrNull(attr(addIn, 'extension-version')),
+    };
+  }
+  return null;
+}
+
 function readPane(pane: Element, ctx: RefContext): PaneSpec {
-  const markEl = firstChild(pane, 'mark');
+  const markEl = preferTrue(childElements(pane, 'mark'));
   const encodings: EncodingSpec[] = [];
   const encEl = firstChild(pane, 'encodings');
   if (encEl) {
-    for (const e of childElements(encEl)) {
+    const kids = childElements(encEl);
+    // A viz extension stores every encoding twice (a plain one and a custom one). Keep the .true twin.
+    // The twins share an encoding id when the file writes one, and a column otherwise.
+    const twinKey = (e: Element): string => `${attr(e, 'encoding-id') ?? ''}|${attr(e, 'column') ?? ''}`;
+    const trueKeys = new Set<string>();
+    for (const e of kids) if (fcpVariant(e) === 'true') trueKeys.add(twinKey(e));
+    for (const e of kids) {
       if (encodings.length >= MAX_ENCODINGS) break;
+      if (fcpVariant(e) === 'false' && trueKeys.has(twinKey(e))) continue;
       const col = attr(e, 'column');
-      encodings.push({
-        channel: clip(e.nodeName.replace(/^_\.fcp\.[^.]+\.(?:true|false)\.\.\./, '')),
+      const customType = attr(e, 'custom-type-name');
+      const enc: EncodingSpec = {
+        channel: clip(localName(e)),
         field: col && col.trim() !== '' ? makeRef(col.trim(), ctx) : null,
-      });
+      };
+      if (customType != null) enc.customType = clip(customType);
+      encodings.push(enc);
     }
   }
   return {
-    id: attr(pane, 'id'),
-    mark: (markEl && attr(markEl, 'class')) || 'Automatic',
+    id: clipOrNull(attr(pane, 'id')),
+    mark: clip((markEl && attr(markEl, 'class')) || 'Automatic'),
     encodings,
     xAxisName: axisName(attr(pane, 'x-axis-name'), ctx),
     yAxisName: axisName(attr(pane, 'y-axis-name'), ctx),
@@ -311,13 +355,24 @@ function direction(v: string | null): 'ASC' | 'DESC' | null {
   return u === 'ASC' || u === 'DESC' ? u : null;
 }
 
-function manualOrder(el: Element): string[] {
+/**
+ * A member of Measure Names is written as a field reference. Print it as the
+ * field's label. Only members of Measure Names are read this way, because a
+ * member of another field can look like a reference ("[18,24]").
+ */
+function measureNameMember(member: string, ctx: RefContext): string {
+  const m = member.trim();
+  if (m.startsWith('[') && splitBracketGroups(m).length >= 2) return clip(fieldLabel(makeRef(m, ctx)));
+  return clip(m);
+}
+
+function manualOrder(el: Element, ctx: RefContext, onMeasureNames: boolean): string[] {
   const out: string[] = [];
   for (const b of descendants(el, 'bucket')) {
     if (out.length >= MAX_MEMBERS) break;
     let t = (b.textContent ?? '').trim();
     if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) t = t.slice(1, -1);
-    out.push(clip(t));
+    out.push(onMeasureNames ? measureNameMember(t, ctx) : clip(t));
   }
   return out;
 }
@@ -337,14 +392,17 @@ function readSorts(view: Element | null, ctx: RefContext): SortSpec[] {
     else if (tag === 'alphabetic-sort') kind = 'alphabetic';
     else if (tag === 'sort') kind = attr(el, 'class') || 'unknown';
     if (kind == null) continue;
-    const field = labelOf(attr(el, 'column'), ctx);
+    kind = clip(kind);
+    const column = attr(el, 'column');
+    const field = labelOf(column, ctx);
     if (!field) continue;
     add({
       field,
       kind,
       direction: direction(attr(el, 'direction')),
       by: kind === 'computed' ? labelOf(attr(el, 'using'), ctx) : null,
-      manualOrder: kind === 'manual' ? manualOrder(el) : [],
+      manualOrder:
+        kind === 'manual' ? manualOrder(el, ctx, column != null && parseFieldRef(column.trim()).column === ':Measure Names') : [],
     });
   }
   for (const s of [...descendants(view, 'shelf-sort-v2'), ...descendants(view, 'shelf-sort')]) {
@@ -388,7 +446,65 @@ function readMeasureValues(ws: Element, ctx: RefContext, notes: string[]): strin
 
 // ── Title, caption, window, data sources, dashboards ─────────────────────────
 
-function formattedText(ws: Element, tag: 'title' | 'caption'): string | null {
+/**
+ * End of an insert such as "<[data source].[instance]>" that starts at `start`
+ * (the "<"), or -1. The scan stops after MAX_NAME characters, so a long run of
+ * "<[" cannot make the reading quadratic.
+ */
+function insertEnd(text: string, start: number): number {
+  const limit = Math.min(text.length, start + MAX_NAME);
+  let i = start + 1;
+  let groups = 0;
+  while (i < limit && text[i] === '[') {
+    i++;
+    while (i < limit) {
+      if (text[i] === ']') {
+        if (text[i + 1] === ']') {
+          i += 2;
+          continue;
+        }
+        break;
+      }
+      i++;
+    }
+    if (i >= limit) return -1;
+    i++;
+    groups++;
+    if (text[i] === '.' && text[i + 1] === '[') {
+      i++;
+      continue;
+    }
+    break;
+  }
+  return groups > 0 && text[i] === '>' ? i + 1 : -1;
+}
+
+/**
+ * Replaces each field or parameter insert with "<label>", the label the shelves
+ * would show for it. Inserts such as <Sheet Name> or <Value> are left alone.
+ */
+function resolveInserts(text: string, ctx: RefContext, labels: string[]): string {
+  let out = '';
+  let from = 0;
+  let found = 0;
+  let i = text.indexOf('<[');
+  while (i !== -1 && found < MAX_INSERTS) {
+    const end = insertEnd(text, i);
+    if (end === -1) {
+      i = text.indexOf('<[', i + 2);
+      continue;
+    }
+    const label = clip(fieldLabel(makeRef(text.slice(i + 1, end - 1), ctx)));
+    out += text.slice(from, i) + '<' + label + '>';
+    if (!labels.includes(label)) labels.push(label);
+    from = end;
+    found++;
+    i = text.indexOf('<[', end);
+  }
+  return out + text.slice(from);
+}
+
+function formattedText(ws: Element, tag: 'title' | 'caption', ctx: RefContext, inserts: string[]): string | null {
   const opts = firstChild(ws, 'layout-options');
   const el = opts ? firstChild(opts, tag) : null;
   const ft = el ? firstChild(el, 'formatted-text') : null;
@@ -399,7 +515,7 @@ function formattedText(ws: Element, tag: 'title' | 'caption'): string | null {
     // Real files separate runs with "Æ" and a line break; read that pair as a newline.
     .replace(/\u00C6\r?\n/g, '\n')
     .trim();
-  return text === '' ? null : clip(text, MAX_TEXT);
+  return text === '' ? null : clip(resolveInserts(text, ctx, inserts), MAX_TEXT);
 }
 
 function readFit(root: Element, sheetName: string): string | null {
@@ -408,7 +524,7 @@ function readFit(root: Element, sheetName: string): string | null {
       if (attr(w, 'class') !== 'worksheet' || attr(w, 'name') !== sheetName) continue;
       const vp = firstChild(w, 'viewpoint');
       const zoom = vp ? firstChild(vp, 'zoom') : null;
-      return zoom ? attr(zoom, 'type') : null;
+      return zoom ? clipOrNull(attr(zoom, 'type')) : null;
     }
   }
   return null;
@@ -421,7 +537,7 @@ function readDatasources(view: Element | null, index: FieldIndex): string[] {
   for (const d of childElements(list, 'datasource')) {
     const name = attr(d, 'name') || '';
     const label = attr(d, 'caption') || index.datasources.get(name)?.label || name;
-    if (label && !out.includes(label)) out.push(clip(label));
+    if (label && out.length < MAX_DATASOURCES && !out.includes(clip(label))) out.push(clip(label));
   }
   return out;
 }
@@ -431,7 +547,7 @@ function readDashboards(root: Element, sheetName: string): string[] {
   for (const group of childElements(root, 'dashboards')) {
     for (const d of childElements(group, 'dashboard')) {
       const name = attr(d, 'name');
-      if (!name || out.includes(name)) continue;
+      if (!name || out.length >= MAX_DASHBOARD_REFS || out.includes(clip(name))) continue;
       // Filter and legend zones also carry the sheet name, but they have a type.
       const placed = descendants(d, 'zone').some(
         (z) => attr(z, 'name') === sheetName && attr(z, 'type-v2') == null && attr(z, 'type') == null,
@@ -466,19 +582,74 @@ function isGeographic(f: FieldRef): boolean {
   return f.source === 'generated' && (f.field.startsWith('Latitude') || f.field.startsWith('Longitude'));
 }
 
-const EXPLICIT_MARKS: Record<string, [string, string]> = {
-  bar: ['bar chart', 'bar'],
-  line: ['line chart', 'line'],
-  area: ['area chart', 'area'],
-  pie: ['pie chart', 'pie'],
-  ganttbar: ['Gantt chart', 'Gantt bar'],
-  square: ['highlight table or heat map', 'square'],
-  heatmap: ['density map', 'heatmap'],
-  multipolygon: ['filled map or polygon', 'multipolygon'],
-  polygon: ['filled map or polygon', 'polygon'],
-};
+// A Map, not an object: the key comes from the workbook, and a mark class named "constructor" must not find a function.
+const EXPLICIT_MARKS = new Map<string, [string, string]>([
+  ['bar', ['bar chart', 'bar']],
+  ['line', ['line chart', 'line']],
+  ['area', ['area chart', 'area']],
+  ['pie', ['pie chart', 'pie']],
+  ['ganttbar', ['Gantt chart', 'Gantt bar']],
+  ['square', ['highlight table or heat map', 'square']],
+  ['heatmap', ['density map', 'heatmap']],
+  ['multipolygon', ['filled map or polygon', 'multipolygon']],
+  ['polygon', ['filled map or polygon', 'polygon']],
+]);
 
-export function guessChart(spec: Pick<WorksheetSpec, 'mark' | 'rows' | 'cols' | 'panes'>): ChartGuess {
+type GuessInput = Pick<WorksheetSpec, 'mark' | 'rows' | 'cols' | 'panes'> & { vizExtension?: VizExtensionSpec | null };
+
+/** The guess for one explicit mark type. */
+function explicitGuess(mark: string, rows: ShelfSpec, cols: ShelfSpec): ChartGuess {
+  const key = mark.toLowerCase();
+  const rowMeasure = rows.fields.some(isMeasureAxis);
+  const colMeasure = cols.fields.some(isMeasureAxis);
+  const stored = (what: string): string => `The mark type is ${mark}, which the file stores explicitly, so this is ${what}.`;
+  const known = EXPLICIT_MARKS.get(key);
+  if (key === 'pie' && known && rows.fields.length + cols.fields.length > 0) {
+    return {
+      type: known[0],
+      reason: `The mark type is Pie, which the file stores explicitly, but fields also sit on rows or columns. That can be one pie per row or column member, or a pie used as part of another chart, so the type is less certain.`,
+      confidence: 'medium',
+    };
+  }
+  if (known) return { type: known[0], reason: `The mark type is ${mark}, which the file stores explicitly.`, confidence: 'high' };
+  if (key === 'circle' || key === 'shape') {
+    if (rowMeasure && colMeasure) {
+      return { type: 'scatter plot', reason: stored('a scatter plot because both shelves hold a measure'), confidence: 'medium' };
+    }
+    return { type: 'circle or shape chart', reason: `The mark type is ${mark}, which the file stores explicitly.`, confidence: 'medium' };
+  }
+  if (key === 'text') {
+    if (rows.fields.length === 0 && cols.fields.length === 0) {
+      return { type: 'single number (KPI)', reason: 'The mark type is Text, which the file stores explicitly, and both shelves are empty.', confidence: 'medium' };
+    }
+    return { type: 'text table', reason: 'The mark type is Text, which the file stores explicitly, and fields sit on the shelves.', confidence: 'medium' };
+  }
+  return { type: clip(key), reason: `The mark type is ${mark}, which the file stores explicitly.`, confidence: 'high' };
+}
+
+/** Explicit marks across all panes, each once, in order. Text is dropped when other marks exist, because a Text pane usually only adds labels. */
+function explicitMarks(panes: PaneSpec[]): string[] {
+  const out: string[] = [];
+  for (const p of panes) {
+    if (p.mark.toLowerCase() !== 'automatic' && !out.some((m) => m.toLowerCase() === p.mark.toLowerCase())) out.push(p.mark);
+  }
+  const withoutText = out.filter((m) => m.toLowerCase() !== 'text');
+  return withoutText.length > 0 ? withoutText : out;
+}
+
+/** True when one measure axis appears twice on the shelves (the usual way a donut chart is built). */
+function repeatsAMeasure(fields: FieldRef[]): boolean {
+  const seen = new Set<string>();
+  for (const f of fields) {
+    if (!isMeasureAxis(f)) continue;
+    const label = fieldLabel(f);
+    if (seen.has(label)) return true;
+    seen.add(label);
+  }
+  return false;
+}
+
+export function guessChart(spec: GuessInput): ChartGuess {
   const { rows, cols } = spec;
   const all = [...rows.fields, ...cols.fields];
   const geo = all.filter(isGeographic);
@@ -487,30 +658,54 @@ export function guessChart(spec: Pick<WorksheetSpec, 'mark' | 'rows' | 'cols' | 
     return { type: 'map', reason: `The shelves hold the generated ${names} fields, which Tableau uses to draw a map.`, confidence: 'medium' };
   }
 
-  const mark = spec.mark;
-  const key = mark.toLowerCase();
-  const rowMeasure = rows.fields.some(isMeasureAxis);
-  const colMeasure = cols.fields.some(isMeasureAxis);
-  const stored = (what: string): string => `The mark type is ${mark}, which the file stores explicitly, so this is ${what}.`;
-
-  if (key !== 'automatic') {
-    const known = EXPLICIT_MARKS[key];
-    if (known) return { type: known[0], reason: `The mark type is ${mark}, which the file stores explicitly.`, confidence: 'high' };
-    if (key === 'circle' || key === 'shape') {
-      if (rowMeasure && colMeasure) {
-        return { type: 'scatter plot', reason: stored('a scatter plot because both shelves hold a measure'), confidence: 'medium' };
-      }
-      return { type: 'circle or shape chart', reason: `The mark type is ${mark}, which the file stores explicitly.`, confidence: 'medium' };
-    }
-    if (key === 'text') {
-      if (rows.fields.length === 0 && cols.fields.length === 0) {
-        return { type: 'single number (KPI)', reason: 'The mark type is Text, which the file stores explicitly, and both shelves are empty.', confidence: 'medium' };
-      }
-      return { type: 'text table', reason: 'The mark type is Text, which the file stores explicitly, and fields sit on the shelves.', confidence: 'medium' };
-    }
-    return { type: key, reason: `The mark type is ${mark}, which the file stores explicitly.`, confidence: 'high' };
+  const ext = spec.vizExtension;
+  if (ext || spec.panes.some((p) => p.mark.toLowerCase() === 'vizextension')) {
+    const name = ext?.id ? ` (${ext.id})` : '';
+    return {
+      type: `viz extension${name}`,
+      reason: `The mark type is VizExtension${ext?.id ? `, from the extension ${ext.id}` : ''}, which the file stores explicitly. The extension decides how the fields are drawn, so the shelves do not name the chart.`,
+      confidence: 'medium',
+    };
   }
 
+  const marks = explicitMarks(spec.panes);
+  const keys = new Set(marks.map((m) => m.toLowerCase()));
+  if (marks.length >= 2) {
+    if (keys.size === 2 && keys.has('pie') && keys.has('circle')) {
+      if (repeatsAMeasure(all)) {
+        return {
+          type: 'donut chart',
+          reason: 'The panes use Pie and Circle marks and one measure sits on the shelves twice. That is the usual way to build a donut chart (the circle is the hole). The file does not name the chart type.',
+          confidence: 'medium',
+        };
+      }
+      return {
+        type: 'pie chart',
+        reason: 'The panes use Pie and Circle marks. The circle may be a hole (a donut chart) or a separate layer. The file does not say which.',
+        confidence: 'low',
+      };
+    }
+    return {
+      type: 'combination chart',
+      reason: `The panes use different marks (${marks.join(', ')}), so more than one chart type shares the view. Whether they share an axis is not determined.`,
+      confidence: 'medium',
+    };
+  }
+
+  const first = spec.mark;
+  if (first.toLowerCase() !== 'automatic') return explicitGuess(first, rows, cols);
+  if (marks.length === 1) {
+    // The default pane is Automatic and another pane carries the only explicit mark: use it, with less trust.
+    const g = explicitGuess(marks[0], rows, cols);
+    return {
+      type: g.type,
+      reason: `The default pane's mark is Automatic and another pane stores ${marks[0]}. ${g.reason}`,
+      confidence: g.confidence === 'high' ? 'medium' : g.confidence,
+    };
+  }
+
+  const rowMeasure = rows.fields.some(isMeasureAxis);
+  const colMeasure = cols.fields.some(isMeasureAxis);
   const tail = 'Inferred, not stored in the file.';
   if (rows.fields.length === 0 && cols.fields.length === 0) {
     const hasText = spec.panes.some((p) => p.encodings.some((e) => e.channel === 'text'));
@@ -531,6 +726,52 @@ export function guessChart(spec: Pick<WorksheetSpec, 'mark' | 'rows' | 'cols' | 
   return { type: 'bar chart', reason: `One shelf holds a continuous measure and the other does not hold a date. ${tail}`, confidence: 'low' };
 }
 
+// ── Mark grain ───────────────────────────────────────────────────────────────
+
+// Marks-card channels that split the marks. Tooltip does not; wedge-size and angle carry measures.
+const SPLITTING_CHANNELS = new Set(['color', 'size', 'shape', 'text', 'label', 'lod', 'path']);
+const NON_SPLITTING_DERIVATIONS = new Set([...AGGREGATIONS, 'Attribute', 'Collect', 'Kurtosis', 'Skewness']);
+
+function splitsMarks(f: FieldRef, aggregated: boolean | null): boolean {
+  if (f.source === 'measure-values' || f.source === 'parameter') return false;
+  if (f.source === 'measure-names') return true;
+  if (isGeographic(f) || f.tableCalc) return false;
+  const d = f.derivation;
+  if (d != null && NON_SPLITTING_DERIVATIONS.has(d)) return false;
+  if (f.role === 'measure') {
+    // A measure with no aggregation (or one the calculation aggregates itself) splits marks only when the view does not aggregate.
+    return d !== 'User' && aggregated === false;
+  }
+  return true;
+}
+
+function readMarkGrain(rows: ShelfSpec, cols: ShelfSpec, panes: PaneSpec[], aggregated: boolean | null): string[] {
+  const out: string[] = [];
+  const add = (f: FieldRef) => {
+    if (out.length >= MAX_SHELF_FIELDS || !splitsMarks(f, aggregated)) return;
+    const label = fieldLabel(f);
+    if (!out.includes(label)) out.push(label);
+  };
+  for (const f of rows.fields) add(f);
+  for (const f of cols.fields) add(f);
+  for (const p of panes) for (const e of p.encodings) if (e.field && SPLITTING_CHANNELS.has(e.channel)) add(e.field);
+  return out;
+}
+
+/** Whether mark labels are on, from the style rules of the sheet and its panes. */
+function readLabelsShown(ws: Element): boolean | null {
+  let seen = false;
+  for (const f of descendants(ws, 'format')) {
+    if (attr(f, 'attr') !== 'mark-labels-show') continue;
+    const rule = f.parentNode as Element | null;
+    if (!rule || localName(rule) !== 'style-rule' || attr(rule, 'element') !== 'mark') continue;
+    const v = attr(f, 'value');
+    if (v === 'true') return true;
+    if (v === 'false') seen = true;
+  }
+  return seen ? false : null;
+}
+
 // ── Putting a worksheet together ─────────────────────────────────────────────
 
 function usesMeasureNamesOrValues(fields: FieldRef[]): boolean {
@@ -544,7 +785,8 @@ function readWorksheet(
   filters: WorkbookFilter[],
   worksheetNames: Set<string>,
 ): WorksheetSpec {
-  const name = clip(attr(ws, 'name') || '');
+  const rawName = attr(ws, 'name') || '';
+  const name = clip(rawName);
   const ctx: RefContext = { index, instances: buildInstanceIndex(ws), stubs: buildStubs(ws) };
   const table = firstChild(ws, 'table');
   const view = table ? firstChild(table, 'view') : null;
@@ -554,7 +796,20 @@ function readWorksheet(
   const panes = readPanes(table, ctx);
   const mark = panes[0].mark;
   const notes: string[] = [];
+  const addNote = (note: string) => {
+    if (notes.includes(note)) return;
+    if (notes.length < MAX_NOTES) notes.push(note);
+    else if (notes.length === MAX_NOTES) notes.push('More notes were left out.');
+  };
+  const vizExtension = readVizExtension(table ? firstChild(table, 'panes') : null);
+  const aggEl = view ? firstChild(view, 'aggregation') : null;
+  const aggregated = aggEl ? attrBool(aggEl, 'value') : null;
 
+  if (vizExtension) {
+    addNote(
+      `This sheet draws with a viz extension${vizExtension.id ? ` (${vizExtension.id})` : ''}. The fields are listed once, as the file stores them; the extension's own settings are not read.`,
+    );
+  }
   if (panes.length > 1) {
     notes.push(
       `This sheet has ${panes.length} mark panes (several measures or a dual axis). The spec lists each pane; whether two of them share one area as a dual axis is not determined.`,
@@ -573,15 +828,14 @@ function readWorksheet(
     const label = fieldLabel(f);
     if (seen.has(label)) continue;
     seen.add(label);
-    notes.push(
+    addNote(
       `Uses a table calculation on ${label}. Its result depends on how the view is laid out (addressing and partitioning), which this spec does not reproduce.`,
     );
   }
 
   for (const f of everyField) {
     if (!f.raw.includes('[__tableau_internal_object_id__]')) continue;
-    const note = `${fieldLabel(f)} is the row count Tableau generates for the table ${f.field}.`;
-    if (!notes.includes(note)) notes.push(note);
+    addNote(`${fieldLabel(f)} is the row count Tableau generates for the table ${f.field}.`);
   }
 
   let measureValues: string[] = [];
@@ -590,23 +844,32 @@ function readWorksheet(
     measureValues = readMeasureValues(ws, ctx, notes);
   }
 
+  const inserts: string[] = [];
+  const title = formattedText(ws, 'title', ctx, inserts);
+  const caption = formattedText(ws, 'caption', ctx, inserts);
+
   return {
     name,
-    title: formattedText(ws, 'title'),
-    caption: formattedText(ws, 'caption'),
+    title,
+    caption,
     datasources: readDatasources(view, index),
     rows,
     cols,
     panes,
     mark,
-    chartGuess: guessChart({ mark, rows, cols, panes }),
+    vizExtension,
+    chartGuess: guessChart({ mark, rows, cols, panes, vizExtension }),
+    aggregated,
+    markGrain: vizExtension ? undefined : readMarkGrain(rows, cols, panes, aggregated),
+    labelsShown: readLabelsShown(ws),
+    titleInserts: inserts.slice(0, MAX_INSERTS),
     filters: readSheetFilters(ws, name, filters, worksheetNames, (raw) => makeRef(raw, ctx).field),
     sorts: readSorts(view, ctx).slice(0, MAX_SORTS),
     measureValues,
     // The file's marker for a true dual axis is not verified, so this stays unknown.
     dualAxis: null,
-    fit: readFit(root, name),
-    dashboards: readDashboards(root, name),
+    fit: readFit(root, rawName),
+    dashboards: readDashboards(root, rawName),
     notes,
   };
 }

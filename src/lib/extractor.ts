@@ -78,6 +78,23 @@ export function isTopLevelDatasource(ds: Element, root: Element): boolean {
   return (parent.parentNode as Element | null) === root;
 }
 
+/**
+ * A column name without the brackets Tableau writes around it. One linear pass:
+ * a regex with a repeated bracket class backtracks on a name made of brackets.
+ */
+function trimBrackets(s: string): string {
+  let a = 0;
+  let b = s.length;
+  while (a < b && (s[a] === '[' || s[a] === ']')) a++;
+  while (b > a && (s[b - 1] === '[' || s[b - 1] === ']')) b--;
+  return s.slice(a, b);
+}
+
+/** Older workbooks copy every parameter into the data sources as a <column> carrying this attribute. */
+function isParameterCopy(col: Element): boolean {
+  return col.hasAttribute('param-domain-type');
+}
+
 /** Find the first direct-child element named `tag` (not a descendant search). */
 function findChild(el: Element, tag: string): Element | null {
   for (let n = el.firstChild; n; n = n.nextSibling) {
@@ -117,6 +134,8 @@ interface ExtractState {
   paramAliasToDisplay: Map<string, string>; // caption|internal|cleanInternal -> display
   rawFields: Set<string>;
   calculatedFields: CalculatedField[];
+  /** Names a person sees for the workbook's own fields (not parameters). */
+  fieldNames: Set<string>;
 }
 
 function newState(): ExtractState {
@@ -127,6 +146,7 @@ function newState(): ExtractState {
     paramAliasToDisplay: new Map(),
     rawFields: new Set(),
     calculatedFields: [],
+    fieldNames: new Set(),
   };
 }
 
@@ -147,7 +167,7 @@ function extractParameters(root: Element, s: ExtractState): void {
       const value = col.getAttribute('value') || '';
       const datatype = col.getAttribute('datatype') || 'string';
 
-      const cleanInternal = internalName.replace(/^[[\]]+|[[\]]+$/g, '');
+      const cleanInternal = trimBrackets(internalName);
       const displayName = caption || cleanInternal;
 
       s.parameterNames.add(displayName);
@@ -223,6 +243,34 @@ function buildFieldMappings(root: Element, s: ExtractState): void {
   }
 }
 
+/** True for a column that belongs to the Parameters data source or to a worksheet's stub of it. */
+function inParametersSource(col: Element): boolean {
+  for (let p = col.parentNode as Element | null; p && p.nodeType === 1; p = p.parentNode as Element | null) {
+    if (p.tagName === 'datasource') {
+      const n = (p.getAttribute('caption') || p.getAttribute('name') || '').toLowerCase();
+      if (n === 'parameters') return true;
+    } else if (p.tagName === 'datasource-dependencies' && p.getAttribute('datasource') === 'Parameters') {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The names the workbook's own fields go by, so a parameter whose caption is
+ * the same as a field's can be told apart in a formula. A parameter's copies
+ * inside the data sources are not fields.
+ */
+function collectFieldNames(root: Element, s: ExtractState): void {
+  const columns = root.getElementsByTagName('column');
+  for (let i = 0; i < columns.length; i++) {
+    const col = columns[i];
+    const name = col.getAttribute('name');
+    if (!name || isParameterCopy(col) || inParametersSource(col)) continue;
+    s.fieldNames.add(col.getAttribute('caption') || trimBrackets(name));
+  }
+}
+
 /**
  * What one data source declares: captions for its own columns, and the set of
  * column names it owns at all.
@@ -267,9 +315,12 @@ function extractCalculatedFields(root: Element, s: ExtractState): void {
       const col = columns[j];
       const calc = findChild(col, 'calculation');
       if (!calc) continue;
+      // A parameter's copy is a parameter, listed once under parameters.
+      if (isParameterCopy(col)) continue;
 
       const rawName = col.getAttribute('name') || '';
-      const fieldName = col.getAttribute('caption') || rawName;
+      // A calculation with no caption is stored as name='[Close Year]'.
+      const fieldName = col.getAttribute('caption') || trimBrackets(rawName);
       const rawFormula = calc.getAttribute('formula') || '';
 
       // `tagged` carries PARAM_TAG markers on resolved parameter refs; `formula`
@@ -277,7 +328,7 @@ function extractCalculatedFields(root: Element, s: ExtractState): void {
       // are read from a copy with comments and string literals blanked out, so
       // a commented-out reference never counts as real usage.
       const tagged = replaceFieldNames(rawFormula, s, scoped);
-      const formula = tagged.split(PARAM_TAG).join('');
+      const formula = untagParameters(tagged, s);
       const { ingredients, paramDeps } = extractDependencies(stripNonCode(tagged));
       const { fieldType, isTableCalc, lodType } = determineFieldType(formula);
 
@@ -293,6 +344,18 @@ function extractCalculatedFields(root: Element, s: ExtractState): void {
       });
     }
   }
+}
+
+/**
+ * The formula as a person reads it: parameter markers removed. A parameter
+ * whose caption is also a field's caption keeps its [Parameters]. qualifier,
+ * otherwise the two cannot be told apart. Every other reference is unchanged.
+ */
+function untagParameters(tagged: string, s: ExtractState): string {
+  if (tagged.indexOf(PARAM_TAG) < 0) return tagged;
+  return tagged.replace(/\[\u0001([^\]]*)\]/g, (_m, name: string) =>
+    s.fieldNames.has(name) ? '[Parameters].[' + name + ']' : '[' + name + ']',
+  );
 }
 
 function replaceFieldNames(formula: string, s: ExtractState, scoped?: DsCaptions): string {
@@ -455,7 +518,7 @@ function collectAllColumns(root: Element): WorkbookColumn[] {
       const internalName = col.getAttribute('name') || '';
       if (!internalName) continue;
       const caption = col.getAttribute('caption') || '';
-      const cleanInternal = internalName.replace(/^[[\]]+|[[\]]+$/g, '');
+      const cleanInternal = trimBrackets(internalName);
       const key = `${dsName}\0${cleanInternal.toLowerCase()}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -485,17 +548,15 @@ function identifyRawFields(s: ExtractState): void {
   );
 }
 
-function computeStats(s: ExtractState): LineageStats {
-  const datasources = new Set<string>();
+function computeStats(s: ExtractState, datasourceCount: number): LineageStats {
   let lod = 0;
   let tableCalcs = 0;
   for (const f of s.calculatedFields) {
-    datasources.add(f.datasource);
     if (f.lod_type) lod++;
     if (f.is_table_calc) tableCalcs++;
   }
   return {
-    datasources: datasources.size,
+    datasources: datasourceCount,
     calculated_fields: s.calculatedFields.length,
     raw_fields: s.rawFields.size,
     parameters: s.parameters.length,
@@ -503,6 +564,19 @@ function computeStats(s: ExtractState): LineageStats {
     table_calcs: tableCalcs,
     total_fields: s.calculatedFields.length + s.rawFields.size,
   };
+}
+
+/** The workbook's data sources, as the structure panel counts them: not the Parameters pseudo source. */
+function countDatasources(root: Element): number {
+  let n = 0;
+  const datasources = root.getElementsByTagName('datasource');
+  for (let i = 0; i < datasources.length; i++) {
+    const ds = datasources[i];
+    if (!isTopLevelDatasource(ds, root)) continue;
+    const label = ds.getAttribute('caption') || ds.getAttribute('name') || 'Unknown';
+    if (label.toLowerCase() !== 'parameters') n++;
+  }
+  return n;
 }
 
 /**
@@ -521,6 +595,7 @@ export function extractFromXml(xmlString: string, fileLabel = 'Tableau Workbook'
   const s = newState();
   extractParameters(root, s);
   buildFieldMappings(root, s);
+  collectFieldNames(root, s);
   extractCalculatedFields(root, s);
   identifyRawFields(s);
 
@@ -528,13 +603,15 @@ export function extractFromXml(xmlString: string, fileLabel = 'Tableau Workbook'
     fields: s.calculatedFields,
     parameters: s.parameters,
     rawFields: [...s.rawFields].sort(),
-    stats: computeStats(s),
+    stats: computeStats(s, countDatasources(root)),
     fileLabel,
     allColumns: collectAllColumns(root),
   };
 }
 
-export const MAX_TWB_BYTES = 250 * 1024 * 1024; // guardrail: DOMParser holds the whole tree in memory
+export const MAX_TWB_BYTES = 150 * 1024 * 1024; // guardrail: DOMParser holds the whole tree in memory
+/** Most elements one workbook may hold. Real workbooks have a few thousand; a small archive can inflate to millions. */
+export const MAX_XML_ELEMENTS = 1_000_000;
 
 /**
  * Unzip a .twbx and return its .twb XML as a string. Shared by every extractor
@@ -547,11 +624,15 @@ export const MAX_TWB_BYTES = 250 * 1024 * 1024; // guardrail: DOMParser holds th
 export function readTwbXml(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   let oversized = false;
+  let seenTwb = false;
   let entries: Record<string, Uint8Array>;
   try {
     entries = unzipSync(bytes, {
       filter: (file) => {
         if (!file.name.toLowerCase().endsWith('.twb')) return false;
+        // Only the first .twb is read; a later one is never inflated.
+        if (seenTwb) return false;
+        seenTwb = true;
         if (file.originalSize > MAX_TWB_BYTES) {
           oversized = true;
           return false;
@@ -592,16 +673,65 @@ export function cleanXmlText(xml: string): string {
 }
 
 /**
+ * Number of element start tags in `xml`, counted with one linear scan and
+ * without building a tree. Comments and CDATA can add a few, which is harmless
+ * for a ceiling.
+ */
+export function countXmlElements(xml: string): number {
+  let n = 0;
+  let i = xml.indexOf('<');
+  while (i >= 0) {
+    const c = xml.charCodeAt(i + 1);
+    // Not a closing tag, comment, declaration or processing instruction.
+    if (c !== 47 && c !== 33 && c !== 63) n++;
+    i = xml.indexOf('<', i + 1);
+  }
+  return n;
+}
+
+/** Short, printable form of workbook text for an error message. */
+function shortLabel(text: string): string {
+  const clean = text.replace(/[^\x20-\x7e]/g, '?');
+  return clean.length > 40 ? clean.slice(0, 40) + '...' : clean;
+}
+
+// Every reader of one workbook parses the same text; the last parse is kept so
+// they share it. No reader changes the tree it is given.
+let lastParsed: { xml: string; doc: Document } | null = null;
+
+/**
  * Parse workbook text. A browser reports broken XML with a <parsererror>
  * element, which every caller checks for. The parser used in Node throws its
  * own error instead, so that is turned into the one error callers expect.
+ * A document whose root is not <workbook>, or that holds more than
+ * MAX_XML_ELEMENTS elements, is refused before it is analysed.
  */
 export function parseXmlDocument(xml: string): Document {
+  if (lastParsed && lastParsed.xml === xml) return lastParsed.doc;
+  const text = cleanXmlText(xml);
+  const count = countXmlElements(text);
+  if (count > MAX_XML_ELEMENTS) {
+    throw new TableauExtractionError(
+      `This workbook has ${count.toLocaleString('en-US')} XML elements, more than the limit of ${MAX_XML_ELEMENTS.toLocaleString('en-US')}. A real workbook has a few thousand.`,
+    );
+  }
+  let doc: Document;
   try {
-    return new DOMParser().parseFromString(cleanXmlText(xml), 'application/xml');
+    doc = new DOMParser().parseFromString(text, 'application/xml');
   } catch {
     throw new TableauExtractionError('Could not parse the workbook XML (.twb).');
   }
+  // A parse error is left for the caller to report in its own words.
+  if (doc.getElementsByTagName('parsererror').length === 0) {
+    const root = doc.documentElement;
+    if (root && root.nodeName !== 'workbook') {
+      throw new TableauExtractionError(
+        `This file is not a Tableau workbook. Its root element is <${shortLabel(root.nodeName)}>, not <workbook>.`,
+      );
+    }
+  }
+  lastParsed = { xml, doc };
+  return doc;
 }
 
 /**

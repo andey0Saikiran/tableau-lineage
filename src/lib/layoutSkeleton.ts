@@ -9,6 +9,7 @@
 // hyphens already, and are sanitised again here to be sure.
 
 import { buildFlow, buildGrid, findBackdrops } from './layoutGeometry';
+import { stripInvisible } from './textSafety';
 import { LAYOUT_UNITS } from './layoutTypes';
 import type {
   BriefPlatform,
@@ -30,16 +31,14 @@ const U = LAYOUT_UNITS;
 /** The text the checker looks for. Kept in one place so the pattern below can never drift from it. */
 const MARKER_HEAD = 'TODO(tableau-lineage:';
 
-/** Source of a regular expression that matches one marker and captures its slot. */
-export const TODO_MARKER_PATTERN = 'TODO\\(tableau-lineage:([^)\\s]+)\\)';
+/** Source of a regular expression that matches one marker and captures its slot. The slot part is bounded so a long run of marker heads cannot make a scan quadratic. */
+export const TODO_MARKER_PATTERN = 'TODO\\(tableau-lineage:([^)\\s]{1,100})\\)';
 
 export function todoMarker(slot: string): string {
   return MARKER_HEAD + slot + ')';
 }
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
-/** Zero-width and direction-changing characters can hide code from a reader, so they never reach a source file. */
-const INVISIBLE_CHARS = /[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 const LONE_SURROGATES = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 
 /** Workbook text must never be able to forge a marker. Done last, after every removal that could join pieces. */
@@ -48,41 +47,82 @@ function defang(text: string): string {
 }
 
 function cutText(text: string, max: number): string {
-  const chars = Array.from(text);
-  return chars.length > max ? chars.slice(0, max).join('') : text;
+  // Slice first so a huge name never becomes a huge array.
+  const head = text.length > max * 2 ? text.slice(0, max * 2) : text;
+  const chars = Array.from(head);
+  return chars.length > max ? chars.slice(0, max).join('') : head;
 }
 
-/** Everything safeComment does except the length clip. */
-function cleanComment(text: string): string {
-  let t = text.replace(LONE_SURROGATES, '\ufffd').replace(CONTROL_CHARS, ' ').replace(INVISIBLE_CHARS, '').replace(/\s+/g, ' ');
-  const banned = ['*/', '/*', '-->', '<!--', '--!>', '{/*'];
-  let before: string;
-  do {
-    before = t;
-    for (const b of banned) t = t.split(b).join('');
-  } while (t !== before);
-  t = t.replace(/\s+/g, ' ');
+/** Comment closers and openers of the four languages. None may survive in a comment. */
+const BANNED = ['*/', '/*', '-->', '<!--', '--!>', '{/*'];
+
+/** Removes every banned sequence in one left-to-right pass. A removal can join its neighbours, so the tail is checked again. */
+function removeBanned(text: string): string {
+  const out: string[] = [];
+  for (const ch of text) {
+    out.push(ch);
+    for (const b of BANNED) {
+      if (out.length >= b.length) {
+        let hit = true;
+        for (let k = 0; k < b.length; k++) {
+          if (out[out.length - b.length + k] !== b[k]) {
+            hit = false;
+            break;
+          }
+        }
+        if (hit) {
+          out.length -= b.length;
+          break;
+        }
+      }
+    }
+  }
+  return out.join('');
+}
+
+/**
+ * Everything safeComment does except the final clip. The text is cut to a few
+ * times the final length first, so the work never depends on how long a
+ * workbook name is.
+ */
+function cleanComment(text: string, max: number): string {
+  let t = cutText(String(text), max * 4).replace(LONE_SURROGATES, '\ufffd');
+  t = stripInvisible(t).replace(CONTROL_CHARS, ' ').replace(/\s+/g, ' ');
+  t = removeBanned(t).replace(/\s+/g, ' ');
   // A comment may not contain the start of a script tag, even where it would do no harm.
   t = t.replace(/<(?=\s*\/?\s*script)/gi, '< ');
   return defang(t).trim();
 }
 
-/** Text made safe to sit inside a one-line comment of any of the four languages. */
+const COMMENT_MAX = 120;
+
+/** Cut to max characters, ending in "..." when something was cut. */
+function clipWithMark(text: string, max: number): string {
+  const chars = Array.from(text);
+  if (chars.length <= max) return text;
+  return chars.slice(0, max - 3).join('').trimEnd() + '...';
+}
+
+/** Text made safe to sit inside a one-line comment of any of the four languages. At most 120 characters; clipped text ends in "...". */
 export function safeComment(text: string): string {
-  let t = cutText(cleanComment(text), 120);
-  const last = t.charCodeAt(t.length - 1);
-  if (last >= 0xd800 && last <= 0xdbff) t = t.slice(0, -1);
-  return t.trim();
+  return clipWithMark(cleanComment(text, COMMENT_MAX), COMMENT_MAX).trim();
 }
 
 const SUMMARY_MAX = 240;
 
 /** A hint summary as comment text: same sanitising as safeComment, clipped at 240 characters with a visible "...". */
 function summaryComment(text: string): string {
-  const chars = Array.from(cleanComment(text));
-  if (chars.length <= SUMMARY_MAX) return chars.join('');
-  return chars.slice(0, SUMMARY_MAX - 3).join('').trimEnd() + '...';
+  return clipWithMark(cleanComment(text, SUMMARY_MAX), SUMMARY_MAX);
 }
+
+/** Largest size, in pixels, that is written to generated code. Anything bigger, negative or not a number is treated as missing. */
+const MAX_PX = 100000;
+/** Largest percentage written to generated code. */
+const MAX_PCT = 1000;
+
+/** A size the generated code may carry, or null. */
+const sane = (v: number | null | undefined, max: number = MAX_PX): number | null =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max ? v : null;
 
 const hex = (n: number, width: number): string => n.toString(16).padStart(width, '0');
 
@@ -124,7 +164,7 @@ export function jsString(text: string): string {
 
 /** Text for an HTML element or attribute. Control characters become spaces. */
 function htmlEscape(text: string): string {
-  const t = defang(text.replace(LONE_SURROGATES, '\ufffd').replace(CONTROL_CHARS, ' ').replace(INVISIBLE_CHARS, ''));
+  const t = defang(stripInvisible(text.replace(LONE_SURROGATES, '\ufffd')).replace(CONTROL_CHARS, ' '));
   return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
@@ -139,7 +179,7 @@ const quoted = (slot: string, suffix = ''): string => '"' + safeSlot(slot) + suf
 
 // ── Describing an object ─────────────────────────────────────────────────────
 
-type Shape = 'multi' | 'checklist' | 'single' | 'radio' | 'slider' | 'range' | 'date' | 'text';
+type Shape = 'multi' | 'checklist' | 'single' | 'radio' | 'slider' | 'range' | 'date' | 'daterange' | 'text';
 
 interface Control {
   shape: Shape;
@@ -165,7 +205,8 @@ function controlOf(o: LayoutObject): Control {
     case 'range':
       return { shape: 'range', known: true };
     case 'datetime':
-      return { shape: 'date', known: true };
+      // A date filter picks a period (two ends); a date parameter holds one date.
+      return { shape: o.kind === 'filter' ? 'daterange' : 'date', known: true };
     case 'type_in':
       return { shape: 'text', known: true };
     default:
@@ -181,6 +222,7 @@ const SHAPE_WORDS: Record<Shape, string> = {
   slider: 'slider',
   range: 'range slider',
   date: 'date picker',
+  daterange: 'date range picker',
   text: 'text box',
 };
 
@@ -215,7 +257,7 @@ function describe(o: LayoutObject): string {
     bits.push(c.known ? (o.controlLabel ?? SHAPE_WORDS[c.shape]) : 'control type not named in the file');
   }
   if (o.floating) bits.push('floating');
-  if (o.px) bits.push(`${o.px.w} x ${o.px.h} px`);
+  if (o.px && sane(o.px.w) !== null && sane(o.px.h) !== null) bits.push(`${o.px.w} x ${o.px.h} px`);
   return bits.join(', ');
 }
 
@@ -243,6 +285,10 @@ interface ListPlan {
   options: string[];
   /** Position of the saved value among the options kept, or -1. */
   selected: number;
+  /** Options a multi-select starts with. */
+  picks: string[];
+  /** Visible text for each option, when the workbook gives aliases that differ from the values. */
+  labels?: string[];
   total: number;
 }
 
@@ -263,6 +309,12 @@ interface ParamPlan {
   text?: string;
   /** Comment text about bounds the widget cannot carry. */
   bounds?: string;
+  /** Saved ends of a date filter, as ISO dates. */
+  dates?: { low: string | null; high: string | null };
+  /** Comment lines for a filter control: what the file stores and what is a placeholder. */
+  notes?: string[];
+  /** True when a filter hint changed what is drawn or written. */
+  used?: boolean;
 }
 
 function planNumeric(h: SlotHint): NumPlan | null {
@@ -289,7 +341,10 @@ function planParam(o: LayoutObject): ParamPlan | null {
   const list = (): ListPlan | undefined => {
     if (!all) return undefined;
     const options = all.slice(0, MAX_OPTIONS);
-    return { options, selected: h.value === undefined ? -1 : options.indexOf(h.value), total: all.length };
+    const selected = h.value === undefined ? -1 : options.indexOf(h.value);
+    const names = h.optionLabels && h.optionLabels.length === all.length ? h.optionLabels.slice(0, MAX_OPTIONS) : null;
+    const labels = names && names.some((n, i) => n !== options[i]) ? names : undefined;
+    return { options, selected, picks: selected >= 0 ? [options[selected]] : [], labels, total: all.length };
   };
   const num = planNumeric(h);
   const boundsText = (): string | undefined => {
@@ -319,9 +374,83 @@ function planParam(o: LayoutObject): ParamPlan | null {
   }
 }
 
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}/;
+const isoDate = (t: string | undefined): string | null => (t !== undefined && ISO_DATE.test(t) ? t.slice(0, 10) : null);
+const MAX_SHOWN = 10;
+
+/** "A", "B" and N more: a short list of saved members for a comment. */
+function memberText(members: string[]): string {
+  const shown = members.slice(0, MAX_SHOWN).map((m) => `"${m}"`).join(', ');
+  return members.length > MAX_SHOWN ? `${shown} and ${members.length - MAX_SHOWN} more` : shown;
+}
+
+/** What to draw for a filter control, from its hint. Null when the hint adds nothing. */
+function planFilter(o: LayoutObject): ParamPlan | null {
+  const h = hintOf(o);
+  if (o.kind !== 'filter' || !h) return null;
+  const base = controlOf(o).shape;
+  const kind = h.filterKind;
+  if (base === 'daterange') {
+    const low = isoDate(h.rangeLow);
+    const high = isoDate(h.rangeHigh);
+    const notes: string[] = [];
+    if (kind === 'relative-date') {
+      notes.push('The file stores a relative date filter, not fixed dates.', 'A plain date range is drawn here.');
+    }
+    if (low !== null || high !== null) notes.push(`Saved range in the workbook: ${low ?? '?'} to ${high ?? '?'}.`);
+    else if (kind !== undefined) notes.push('The file stores no fixed dates for this filter, so the date range starts empty.');
+    return { shape: base, dates: { low, high }, notes, used: kind !== undefined || low !== null || high !== null };
+  }
+  if (kind === 'quantitative' && (base === 'slider' || base === 'range')) {
+    const lo = parsePlain(h.rangeLow);
+    const hi = parsePlain(h.rangeHigh);
+    if (lo !== null && hi !== null && lo < hi) {
+      const whole = Number.isInteger(lo) && Number.isInteger(hi);
+      const fmt = (n: number): string => (whole ? String(n) : Number.isInteger(n) ? n.toFixed(1) : String(n));
+      return {
+        shape: 'range',
+        num: { min: fmt(lo), max: fmt(hi), value: null, step: null },
+        notes: [
+          `Saved range of this filter in the workbook: ${h.rangeLow} to ${h.rangeHigh}.`,
+          'The slider ends are set to it as placeholders. Widen them to the range of the data.',
+        ],
+        used: true,
+      };
+    }
+    const stored: string[] = [];
+    if (h.rangeLow !== undefined) stored.push(`low end ${h.rangeLow}`);
+    if (h.rangeHigh !== undefined) stored.push(`high end ${h.rangeHigh}`);
+    const what = stored.length === 0 ? 'The file stores no range for this filter.' : `The file stores no usable range for this filter (${stored.join(', ')}).`;
+    return { shape: 'range', notes: [what, 'The bounds 0 to 100 are placeholders.'], used: true };
+  }
+  if ((base === 'multi' || base === 'checklist' || base === 'radio' || base === 'single') && h.members && h.members.length > 0) {
+    const members = h.members;
+    const options = h.excludeMembers ? [] : members.slice(0, MAX_OPTIONS);
+    const picks = h.excludeMembers ? [] : base === 'multi' || base === 'checklist' ? options : options.length === 1 ? options : [];
+    const notes = [h.excludeMembers ? `Saved selection in the workbook: all values except ${memberText(members)}.` : `Saved selection in the workbook: only ${memberText(members)}.`];
+    notes.push(
+      h.excludeMembers
+        ? 'The full list of values comes from the data, so no default is set.'
+        : 'Only the saved members are listed as options here; the other values come from the data.',
+    );
+    return {
+      shape: base,
+      list: options.length > 0 ? { options, selected: picks.length === 1 && base !== 'multi' && base !== 'checklist' ? 0 : -1, picks, total: options.length } : undefined,
+      notes,
+      used: true,
+    };
+  }
+  return null;
+}
+
+/** What to draw for a filter or parameter control, from its hint. */
+function planControl(o: LayoutObject): ParamPlan | null {
+  return o.kind === 'filter' ? planFilter(o) : planParam(o);
+}
+
 /** The widget shape for a control, after any hint has been applied. */
 function shapeOf(o: LayoutObject): Shape {
-  return planParam(o)?.shape ?? controlOf(o).shape;
+  return planControl(o)?.shape ?? controlOf(o).shape;
 }
 
 function markerLine(o: LayoutObject): string {
@@ -340,7 +469,7 @@ function buttonAction(o: LayoutObject): string | null {
 function extraNotes(o: LayoutObject): string[] {
   const out: string[] = [];
   if (isControl(o)) {
-    const plan = planParam(o);
+    const plan = planControl(o);
     if (o.kind === 'parameter' && activeHints !== null && activeHints.size > 0) {
       if (plan && (plan.list || plan.num)) out.push('Allowed values and the saved value come from the workbook.');
       else if (plan && plan.text !== undefined) out.push('The saved value comes from the workbook.');
@@ -349,6 +478,8 @@ function extraNotes(o: LayoutObject): string[] {
       if (plan?.list && plan.list.total > MAX_OPTIONS) {
         out.push(`The workbook lists ${plan.list.total} allowed values; the first ${MAX_OPTIONS} are written here.`);
       }
+    } else if (o.kind === 'filter' && plan?.used) {
+      out.push(...(plan.notes ?? []));
     } else {
       out.push('Placeholder options and ranges: the real values come from the data.');
     }
@@ -395,7 +526,10 @@ function canvasStyle(c: CanvasSize, grid: LayoutGrid): Style {
     ['position', 'relative'],
     ['display', 'grid'],
   ];
-  const px = (v: number | null): string | null => (v == null ? null : `${v}px`);
+  const px = (v: number | null): string | null => {
+    const n = sane(v);
+    return n === null ? null : `${n}px`;
+  };
   if (c.sizing === 'fixed') {
     s.push(['width', px(c.width) ?? '100%'], ['height', px(c.height) ?? '100%']);
   } else if (c.sizing === 'range') {
@@ -406,31 +540,44 @@ function canvasStyle(c: CanvasSize, grid: LayoutGrid): Style {
       ['min-height', c.minHeight],
       ['max-height', c.maxHeight],
     ];
-    for (const [k, v] of bounds) if (v != null) s.push([k, `${v}px`]);
+    for (const [k, v] of bounds) if (px(v) !== null) s.push([k, px(v) as string]);
     // The grid rows need a height to share out; the reference size is the largest the file allows.
-    if (c.height != null) s.push(['height', `${c.height}px`]);
+    if (px(c.height) !== null) s.push(['height', px(c.height) as string]);
   } else if (c.sizing === 'automatic') {
     s.push(['width', '100%'], ['height', '100vh']);
   } else {
     s.push(['width', '100%']);
-    if (c.height != null) s.push(['height', `${c.height}px`]);
+    if (px(c.height) !== null) s.push(['height', px(c.height) as string]);
   }
+  // A track with no usable size shares the space equally (1fr).
   const fr = (tracks: LayoutGrid['cols']): string =>
-    tracks.map((t) => `${t.px != null ? t.px : Math.round(t.share * 1000)}fr`).join(' ');
+    tracks
+      .map((t) => {
+        const a = sane(t.px);
+        const b = sane(t.share, 1);
+        return `${a !== null ? a : b !== null ? Math.round(b * 1000) : 1}fr`;
+      })
+      .join(' ');
   s.push(['grid-template-columns', fr(grid.cols)], ['grid-template-rows', fr(grid.rows)]);
   return s;
 }
 
-const pct2 = (v: number): string => `${v.toFixed(2)}%`;
+/** A percentage as text, or "unknown" when the stored number cannot be used. */
+const pct2 = (v: number): string => {
+  const n = sane(v, MAX_PCT);
+  return n === null ? 'unknown' : `${n.toFixed(2)}%`;
+};
 
 function floatStyle(o: LayoutObject): Style {
-  return [
-    ['position', 'absolute'],
-    ['left', pct2(o.pct.x)],
-    ['top', pct2(o.pct.y)],
-    ['width', pct2(o.pct.w)],
-    ['height', pct2(o.pct.h)],
+  const s: Style = [['position', 'absolute']];
+  const sides: Array<[string, number]> = [
+    ['left', o.pct.x],
+    ['top', o.pct.y],
+    ['width', o.pct.w],
+    ['height', o.pct.h],
   ];
+  for (const [k, v] of sides) if (sane(v, MAX_PCT) !== null) s.push([k, pct2(v)]);
+  return s;
 }
 
 interface PlacedObject {
@@ -527,7 +674,7 @@ const ind = (lines: string[], n: number): string[] => lines.map((l) => (l === ''
 function headerLines(name: string): string[] {
   // The dashboard name comes after the first two lines so a Python file's first lines never hold workbook text.
   return [
-    'Starter skeleton for a Tableau dashboard, generated by tableau-lineage.com.',
+    'Starter skeleton for a Tableau dashboard, generated by the tableau-lineage tool.',
     'Keep the slot ids: each one is the id or key of an element below, and a checker looks for it.',
     'Delete each marker line (the comment that starts with TODO(tableau-lineage and a slot id) once that object is built.',
     `Dashboard: ${safeComment(name)}`,
@@ -549,18 +696,25 @@ env:
 `;
 
 const DATABRICKS_HELPER = [
+  'from functools import lru_cache',
+  '',
   'from databricks import sql',
   'from databricks.sdk.core import Config',
   '',
-  'cfg = Config()  # reads the app\'s own credentials from the environment',
-  '# cfg.host is a URL ("https://..."). The SQL connector wants the host name alone.',
-  'SERVER_HOSTNAME = (cfg.host or "").removeprefix("https://").removeprefix("http://").rstrip("/")',
+  '',
+  '@lru_cache(maxsize=1)',
+  'def get_config():',
+  '    # Created on the first query, not at import, so the layout renders on a machine without credentials.',
+  '    return Config()  # reads the app\'s own credentials from the environment',
   '',
   '',
   'def run_query(query: str):',
+  '    cfg = get_config()',
+  '    # cfg.host is a URL ("https://..."). The SQL connector wants the host name alone.',
+  '    server_hostname = (cfg.host or "").removeprefix("https://").removeprefix("http://").rstrip("/")',
   '    # http_path: shown on the SQL warehouse\'s "Connection details" tab.',
   '    with sql.connect(',
-  '        server_hostname=SERVER_HOSTNAME,',
+  '        server_hostname=server_hostname,',
   '        http_path=f"/sql/1.0/warehouses/{os.getenv(\'DATABRICKS_WAREHOUSE_ID\')}",',
   '        credentials_provider=lambda: cfg.authenticate,',
   '    ) as connection:',
@@ -581,7 +735,8 @@ function databricksFiles(framework: 'streamlit' | 'dash'): SkeletonFile[] {
     {
       path: 'requirements.txt',
       language: 'text',
-      code: [framework, 'plotly', 'pandas', 'databricks-sql-connector', 'databricks-sdk'].join('\n') + '\n',
+      // fetchall_arrow().to_pandas() needs PyArrow, which the connector no longer installs by default.
+      code: [framework, 'plotly', 'pandas', 'databricks-sql-connector[pyarrow]', 'databricks-sdk'].join('\n') + '\n',
     },
   ];
 }
@@ -597,21 +752,25 @@ const pyComment = (text: string): string => '# ' + text;
 
 const pyList = (items: string[]): string => '[' + items.map(pyString).join(', ') + ']';
 
+const pyLabelMap = (list: ListPlan): string =>
+  '{' + list.options.map((v, i) => `${pyString(v)}: ${pyString((list.labels as string[])[i])}`).join(', ') + '}';
+
 function stControl(o: LayoutObject, key: string): string {
   const label = pyString(o.label);
-  const plan = planParam(o);
+  const plan = planControl(o);
   const list = plan?.list;
   const num = plan?.num;
   const options = list ? pyList(list.options) : '[]';
+  const fmtArg = list?.labels ? `, format_func=${pyLabelMap(list)}.get` : '';
   const index = list ? `, index=${Math.max(list.selected, 0)}` : '';
   switch (shapeOf(o)) {
     case 'multi':
     case 'checklist': {
-      const dflt = list && list.selected >= 0 ? `, default=${pyList([list.options[list.selected]])}` : '';
-      return `st.multiselect(${label}, options=${options}${dflt}, key=${key})`;
+      const dflt = list && list.picks.length > 0 ? `, default=${pyList(list.picks)}` : '';
+      return `st.multiselect(${label}, options=${options}${fmtArg}${dflt}, key=${key})`;
     }
     case 'radio':
-      return `st.radio(${label}, options=${options}${index}, key=${key})`;
+      return `st.radio(${label}, options=${options}${fmtArg}${index}, key=${key})`;
     case 'slider':
       return num
         ? `st.slider(${label}, min_value=${num.min}, max_value=${num.max}${num.value ? `, value=${num.value}` : ''}${num.step ? `, step=${num.step}` : ''}, key=${key})`
@@ -622,12 +781,17 @@ function stControl(o: LayoutObject, key: string): string {
         : `st.slider(${label}, min_value=0, max_value=100, value=(0, 100), key=${key})`;
     case 'date':
       return `st.date_input(${label}, key=${key})`;
+    case 'daterange': {
+      const d = plan?.dates;
+      const value = d && d.low !== null && d.high !== null ? `(${pyString(d.low)}, ${pyString(d.high)})` : d && d.low !== null ? `[${pyString(d.low)}]` : '[]';
+      return `st.date_input(${label}, value=${value}, key=${key})`;
+    }
     case 'text':
       return plan?.text !== undefined
         ? `st.text_input(${label}, value=${pyString(plan.text)}, key=${key})`
         : `st.text_input(${label}, key=${key})`;
     default:
-      return `st.selectbox(${label}, options=${options}${index}, key=${key})`;
+      return `st.selectbox(${label}, options=${options}${fmtArg}${index}, key=${key})`;
   }
 }
 
@@ -635,13 +799,16 @@ function stElement(o: LayoutObject, placed: Set<string>): string[] {
   placed.add(o.slot);
   const key = quoted(o.slot);
   const comments = commentLines(o, pyComment);
+  // border=False: a container with a fixed height draws a border and scrolls unless told not to.
   const withContainer = (body: string[], height?: number | null): string[] => [
-    `with st.container(key=${key}${height != null ? `, height=${height}` : ''}):`,
+    `with st.container(key=${key}${height != null ? `, height=${height}` : ''}, border=False):`,
     ...ind([...comments, ...body], 4),
   ];
   switch (o.kind) {
-    case 'sheet':
-      return withContainer(['st.empty()'], o.px ? o.px.h : null);
+    case 'sheet': {
+      const h = o.px ? sane(o.px.h) : null;
+      return withContainer(['st.empty()'], h === null ? null : Math.round(h));
+    }
     case 'filter':
     case 'parameter':
       return [...comments, stControl(o, key)];
@@ -651,7 +818,7 @@ function stElement(o: LayoutObject, placed: Set<string>): string[] {
     case 'button':
       return [...comments, `st.button(${pyString(o.label)}, key=${key})`];
     case 'blank':
-      return [...comments, `st.container(key=${key})`];
+      return [...comments, `st.container(key=${key}, border=False)`];
     default:
       return withContainer(['st.empty()']);
   }
@@ -662,9 +829,14 @@ interface StContext {
   placed: Set<string>;
   width: number | null;
   height: number | null;
+  /** Set once any columns were flattened because of nesting depth. */
+  flattened: boolean;
 }
 
-function stNode(node: FlowNode, path: number[], ctx: StContext): string[] {
+/** Python allows 20 statically nested blocks. Columns are flattened once the nesting is this deep. */
+const MAX_NEST = 14;
+
+function stNode(node: FlowNode, path: number[], ctx: StContext, depth: number): string[] {
   switch (node.type) {
     case 'slot': {
       const o = ctx.bySlot.get(node.slot);
@@ -684,22 +856,34 @@ function stNode(node: FlowNode, path: number[], ctx: StContext): string[] {
       const lines: string[] = [];
       node.children.forEach((child, i) => {
         if (child.type === 'gap') {
-          const px = ctx.height == null ? null : Math.round((child.rect.h * ctx.height) / U);
-          if (px != null && px >= 12) lines.push(`# Gap of ${px} px between objects, kept as a spacer.`, `st.container(height=${px})`);
+          const raw = ctx.height == null ? null : sane((child.rect.h * ctx.height) / U);
+          const px = raw === null ? null : Math.round(raw);
+          if (px != null && px >= 12) lines.push(`# Gap of ${px} px between objects, kept as a spacer.`, `st.container(height=${px}, border=False)`);
           return;
         }
-        lines.push(...stNode(child, [...path, i], ctx));
+        lines.push(...stNode(child, [...path, i], ctx, depth));
       });
       return lines;
     }
     default: {
+      if (depth >= MAX_NEST) {
+        // Python refuses more than 20 nested blocks, so the rest is written one after the other in reading order.
+        ctx.flattened = true;
+        const flat = ['# Nesting is flattened here: Python allows only 20 nested blocks. These columns are listed in reading order.'];
+        node.children.forEach((child, i) => {
+          if (child.type !== 'gap') flat.push(...stNode(child, [...path, i], ctx, depth));
+        });
+        return flat;
+      }
       const name = 'cols_' + (path.length > 0 ? path.join('_') : 'root');
-      const widths = node.children.map((c) =>
-        Math.max(1, ctx.width != null ? Math.round((c.rect.w * ctx.width) / U) : Math.round(c.share * 1000)),
-      );
+      const widths = node.children.map((c) => {
+        const w = ctx.width != null ? sane((c.rect.w * ctx.width) / U) : null;
+        const share = sane(c.share, 1);
+        return Math.max(1, w !== null ? Math.round(w) : share !== null ? Math.round(share * 1000) : 1);
+      });
       const lines = [`${name} = st.columns([${widths.join(', ')}])`];
       node.children.forEach((child, i) => {
-        const body = child.type === 'gap' ? ['st.empty()'] : stNode(child, [...path, i], ctx);
+        const body = child.type === 'gap' ? ['st.empty()'] : stNode(child, [...path, i], ctx, depth + 1);
         lines.push(`with ${name}[${i}]:`, ...ind(body.length > 0 ? body : ['pass'], 4));
       });
       return lines;
@@ -712,7 +896,14 @@ function renderStreamlit(name: string, variant: LayoutVariant, platform: BriefPl
   const databricks = platform === 'databricks-apps';
   const bySlot = new Map(variant.objects.map((o) => [o.slot, o]));
   const { hidden, noSize } = splitHidden(variant);
-  const ctx: StContext = { bySlot, placed: new Set(), width: variant.canvas.width, height: variant.canvas.height };
+  const canvasW = variant.canvas.sizing === 'fixed' ? sane(variant.canvas.width) : null;
+  const ctx: StContext = {
+    bySlot,
+    placed: new Set(),
+    width: sane(variant.canvas.width),
+    height: sane(variant.canvas.height),
+    flattened: false,
+  };
 
   const out: string[] = [...headerLines(name).map(pyComment), ''];
   if (databricks) out.push('import os');
@@ -721,8 +912,13 @@ function renderStreamlit(name: string, variant: LayoutVariant, platform: BriefPl
   else out.push('');
   out.push(`st.set_page_config(page_title=${pyString(name)}, layout="wide")`, '');
 
-  const main = stNode(flow.root, [], ctx);
-  out.push('# Main layout, top to bottom.', ...(main.length > 0 ? main : ['# This dashboard has no visible objects in the main layout.']), '');
+  const capped = canvasW !== null && canvasW > 0;
+  const main = stNode(flow.root, [], ctx, capped ? 1 : 0);
+  if (main.length === 0) out.push('# Main layout, top to bottom.', '# This dashboard has no visible objects in the main layout.', '');
+  else if (capped) {
+    // Keeps the page as wide as the canvas instead of the whole browser window.
+    out.push(`# Main layout, top to bottom, held to the canvas width of ${Math.round(canvasW as number)} px.`, `with st.container(width=${Math.round(canvasW as number)}, border=False):`, ...ind(main, 4), '');
+  } else out.push('# Main layout, top to bottom.', ...main, '');
 
   if (flow.backdrops.length > 0) {
     out.push(
@@ -742,12 +938,10 @@ function renderStreamlit(name: string, variant: LayoutVariant, platform: BriefPl
       const o = bySlot.get(f.slot);
       if (!o) continue;
       const where = f.over ? `over ${safeSlot(f.over)}` : 'over empty space';
+      // Two short lines, so the position numbers are never what a clip removes.
       out.push(
-        pyComment(
-          safeComment(
-            `${safeSlot(o.slot)} floats ${where}, at left ${pct2(o.pct.x)}, top ${pct2(o.pct.y)}, width ${pct2(o.pct.w)}, height ${pct2(o.pct.h)} of the canvas.`,
-          ),
-        ),
+        pyComment(safeComment(`${safeSlot(o.slot)}: left ${pct2(o.pct.x)}, top ${pct2(o.pct.y)}, width ${pct2(o.pct.w)}, height ${pct2(o.pct.h)} of the canvas.`)),
+        pyComment(safeComment(`It floats ${where}.`)),
         ...stElement(o, ctx.placed),
       );
     }
@@ -772,6 +966,17 @@ function renderStreamlit(name: string, variant: LayoutVariant, platform: BriefPl
   }
 
   const notes = [...flow.notes];
+  notes.push(
+    'Streamlit keeps the order, the proportions and the sheet heights of this layout, but not pixel positions. Row heights, gaps and widths can differ from the Tableau dashboard.',
+  );
+  if (capped) {
+    notes.push(
+      `The layout sits in a container as wide as the canvas (${Math.round(canvasW as number)} px). That needs a Streamlit version whose st.container takes a width argument (1.51 and later do).`,
+    );
+  }
+  if (ctx.flattened) {
+    notes.push('Columns nested more than about 14 levels deep are written one after the other in reading order, because Python allows only 20 nested blocks.');
+  }
   if (flow.columnDepth >= 2) {
     notes.push(
       `This layout nests columns ${flow.columnDepth} levels deep. Older Streamlit versions allowed only one level of nesting; if yours refuses, upgrade Streamlit or flatten the inner columns.`,
@@ -787,20 +992,28 @@ function renderStreamlit(name: string, variant: LayoutVariant, platform: BriefPl
 
 // ── Dash ─────────────────────────────────────────────────────────────────────
 
+function dashOptions(list: ListPlan | undefined): string {
+  if (!list) return '[]';
+  const names = list.labels;
+  if (!names) return pyList(list.options);
+  return '[' + list.options.map((v, i) => `{"label": ${pyString(names[i])}, "value": ${pyString(v)}}`).join(', ') + ']';
+}
+
 function dashControl(o: LayoutObject, slot: string): string[] {
   const input = quoted(slot, '-input');
   const label = `html.Label(${pyString(o.label)}, htmlFor=${input}),`;
-  const plan = planParam(o);
+  const plan = planControl(o);
   const list = plan?.list;
   const num = plan?.num;
-  const options = list ? pyList(list.options) : '[]';
+  const options = dashOptions(list);
   const picked = list && list.selected >= 0 ? list.options[list.selected] : null;
+  const picks = list && list.picks.length > 0 ? list.picks : null;
   const step = num?.step ? `, step=${num.step}` : '';
   switch (shapeOf(o)) {
     case 'multi':
-      return [label, `dcc.Dropdown(id=${input}, options=${options}${picked !== null ? `, value=${pyList([picked])}` : ''}, multi=True),`];
+      return [label, `dcc.Dropdown(id=${input}, options=${options}${picks ? `, value=${pyList(picks)}` : ''}, multi=True),`];
     case 'checklist':
-      return [label, `dcc.Checklist(id=${input}, options=${options}${picked !== null ? `, value=${pyList([picked])}` : ''}),`];
+      return [label, `dcc.Checklist(id=${input}, options=${options}${picks ? `, value=${pyList(picks)}` : ''}),`];
     case 'radio':
       return [label, `dcc.RadioItems(id=${input}, options=${options}${picked !== null ? `, value=${pyString(picked)}` : ''}),`];
     case 'slider':
@@ -818,7 +1031,13 @@ function dashControl(o: LayoutObject, slot: string): string[] {
           : `dcc.RangeSlider(id=${input}, min=0, max=100),`,
       ];
     case 'date':
-      return [label, `${o.kind === 'filter' ? 'dcc.DatePickerRange' : 'dcc.DatePickerSingle'}(id=${input}),`];
+      return [label, `dcc.DatePickerSingle(id=${input}),`];
+    case 'daterange': {
+      const d = plan?.dates;
+      const start = d && d.low !== null ? `, start_date=${pyString(d.low)}` : '';
+      const end = d && d.high !== null ? `, end_date=${pyString(d.high)}` : '';
+      return [label, `dcc.DatePickerRange(id=${input}${start}${end}),`];
+    }
     case 'text':
       return [label, `dcc.Input(id=${input}, type="text"${plan?.text !== undefined ? `, value=${pyString(plan.text)}` : ''}),`];
     default:
@@ -897,15 +1116,17 @@ const cssStyle = (s: Style): string => s.map(([k, v]) => `${k}: ${v}`).join('; '
 function htmlControl(o: LayoutObject, slot: string): string[] {
   const input = quoted(slot, '-input');
   const label = `<label for=${input}>${htmlEscape(o.label)}</label>`;
-  const plan = planParam(o);
+  const plan = planControl(o);
   const list = plan?.list;
   const num = plan?.num;
+  const shown = (i: number): string => (list?.labels ? list.labels[i] : (list as ListPlan).options[i]);
   const select = (extra: string): string[] =>
     list
       ? [
           `<select id=${input}${extra}>`,
           ...list.options.map(
-            (v, i) => `  <option value="${htmlEscape(v)}"${i === list.selected ? ' selected' : ''}>${htmlEscape(v)}</option>`,
+            (v, i) =>
+              `  <option value="${htmlEscape(v)}"${i === list.selected || (extra !== '' && list.picks.includes(v)) ? ' selected' : ''}>${htmlEscape(shown(i))}</option>`,
           ),
           '</select>',
         ]
@@ -922,7 +1143,7 @@ function htmlControl(o: LayoutObject, slot: string): string[] {
         ...(list
           ? list.options.map(
               (v, i) =>
-                `  <label><input type="radio" name=${input} value="${htmlEscape(v)}"${i === list.selected ? ' checked' : ''}> ${htmlEscape(v)}</label>`,
+                `  <label><input type="radio" name=${input} value="${htmlEscape(v)}"${i === list.selected ? ' checked' : ''}> ${htmlEscape(shown(i))}</label>`,
             )
           : []),
         '</fieldset>',
@@ -945,6 +1166,14 @@ function htmlControl(o: LayoutObject, slot: string): string[] {
     }
     case 'date':
       return [label, `<input id=${input} type="date">`];
+    case 'daterange': {
+      const d = plan?.dates;
+      return [
+        `<label for=${quoted(slot, '-input-min')}>${htmlEscape(o.label)}</label>`,
+        `<input id=${quoted(slot, '-input-min')} type="date"${d && d.low !== null ? ` value="${d.low}"` : ''}>`,
+        `<input id=${quoted(slot, '-input-max')} type="date"${d && d.high !== null ? ` value="${d.high}"` : ''}>`,
+      ];
+    }
     case 'text':
       return [label, `<input id=${input} type="text"${plan?.text !== undefined ? ` value="${htmlEscape(plan.text)}"` : ''}>`];
     default:
@@ -1022,16 +1251,22 @@ const jsStyle = (s: Style): string =>
 function reactControl(o: LayoutObject, slot: string): string[] {
   const input = quoted(slot, '-input');
   const label = `<label htmlFor=${input}>{${jsString(o.label)}}</label>`;
-  const plan = planParam(o);
+  const plan = planControl(o);
   const list = plan?.list;
   const num = plan?.num;
   const picked = list && list.selected >= 0 ? list.options[list.selected] : null;
   const select = (multiple: boolean): string[] => {
     if (!list) return [`<select id=${input}${multiple ? ' multiple' : ''} />`];
-    const dflt = picked === null ? '' : multiple ? ` defaultValue={[${jsString(picked)}]}` : ` defaultValue={${jsString(picked)}}`;
+    const dflt = multiple
+      ? list.picks.length > 0
+        ? ` defaultValue={[${list.picks.map(jsString).join(', ')}]}`
+        : ''
+      : picked === null
+        ? ''
+        : ` defaultValue={${jsString(picked)}}`;
     return [
       `<select id=${input}${multiple ? ' multiple' : ''}${dflt}>`,
-      ...list.options.map((v) => `  <option value={${jsString(v)}}>{${jsString(v)}}</option>`),
+      ...list.options.map((v, i) => `  <option value={${jsString(v)}}>{${jsString(list.labels ? list.labels[i] : v)}}</option>`),
       '</select>',
     ];
   };
@@ -1047,7 +1282,7 @@ function reactControl(o: LayoutObject, slot: string): string[] {
         ...(list
           ? list.options.map(
               (v, i) =>
-                `  <label><input type="radio" name=${input} value={${jsString(v)}}${i === list.selected ? ' defaultChecked' : ''} /> {${jsString(v)}}</label>`,
+                `  <label><input type="radio" name=${input} value={${jsString(v)}}${i === list.selected ? ' defaultChecked' : ''} /> {${jsString(list.labels ? list.labels[i] : v)}}</label>`,
             )
           : []),
         '</fieldset>',
@@ -1070,6 +1305,14 @@ function reactControl(o: LayoutObject, slot: string): string[] {
     }
     case 'date':
       return [label, `<input id=${input} type="date" />`];
+    case 'daterange': {
+      const d = plan?.dates;
+      return [
+        `<label htmlFor=${quoted(slot, '-input-min')}>{${jsString(o.label)}}</label>`,
+        `<input id=${quoted(slot, '-input-min')} type="date"${d && d.low !== null ? ` defaultValue=${jsString(d.low)}` : ''} />`,
+        `<input id=${quoted(slot, '-input-max')} type="date"${d && d.high !== null ? ` defaultValue=${jsString(d.high)}` : ''} />`,
+      ];
+    }
     case 'text':
       return [label, `<input id=${input} type="text"${plan?.text !== undefined ? ` defaultValue={${jsString(plan.text)}}` : ''} />`];
     default:

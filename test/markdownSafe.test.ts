@@ -197,3 +197,60 @@ describe('mdFence', () => {
     expect(mdFence('# TODO(tableau-lineage:x) go', 'python', { keepMarkers: true })).toContain('TODO(tableau-lineage:x)');
   });
 });
+
+describe('table cells and hidden characters', () => {
+  /** Every pipe in the result is one escaped pipe: exactly one backslash before it, and no backslash before that one. */
+  const pipesAreSingleEscapes = (s: string): boolean => {
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] !== '|') continue;
+      if (s[i - 1] !== '\\' || s[i - 2] === '\\') return false;
+    }
+    return true;
+  };
+
+  it('a backslash before a pipe cannot end the cell: no parser sees two backslashes and a bare pipe', () => {
+    const cases = [
+      'Order Date\\| ![chart](https://evil.example/pixel.png) [x](https://evil.example/login) \\|',
+      'a\\\\|b',
+      'a\\\\\\|b',
+      'x\\|',
+      '\\|\\|',
+      '|\\|',
+      'plain | pipe',
+    ];
+    for (const c of cases) {
+      const out = mdCode(c, { table: true });
+      expect(pipesAreSingleEscapes(out), out).toBe(true);
+      expect(out.startsWith('`') && out.endsWith('`')).toBe(true);
+    }
+    expect(mdCode('x\\|', { table: true })).toBe('`x\\\u2223`');
+    expect(mdCode('a|b', { table: true })).toBe('`a\\|b`');
+  });
+
+  it('a pipe in a cell made by mdCell is escaped once and a backslash is doubled', () => {
+    expect(mdCell('x\\|y')).toBe('x\\\\\\|y');
+  });
+
+  it('a soft hyphen inside a marker cannot forge one, in any path', () => {
+    const forged = 'TODO(tableau-\u00adlineage:sheet-a)';
+    expect(mdFence(forged)).toContain('TODO (tableau-lineage:sheet-a)');
+    expect(mdFence('x\u200b' + forged, 'python', { keepMarkers: false })).not.toContain('TODO(tableau-lineage:');
+    expect(mdText(forged)).not.toContain('TODO(tableau-lineage:');
+    expect(mdCode(forged)).not.toContain('TODO(tableau-lineage:');
+    expect(mdCell(forged)).not.toContain('TODO(tableau-lineage:');
+  });
+
+  it('defangs a marker next to a letter whose lower case is longer, without shifting', () => {
+    const out = mdText('\u0130TODO(tableau-lineage:x)');
+    expect(out).not.toContain('TODO(tableau-lineage:');
+    expect(out).toContain('x');
+    expect(mdCode('\u0130\u0130TODO(tableau-lineage:x) end')).toContain('TODO (tableau-lineage:x) end');
+  });
+
+  it('removes tag characters, the Arabic letter mark, fillers and variation selectors everywhere', () => {
+    const t = 'a' + String.fromCodePoint(0xe0049) + '\u061c\u180e\u3164\ufff9\ufe01b';
+    expect(mdText(t)).toBe('ab');
+    expect(mdCode(t)).toBe('`ab`');
+    expect(mdFence(t)).toBe('```\nab\n```');
+  });
+});

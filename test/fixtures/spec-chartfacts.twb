@@ -1,0 +1,668 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook original-version='18.1' version='18.1' xmlns:user='http://www.tableausoftware.com/xml/user'>
+<datasources>
+<datasource name='Parameters' hasconnection='false'>
+<column caption='Target Sales' datatype='real' name='[Parameter 1]' param-domain-type='range' role='measure' type='quantitative' value='100'/>
+</datasource>
+<datasource caption='Shop Orders' inline='true' name='federated.shop01' version='18.1'>
+<connection class='federated'/>
+<column caption='Region' datatype='string' name='[Region]' role='dimension' type='nominal'></column>
+<column caption='Category' datatype='string' name='[Category]' role='dimension' type='nominal'></column>
+<column caption='Order Date' datatype='date' name='[Order Date]' role='dimension' type='ordinal'></column>
+<column caption='Sales' datatype='real' name='[Sales]' role='measure' type='quantitative'></column>
+<column caption='Profit' datatype='real' name='[Profit]' role='measure' type='quantitative'></column>
+<column caption='Customer ID' datatype='integer' name='[Customer ID]' role='dimension' type='nominal'></column>
+<column caption='constructor' datatype='string' name='[constructor]' role='dimension' type='nominal'></column>
+</datasource>
+</datasources>
+<worksheets>
+<worksheet name="Extension Sheet">
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Profit]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column datatype="integer" name="[Customer ID]" role="dimension" type="nominal"/>
+<column datatype="date" name="[Order Date]" role="dimension" type="ordinal"/>
+<column datatype="string" name="[constructor]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Sales]" derivation="None" name="[none:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="Sum" name="[sum:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="None" name="[none:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Customer ID]" derivation="None" name="[none:Customer ID:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Order Date]" derivation="Month" name="[mn:Order Date:ok]" pivot="key" type="ordinal"/>
+<column-instance column="[Order Date]" derivation="Month-Trunc" name="[tmn:Order Date:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[constructor]" derivation="None" name="[none:constructor:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+<aggregation value="true"/>
+</view>
+<panes>
+<pane>
+<view><breakdown value='auto'/></view>
+<_.fcp.VizExtensions.false...mark class='Automatic'/>
+<_.fcp.VizExtensions.true...mark class='VizExtension'/>
+<_.fcp.VizExtensions.true...add-in add-in-id='com.example.extension.flowmap' extension-url='https://extensions.example.test/flowmap/index.html' extension-version='1.5.0' instance-id='AAAA'>
+<instance-settings><setting key='padding' value='10'/></instance-settings>
+</_.fcp.VizExtensions.true...add-in>
+<encodings>
+<_.fcp.VizExtensions.false...lod _.fcp.VizExtensionsDupEncodingUUID.true...encoding-id='{1}' column='[federated.shop01].[none:Region:nk]'/>
+<_.fcp.VizExtensions.true...custom _.fcp.VizExtensionsDupEncodingUUID.true...encoding-id='{1}' column='[federated.shop01].[none:Region:nk]' custom-type-name='level'/>
+<_.fcp.VizExtensions.false...lod _.fcp.VizExtensionsDupEncodingUUID.true...encoding-id='{2}' column='[federated.shop01].[sum:Sales:qk]'/>
+<_.fcp.VizExtensions.true...custom _.fcp.VizExtensionsDupEncodingUUID.true...encoding-id='{2}' column='[federated.shop01].[sum:Sales:qk]' custom-type-name='edge'/>
+<tooltip column='[federated.shop01].[sum:Profit:qk]'/>
+</encodings>
+</pane>
+</panes>
+<rows></rows>
+<cols></cols>
+</table>
+</worksheet>
+<worksheet name="Extension No Ids">
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Profit]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column datatype="integer" name="[Customer ID]" role="dimension" type="nominal"/>
+<column datatype="date" name="[Order Date]" role="dimension" type="ordinal"/>
+<column datatype="string" name="[constructor]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Sales]" derivation="None" name="[none:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="Sum" name="[sum:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="None" name="[none:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Customer ID]" derivation="None" name="[none:Customer ID:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Order Date]" derivation="Month" name="[mn:Order Date:ok]" pivot="key" type="ordinal"/>
+<column-instance column="[Order Date]" derivation="Month-Trunc" name="[tmn:Order Date:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[constructor]" derivation="None" name="[none:constructor:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+<aggregation value="true"/>
+</view>
+<panes>
+<pane>
+<view><breakdown value='auto'/></view>
+<_.fcp.VizExtensions.false...mark class='Automatic'/>
+<_.fcp.VizExtensions.true...mark class='VizExtension'/>
+<_.fcp.VizExtensions.true...add-in add-in-id='com.example.extension.flowmap' extension-url='https://extensions.example.test/flowmap/index.html' extension-version='1.5.0' instance-id='AAAA'>
+<instance-settings><setting key='padding' value='10'/></instance-settings>
+</_.fcp.VizExtensions.true...add-in>
+<encodings>
+<_.fcp.VizExtensions.false...lod column='[federated.shop01].[none:Region:nk]'/>
+<_.fcp.VizExtensions.true...custom column='[federated.shop01].[none:Region:nk]' custom-type-name='level'/>
+<_.fcp.VizExtensions.false...lod column='[federated.shop01].[sum:Sales:qk]'/>
+<_.fcp.VizExtensions.true...custom column='[federated.shop01].[sum:Sales:qk]' custom-type-name='edge'/>
+<tooltip column='[federated.shop01].[sum:Profit:qk]'/>
+</encodings>
+</pane>
+</panes>
+<rows></rows>
+<cols></cols>
+</table>
+</worksheet>
+<worksheet name="Donut">
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Profit]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column datatype="integer" name="[Customer ID]" role="dimension" type="nominal"/>
+<column datatype="date" name="[Order Date]" role="dimension" type="ordinal"/>
+<column datatype="string" name="[constructor]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Sales]" derivation="None" name="[none:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="Sum" name="[sum:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="None" name="[none:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Customer ID]" derivation="None" name="[none:Customer ID:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Order Date]" derivation="Month" name="[mn:Order Date:ok]" pivot="key" type="ordinal"/>
+<column-instance column="[Order Date]" derivation="Month-Trunc" name="[tmn:Order Date:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[constructor]" derivation="None" name="[none:constructor:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+<aggregation value="true"/>
+</view>
+<panes>
+<pane><mark class="Automatic"/></pane>
+<pane id="1"><mark class="Pie"/><encodings><color column="[federated.shop01].[none:Region:nk]"/><wedge-size column="[federated.shop01].[sum:Sales:qk]"/></encodings></pane>
+<pane id="2"><mark class="Circle"/></pane>
+</panes>
+<rows>([federated.shop01].[sum:Sales:qk] + [federated.shop01].[sum:Sales:qk])</rows>
+<cols></cols>
+</table>
+</worksheet>
+<worksheet name="Combo">
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Profit]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column datatype="integer" name="[Customer ID]" role="dimension" type="nominal"/>
+<column datatype="date" name="[Order Date]" role="dimension" type="ordinal"/>
+<column datatype="string" name="[constructor]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Sales]" derivation="None" name="[none:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="Sum" name="[sum:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="None" name="[none:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Customer ID]" derivation="None" name="[none:Customer ID:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Order Date]" derivation="Month" name="[mn:Order Date:ok]" pivot="key" type="ordinal"/>
+<column-instance column="[Order Date]" derivation="Month-Trunc" name="[tmn:Order Date:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[constructor]" derivation="None" name="[none:constructor:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+<aggregation value="true"/>
+</view>
+<panes>
+<pane><mark class="Automatic"/></pane>
+<pane id="1"><mark class="Bar"/></pane>
+<pane id="2"><mark class="Line"/></pane>
+</panes>
+<rows>([federated.shop01].[sum:Sales:qk] + [federated.shop01].[sum:Profit:qk])</rows>
+<cols>[federated.shop01].[tmn:Order Date:qk]</cols>
+</table>
+</worksheet>
+<worksheet name="Area On Second Pane">
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Profit]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column datatype="integer" name="[Customer ID]" role="dimension" type="nominal"/>
+<column datatype="date" name="[Order Date]" role="dimension" type="ordinal"/>
+<column datatype="string" name="[constructor]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Sales]" derivation="None" name="[none:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="Sum" name="[sum:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="None" name="[none:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Customer ID]" derivation="None" name="[none:Customer ID:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Order Date]" derivation="Month" name="[mn:Order Date:ok]" pivot="key" type="ordinal"/>
+<column-instance column="[Order Date]" derivation="Month-Trunc" name="[tmn:Order Date:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[constructor]" derivation="None" name="[none:constructor:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+<aggregation value="true"/>
+</view>
+<panes>
+<pane><mark class="Automatic"/></pane>
+<pane id="1"><mark class="Area"/></pane>
+</panes>
+<rows>[federated.shop01].[sum:Sales:qk]</rows>
+<cols>[federated.shop01].[tmn:Order Date:qk]</cols>
+</table>
+</worksheet>
+<worksheet name="Pie With Shelves">
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Profit]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column datatype="integer" name="[Customer ID]" role="dimension" type="nominal"/>
+<column datatype="date" name="[Order Date]" role="dimension" type="ordinal"/>
+<column datatype="string" name="[constructor]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Sales]" derivation="None" name="[none:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="Sum" name="[sum:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="None" name="[none:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Customer ID]" derivation="None" name="[none:Customer ID:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Order Date]" derivation="Month" name="[mn:Order Date:ok]" pivot="key" type="ordinal"/>
+<column-instance column="[Order Date]" derivation="Month-Trunc" name="[tmn:Order Date:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[constructor]" derivation="None" name="[none:constructor:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+<aggregation value="true"/>
+</view>
+<panes>
+<pane><mark class="Pie"/><encodings><wedge-size column="[federated.shop01].[sum:Sales:qk]"/></encodings></pane>
+</panes>
+<rows>[federated.shop01].[sum:Sales:qk]</rows>
+<cols>[federated.shop01].[none:Region:nk]</cols>
+</table>
+</worksheet>
+<worksheet name="Pie Plain">
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Profit]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column datatype="integer" name="[Customer ID]" role="dimension" type="nominal"/>
+<column datatype="date" name="[Order Date]" role="dimension" type="ordinal"/>
+<column datatype="string" name="[constructor]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Sales]" derivation="None" name="[none:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="Sum" name="[sum:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="None" name="[none:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Customer ID]" derivation="None" name="[none:Customer ID:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Order Date]" derivation="Month" name="[mn:Order Date:ok]" pivot="key" type="ordinal"/>
+<column-instance column="[Order Date]" derivation="Month-Trunc" name="[tmn:Order Date:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[constructor]" derivation="None" name="[none:constructor:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+<aggregation value="true"/>
+</view>
+<panes>
+<pane><mark class="Pie"/><encodings><color column="[federated.shop01].[none:Region:nk]"/><wedge-size column="[federated.shop01].[sum:Sales:qk]"/></encodings></pane>
+</panes>
+<rows></rows>
+<cols></cols>
+</table>
+</worksheet>
+<worksheet name="One Mark">
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Profit]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column datatype="integer" name="[Customer ID]" role="dimension" type="nominal"/>
+<column datatype="date" name="[Order Date]" role="dimension" type="ordinal"/>
+<column datatype="string" name="[constructor]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Sales]" derivation="None" name="[none:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="Sum" name="[sum:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="None" name="[none:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Customer ID]" derivation="None" name="[none:Customer ID:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Order Date]" derivation="Month" name="[mn:Order Date:ok]" pivot="key" type="ordinal"/>
+<column-instance column="[Order Date]" derivation="Month-Trunc" name="[tmn:Order Date:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[constructor]" derivation="None" name="[none:constructor:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+<aggregation value="true"/>
+</view>
+<panes>
+<pane><mark class="Circle"/><encodings><size column="[federated.shop01].[sum:Profit:qk]"/></encodings></pane>
+</panes>
+<rows>[federated.shop01].[sum:Sales:qk]</rows>
+<cols>[federated.shop01].[sum:Profit:qk]</cols>
+</table>
+</worksheet>
+<worksheet name="Grain">
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Profit]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column datatype="integer" name="[Customer ID]" role="dimension" type="nominal"/>
+<column datatype="date" name="[Order Date]" role="dimension" type="ordinal"/>
+<column datatype="string" name="[constructor]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Sales]" derivation="None" name="[none:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="Sum" name="[sum:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="None" name="[none:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Customer ID]" derivation="None" name="[none:Customer ID:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Order Date]" derivation="Month" name="[mn:Order Date:ok]" pivot="key" type="ordinal"/>
+<column-instance column="[Order Date]" derivation="Month-Trunc" name="[tmn:Order Date:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[constructor]" derivation="None" name="[none:constructor:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+<aggregation value="true"/>
+</view>
+<panes>
+<pane><mark class="Bar"/><encodings><color column="[federated.shop01].[none:Category:nk]"/><lod column="[federated.shop01].[tmn:Order Date:qk]"/><tooltip column="[federated.shop01].[none:Customer ID:nk]"/><text column="[federated.shop01].[sum:Profit:qk]"/></encodings></pane>
+</panes>
+<rows>[federated.shop01].[sum:Sales:qk]</rows>
+<cols>([federated.shop01].[none:Region:nk] / [federated.shop01].[mn:Order Date:ok])</cols>
+</table>
+</worksheet>
+<worksheet name="Disaggregated">
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Profit]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column datatype="integer" name="[Customer ID]" role="dimension" type="nominal"/>
+<column datatype="date" name="[Order Date]" role="dimension" type="ordinal"/>
+<column datatype="string" name="[constructor]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Sales]" derivation="None" name="[none:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="Sum" name="[sum:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="None" name="[none:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Customer ID]" derivation="None" name="[none:Customer ID:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Order Date]" derivation="Month" name="[mn:Order Date:ok]" pivot="key" type="ordinal"/>
+<column-instance column="[Order Date]" derivation="Month-Trunc" name="[tmn:Order Date:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[constructor]" derivation="None" name="[none:constructor:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+<aggregation value="false"/>
+</view>
+<panes>
+<pane><mark class="Circle"/></pane>
+</panes>
+<rows>[federated.shop01].[none:Sales:qk]</rows>
+<cols>[federated.shop01].[none:Profit:qk]</cols>
+</table>
+</worksheet>
+<worksheet name="Labels On">
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Profit]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column datatype="integer" name="[Customer ID]" role="dimension" type="nominal"/>
+<column datatype="date" name="[Order Date]" role="dimension" type="ordinal"/>
+<column datatype="string" name="[constructor]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Sales]" derivation="None" name="[none:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="Sum" name="[sum:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="None" name="[none:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Customer ID]" derivation="None" name="[none:Customer ID:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Order Date]" derivation="Month" name="[mn:Order Date:ok]" pivot="key" type="ordinal"/>
+<column-instance column="[Order Date]" derivation="Month-Trunc" name="[tmn:Order Date:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[constructor]" derivation="None" name="[none:constructor:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+<aggregation value="true"/>
+</view>
+<panes>
+<pane><mark class="Bar"/><style><style-rule element="mark"><format attr="mark-labels-show" value="true"/></style-rule></style></pane>
+</panes>
+<rows>[federated.shop01].[sum:Sales:qk]</rows>
+<cols>[federated.shop01].[none:Region:nk]</cols>
+</table>
+</worksheet>
+<worksheet name="Labels Off">
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Profit]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column datatype="integer" name="[Customer ID]" role="dimension" type="nominal"/>
+<column datatype="date" name="[Order Date]" role="dimension" type="ordinal"/>
+<column datatype="string" name="[constructor]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Sales]" derivation="None" name="[none:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="Sum" name="[sum:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="None" name="[none:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Customer ID]" derivation="None" name="[none:Customer ID:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Order Date]" derivation="Month" name="[mn:Order Date:ok]" pivot="key" type="ordinal"/>
+<column-instance column="[Order Date]" derivation="Month-Trunc" name="[tmn:Order Date:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[constructor]" derivation="None" name="[none:constructor:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+<aggregation value="true"/>
+</view>
+<panes>
+<pane><mark class="Bar"/><style><style-rule element="mark"><format attr="mark-labels-show" value="false"/></style-rule></style></pane>
+</panes>
+<rows>[federated.shop01].[sum:Sales:qk]</rows>
+<cols>[federated.shop01].[none:Region:nk]</cols>
+</table>
+</worksheet>
+<worksheet name="Labels Unsaid">
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Profit]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column datatype="integer" name="[Customer ID]" role="dimension" type="nominal"/>
+<column datatype="date" name="[Order Date]" role="dimension" type="ordinal"/>
+<column datatype="string" name="[constructor]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Sales]" derivation="None" name="[none:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="Sum" name="[sum:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="None" name="[none:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Customer ID]" derivation="None" name="[none:Customer ID:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Order Date]" derivation="Month" name="[mn:Order Date:ok]" pivot="key" type="ordinal"/>
+<column-instance column="[Order Date]" derivation="Month-Trunc" name="[tmn:Order Date:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[constructor]" derivation="None" name="[none:constructor:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+<aggregation value="true"/>
+</view>
+<panes>
+<pane><mark class="Bar"/></pane>
+</panes>
+<rows>[federated.shop01].[sum:Sales:qk]</rows>
+<cols>[federated.shop01].[none:Region:nk]</cols>
+</table>
+</worksheet>
+<worksheet name="Inserts">
+<layout-options><title><formatted-text><run>Total &lt;[federated.shop01].[sum:Sales:qk]&gt; for &lt;Sheet Name&gt; at &lt;[Parameters].[Parameter 1]&gt; and &lt;[federated.shop01].[sum:Sales:qk]&gt; &lt;[broken</run></formatted-text></title><caption><formatted-text><run>By &lt;[federated.shop01].[none:Region:nk]&gt;</run></formatted-text></caption></layout-options>
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Profit]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column datatype="integer" name="[Customer ID]" role="dimension" type="nominal"/>
+<column datatype="date" name="[Order Date]" role="dimension" type="ordinal"/>
+<column datatype="string" name="[constructor]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Sales]" derivation="None" name="[none:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="Sum" name="[sum:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="None" name="[none:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Customer ID]" derivation="None" name="[none:Customer ID:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Order Date]" derivation="Month" name="[mn:Order Date:ok]" pivot="key" type="ordinal"/>
+<column-instance column="[Order Date]" derivation="Month-Trunc" name="[tmn:Order Date:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[constructor]" derivation="None" name="[none:constructor:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+<aggregation value="true"/>
+</view>
+<panes>
+<pane><mark class="Text"/></pane>
+</panes>
+<rows></rows>
+<cols></cols>
+</table>
+</worksheet>
+<worksheet name="Measure Names Sort">
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Profit]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column datatype="integer" name="[Customer ID]" role="dimension" type="nominal"/>
+<column datatype="date" name="[Order Date]" role="dimension" type="ordinal"/>
+<column datatype="string" name="[constructor]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Sales]" derivation="None" name="[none:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="Sum" name="[sum:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="None" name="[none:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Customer ID]" derivation="None" name="[none:Customer ID:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Order Date]" derivation="Month" name="[mn:Order Date:ok]" pivot="key" type="ordinal"/>
+<column-instance column="[Order Date]" derivation="Month-Trunc" name="[tmn:Order Date:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[constructor]" derivation="None" name="[none:constructor:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+<manual-sort column="[federated.shop01].[:Measure Names]" direction="ASC"><dictionary><bucket>&quot;[federated.shop01].[sum:Profit:qk]&quot;</bucket><bucket>&quot;[federated.shop01].[sum:Sales:qk]&quot;</bucket></dictionary></manual-sort>
+<manual-sort column="[federated.shop01].[none:Region:nk]" direction="ASC"><dictionary><bucket>&quot;[18,24]&quot;</bucket><bucket>&quot;East&quot;</bucket></dictionary></manual-sort>
+<aggregation value="true"/>
+</view>
+<panes>
+<pane><mark class="Text"/></pane>
+</panes>
+<rows>[federated.shop01].[:Measure Names]</rows>
+<cols></cols>
+</table>
+</worksheet>
+<worksheet name="Reference Lines">
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Profit]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column datatype="integer" name="[Customer ID]" role="dimension" type="nominal"/>
+<column datatype="date" name="[Order Date]" role="dimension" type="ordinal"/>
+<column datatype="string" name="[constructor]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Sales]" derivation="None" name="[none:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="Sum" name="[sum:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="None" name="[none:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Customer ID]" derivation="None" name="[none:Customer ID:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Order Date]" derivation="Month" name="[mn:Order Date:ok]" pivot="key" type="ordinal"/>
+<column-instance column="[Order Date]" derivation="Month-Trunc" name="[tmn:Order Date:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[constructor]" derivation="None" name="[none:constructor:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+<aggregation value="true"/>
+</view>
+<panes>
+<pane><mark class="Bar"/><reference-line axis-column="[federated.shop01].[sum:Sales:qk]" formula="average" id="r0" label-type="automatic" scope="per-pane" value-column="[federated.shop01].[sum:Sales:qk]"/><reference-line axis-column="[federated.shop01].[sum:Sales:qk]" formula="constant" id="r1" scope="per-table" value="500"/></pane>
+</panes>
+<rows>[federated.shop01].[sum:Sales:qk]</rows>
+<cols>[federated.shop01].[none:Region:nk]</cols>
+</table>
+</worksheet>
+<worksheet name="constructor">
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Profit]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column datatype="integer" name="[Customer ID]" role="dimension" type="nominal"/>
+<column datatype="date" name="[Order Date]" role="dimension" type="ordinal"/>
+<column datatype="string" name="[constructor]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Sales]" derivation="None" name="[none:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="Sum" name="[sum:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="None" name="[none:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Customer ID]" derivation="None" name="[none:Customer ID:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Order Date]" derivation="Month" name="[mn:Order Date:ok]" pivot="key" type="ordinal"/>
+<column-instance column="[Order Date]" derivation="Month-Trunc" name="[tmn:Order Date:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[constructor]" derivation="None" name="[none:constructor:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+<aggregation value="true"/>
+</view>
+<panes>
+<pane><mark class="constructor"/><encodings><color column="[federated.shop01].[none:constructor:nk]"/></encodings></pane>
+</panes>
+<rows>[federated.shop01].[sum:Sales:qk]</rows>
+<cols>[federated.shop01].[none:constructor:nk]</cols>
+</table>
+</worksheet>
+<worksheet name="Proto Mark">
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Profit]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column datatype="integer" name="[Customer ID]" role="dimension" type="nominal"/>
+<column datatype="date" name="[Order Date]" role="dimension" type="ordinal"/>
+<column datatype="string" name="[constructor]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Sales]" derivation="None" name="[none:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="Sum" name="[sum:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="None" name="[none:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Customer ID]" derivation="None" name="[none:Customer ID:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Order Date]" derivation="Month" name="[mn:Order Date:ok]" pivot="key" type="ordinal"/>
+<column-instance column="[Order Date]" derivation="Month-Trunc" name="[tmn:Order Date:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[constructor]" derivation="None" name="[none:constructor:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+<aggregation value="true"/>
+</view>
+<panes>
+<pane><mark class="__proto__"/></pane>
+</panes>
+<rows>[federated.shop01].[sum:Sales:qk]</rows>
+<cols>[federated.shop01].[none:Region:nk]</cols>
+</table>
+</worksheet>
+</worksheets>
+</workbook>

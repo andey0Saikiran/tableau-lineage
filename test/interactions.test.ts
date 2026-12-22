@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { extractActionsFromXml, extractInteractionsFromXml } from '../src/lib/interactions';
+import { extractLayoutFromXml } from '../src/lib/layoutExtractor';
 import { readTwbXml } from '../src/lib/extractor';
 import { extractDataModelFromTwbx, extractDataModelFromXml } from '../src/lib/dataModel';
 import { makeCanvas, makeDashboard, makeVariant, makeWorkbookLayout } from './helpers/layoutFactory';
@@ -185,4 +186,117 @@ describe('every fixture parses', () => {
       }
     });
   }
+});
+
+describe('action attributes the file stores', () => {
+  const attrsXml = read('actions-attrs.twb');
+  const real = extractLayoutFromXml(attrsXml, 'attrs');
+  const acts = extractActionsFromXml(attrsXml, real);
+  const named = (caption: string) => {
+    const a = acts.find((x) => x.caption === caption);
+    if (!a) throw new Error(`no action ${caption}`);
+    return a;
+  };
+
+  it('keeps the source field, aggregation and cleared value of a parameter action', () => {
+    const a = named('Pick region');
+    expect(a.kind).toBe('parameter');
+    expect(a.parameter).toBe('Chosen Region');
+    expect(a.sourceField).toBe('Region');
+    expect(a.fields).toEqual(['Region']);
+    expect(a.aggregation).toBe('max');
+    expect(a.onClear).toBe('set-value');
+    expect(a.onClearValue).toBe('s:LROOT:All');
+  });
+
+  it('leaves the parameter action fields null when the file stores none', () => {
+    const a = named('Bare parameter action');
+    expect(a.sourceField).toBeNull();
+    expect(a.aggregation).toBeNull();
+    expect(a.onClear).toBeNull();
+    expect(a.onClearValue).toBeNull();
+  });
+
+  it('names the web page zone a URL action loads into, and its menu caption', () => {
+    const a = named('Open page');
+    expect(a.urlActionType).toBe('specific-zone');
+    expect(a.urlTargetZone).toBe('9');
+    expect(a.urlTargetSlot).toBe('web-https-example-com');
+    expect(a.urlTargetNote ?? null).toBeNull();
+    expect(a.linkCaption).toBe('Show page');
+  });
+
+  it('says so when the target zone is not in the layout or the source dashboard is unknown', () => {
+    expect(named('Open page missing zone').urlTargetSlot ?? null).toBeNull();
+    expect(named('Open page missing zone').urlTargetNote).toContain('Zone 77 is not in');
+    expect(named('Open from data source').urlTargetNote).toContain('no source dashboard');
+  });
+
+  it('reads a browser URL action without a target zone', () => {
+    const a = named('Open in browser');
+    expect(a.urlActionType).toBe('browser');
+    expect(a.urlTargetZone).toBeNull();
+    expect(a.linkCaption).toBeNull();
+  });
+
+  it('reports auto-clear as stored: true, false, or null when absent', () => {
+    expect(named('Cross filter').autoClear).toBe(true);
+    expect(named('Cross filter kept').autoClear).toBe(false);
+    expect(named('Cross filter silent').autoClear).toBeNull();
+    expect(named('Old style link filter').autoClear).toBe(true);
+  });
+
+  it('reads what a set action stores about add or remove, and nothing else', () => {
+    expect(named('Update set').addOrRemove).toBe('assign');
+    expect(named('Update set').fields).toEqual([]);
+    expect(named('Update set no mode').addOrRemove).toBeNull();
+  });
+
+  it('carries the source dashboard on every action kind, including the old tsl link form', () => {
+    for (const caption of ['Pick region', 'Open page', 'Cross filter', 'Old style link filter', 'Update set', 'Go detail']) {
+      expect(named(caption).sourceDashboard).toBe(caption === 'Old style link filter' ? 'Detail' : 'Overview');
+    }
+    expect(named('Open from data source').sourceDashboard).toBeNull();
+    expect(named('Open from data source').sourceDashboardsInferred).toBeUndefined();
+  });
+
+  it('infers the dashboards a sheet-only source sits on, and labels them as inferred', () => {
+    const noDash = `<workbook><worksheets><worksheet name="A"/><worksheet name="B"/></worksheets>
+      <actions><action caption="Hi" name="[1]"><activation type="on-hover"/><source type="sheet" worksheet="A"/>
+      <command command="tsc:brush"><param name="target" value="B"/></command></action></actions>
+      <dashboards><dashboard name="D1"><zones><zone id="1" name="A" x="0" y="0" w="50000" h="100000"/></zones></dashboard>
+      <dashboard name="D2"><zones><zone id="1" name="B" x="0" y="0" w="50000" h="100000"/></zones></dashboard></dashboards></workbook>`;
+    const a = extractActionsFromXml(noDash, extractLayoutFromXml(noDash, 'x'))[0];
+    expect(a.sourceDashboard).toBeNull();
+    expect(a.sourceDashboardsInferred).toEqual(['D1']);
+  });
+});
+
+describe('long and hostile exclude lists', () => {
+  const sheetNames = Array.from({ length: 60 }, (_, i) => `Sheet number ${i + 1}, part of group`);
+  const zones = sheetNames
+    .map((n, i) => `<zone id="${i + 2}" name="${n}" x="0" y="${i * 1000}" w="100000" h="1000"/>`)
+    .join('');
+  const wb = (exclude: string, extraActions = 1) => `<workbook><worksheets>${sheetNames
+    .map((n) => `<worksheet name="${n}"/>`)
+    .join('')}</worksheets><actions>${Array.from({ length: extraActions }, (_, k) => `<action caption="A${k}" name="[${k}]"><activation type="on-select"/><source dashboard="Big" type="sheet" worksheet="${sheetNames[0]}"/><command command="tsc:tsl-filter"><param name="exclude" value="${exclude}"/><param name="target" value="Big"/></command></action>`).join('')}</actions><dashboards><dashboard name="Big"><zones><zone id="1" type-v2="layout-flow" param="vert" x="0" y="0" w="100000" h="100000">${zones}</zone></zones></dashboard></dashboards></workbook>`;
+
+  it('keeps every excluded sheet of a list longer than 1000 characters, names with commas included', () => {
+    const exclude = sheetNames.slice(0, 55).join(',');
+    expect(exclude.length).toBeGreaterThan(1000);
+    const xmlBig = wb(exclude);
+    const a = extractActionsFromXml(xmlBig, extractLayoutFromXml(xmlBig, 'x'))[0];
+    expect(a.excludedTargetWorksheets).toEqual(sheetNames.slice(0, 55));
+    expect(a.targetWorksheets).toEqual(sheetNames.slice(55));
+  });
+
+  it('finishes a hostile list of commas and look-alike names quickly', () => {
+    const hostile = ','.repeat(40000) + sheetNames[3] + ',' + 'Sheet number 9'.repeat(2000);
+    const xmlHostile = wb(hostile, 200);
+    const started = Date.now();
+    const l = extractLayoutFromXml(xmlHostile, 'x');
+    const list = extractActionsFromXml(xmlHostile, l);
+    expect(Date.now() - started).toBeLessThan(1500);
+    expect(list[0].excludedTargetWorksheets).toEqual([sheetNames[3]]);
+  });
 });

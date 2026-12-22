@@ -6,9 +6,11 @@
 // Everything here comes from the workbook XML, and the workbook is untrusted,
 // so every list and string has a ceiling.
 
-import type { WorkbookFilter } from './filterExtractor';
-import { attr, descendants, firstChild } from './xmlHelpers';
+import { filterExcludes, filterReaderFor, filterShape, summarizeFilter, type FilterFacts, type WorkbookFilter } from './filterExtractor';
+import { attr, descendants } from './xmlHelpers';
 import type { WorksheetFilterSpec } from './layoutTypes';
+
+export { filterExcludes };
 
 /** Most members listed for one filter. */
 export const MAX_FILTER_MEMBERS = 50;
@@ -16,26 +18,6 @@ const MAX_NAME = 500;
 
 function clip(s: string, max = MAX_NAME): string {
   return s.length > max ? s.slice(0, max) : s;
-}
-
-// Our reading of real files, not a documented rule: a filter excludes its
-// members when its top groupfilter is "except", or when any groupfilter in it
-// carries user:ui-enumeration="exclusive".
-export function filterExcludes(f: Element): boolean {
-  const top = firstChild(f, 'groupfilter');
-  if (top && attr(top, 'function') === 'except') return true;
-  return descendants(f, 'groupfilter').some((g) => attr(g, 'user:ui-enumeration') === 'exclusive');
-}
-
-function ownFilterMembers(f: Element): string[] {
-  const out: string[] = [];
-  for (const g of descendants(f, 'groupfilter')) {
-    const m = attr(g, 'member');
-    if (m == null || out.length >= MAX_FILTER_MEMBERS) continue;
-    const clean = m.replace(/^"|"$/g, '');
-    if (!out.includes(clean)) out.push(clean);
-  }
-  return out;
 }
 
 /**
@@ -53,30 +35,76 @@ export function readSheetFilters(
   worksheetNames: Set<string>,
   fieldOf: (rawColumn: string) => string,
 ): WorksheetFilterSpec[] {
-  const own = descendants(ws, 'filter').map((el) => ({
-    el,
-    field: fieldOf((attr(el, 'column') || '').trim()),
-    kind: attr(el, 'class') || 'unknown',
-  }));
+  const root = ws.ownerDocument?.documentElement ?? null;
+  const reader = root ? filterReaderFor(root) : null;
+  // This sheet's own <filter> elements. A filter set to "All Using This Data
+  // Source" is not among them: it is stored once on the shared view and comes
+  // from the workbook-wide list.
+  const own = descendants(ws, 'filter').map((el) => {
+    const column = (attr(el, 'column') || '').trim();
+    const facts: FilterFacts | null = reader && column ? reader.read(el, ws, MAX_FILTER_MEMBERS) : null;
+    return {
+      el,
+      field: fieldOf(column),
+      kind: attr(el, 'class') || 'unknown',
+      facts,
+    };
+  });
   const out: WorksheetFilterSpec[] = [];
   for (const wf of all) {
     if (!wf.worksheets.includes(sheetName)) continue;
-    const mine = own.find((o) => o.kind === wf.kind && (o.field === wf.field || o.field.toLowerCase() === wf.field.toLowerCase()));
-    // The workbook-level filter merges every sheet that shows this field, so
-    // the members and range are read again from this sheet's own element.
-    const ownMembers = mine ? ownFilterMembers(mine.el) : [];
-    const minEl = mine ? descendants(mine.el, 'min')[0] : undefined;
-    const maxEl = mine ? descendants(mine.el, 'max')[0] : undefined;
-    out.push({
-      field: clip(wf.field),
-      kind: wf.kind,
-      isContext: mine ? attr(mine.el, 'context') === 'true' : wf.is_context,
-      members: (mine ? ownMembers : wf.members).slice(0, MAX_FILTER_MEMBERS).map((m) => clip(m)),
-      exclude: mine ? filterExcludes(mine.el) : false,
-      min: mine ? (minEl?.textContent ?? '').trim() || null : wf.range?.min ?? null,
-      max: mine ? (maxEl?.textContent ?? '').trim() || null : wf.range?.max ?? null,
-      sharedWith: wf.worksheets.filter((w) => w !== sheetName && worksheetNames.has(w)),
-    });
+    const shared = wf.scope === 'datasource';
+    const wfDerivation = wf.derivation ?? null;
+    const wfShape = filterShape(wf);
+    const mine = shared
+      ? undefined
+      : own.find(
+          (o) =>
+            o.kind === wf.kind &&
+            (o.field === wf.field || o.field.toLowerCase() === wf.field.toLowerCase()) &&
+            (o.facts === null || ((o.facts.derivation ?? null) === wfDerivation && o.facts.shape === wfShape)),
+        );
+    const sharedWith = wf.worksheets.filter((w) => w !== sheetName && worksheetNames.has(w));
+    const detail = mine?.facts ?? null;
+    const spec: WorksheetFilterSpec = detail
+      ? {
+          field: clip(wf.field),
+          kind: wf.kind,
+          // The workbook-level filter merges every sheet that shows this field,
+          // so the members and range are read again from this sheet's own element.
+          isContext: detail.isContext,
+          members: detail.members.slice(0, MAX_FILTER_MEMBERS).map((m) => clip(m)),
+          exclude: detail.exclude,
+          min: detail.min,
+          max: detail.max,
+          sharedWith,
+        }
+      : {
+          field: clip(wf.field),
+          kind: wf.kind,
+          isContext: wf.is_context,
+          members: wf.members.slice(0, MAX_FILTER_MEMBERS).map((m) => clip(m)),
+          exclude: wf.exclude === true,
+          min: wf.range?.min ?? null,
+          max: wf.range?.max ?? null,
+          sharedWith,
+        };
+    const src = detail ?? wf;
+    spec.derivation = (detail ? detail.derivation : wf.derivation) ?? null;
+    spec.scope = shared ? 'datasource' : 'worksheet';
+    if (shared && wf.scopeDatasource !== undefined) spec.scopeDatasource = wf.scopeDatasource;
+    if (src.calculation) spec.calculation = src.calculation;
+    if (src.topN) spec.topN = src.topN;
+    if (src.condition !== undefined) spec.condition = src.condition;
+    if (src.conditionNamed !== undefined) spec.conditionNamed = src.conditionNamed;
+    if (src.rangeFrom !== undefined) spec.rangeFrom = src.rangeFrom;
+    if (src.rangeTo !== undefined) spec.rangeTo = src.rangeTo;
+    if (src.relativeDate) spec.relativeDate = src.relativeDate;
+    const included = detail ? detail.includedValues : wf.range?.included_values ?? null;
+    if (included != null) spec.includedValues = included;
+    const summary = summarizeFilter(spec);
+    if (summary !== undefined) spec.summary = summary;
+    out.push(spec);
   }
   return out;
 }

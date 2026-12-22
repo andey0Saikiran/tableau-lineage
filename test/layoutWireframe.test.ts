@@ -67,8 +67,8 @@ describe('renderWireframeText', () => {
 
   it('draws floating objects with = and : and paints them on top of tiled ones', () => {
     const v = makeVariant(canvas, [
-      box('Float', 100, 100, 400, 300, { floating: true }),
       box('Base', 0, 0, 1000, 800),
+      box('Float', 100, 100, 400, 300, { floating: true }),
     ]);
     const out = renderWireframeText(v);
     expect(out).toContain('+====');
@@ -111,10 +111,52 @@ describe('renderWireframeText', () => {
     expect(drawing).toMatch(/^[\x20-\x7e]*$/);
   });
 
-  it('cuts a long label to fit a narrow box', () => {
+  it('cuts a long label to fit a narrow box and puts the list number in front of it', () => {
     const v = makeVariant(canvas, [box('A very long sheet name indeed', 0, 0, 100, 800), box('Rest', 100, 0, 900, 800)]);
-    const first = renderWireframeText(v).split('\n')[3];
-    expect(first.startsWith('| A ver..|')).toBe(true);
+    const out = renderWireframeText(v);
+    const first = out.split('\n')[3];
+    expect(first.startsWith('| 1 A v..|')).toBe(true);
+    expect(out).toContain('1. sheet-a-very-long-sheet-name-indeed | sheet | A very long sheet name indeed');
+  });
+
+  it('prints only the list number in a box that has room for little else', () => {
+    const v = makeVariant(canvas, [box('Total sales', 0, 0, 40, 800), box('Rest', 40, 0, 960, 800)]);
+    const row = renderWireframeText(v).split('\n')[3];
+    expect(row.startsWith('|1 |')).toBe(true);
+  });
+
+  it('keeps a long label whole in a wide box and adds no number', () => {
+    const v = makeVariant(canvas, [box('A fairly long but readable sheet name', 0, 0, 1000, 800)]);
+    expect(renderWireframeText(v).split('\n')[3]).toMatch(/^\| A fairly long but readable sheet name +\|$/);
+  });
+
+  it('paints a floating object stored before the tiled layout underneath it', () => {
+    const v = makeVariant(canvas, [
+      box('Backdrop', 0, 0, 1000, 800, { floating: true, kind: 'image' }),
+      box('Sales', 0, 0, 1000, 400),
+      box('Orders', 0, 400, 1000, 400),
+    ]);
+    const out = renderWireframeText(v);
+    expect(out).toMatch(/\| Sales/);
+    expect(out).toMatch(/\| Orders/);
+    expect(out).not.toMatch(/: Backdrop/);
+  });
+
+  it('never lets a picture on top wipe out the label of the sheet under it', () => {
+    const v = makeVariant(canvas, [
+      box('Sales', 0, 0, 1000, 800),
+      box('Logo', 0, 0, 1000, 800, { floating: true, kind: 'image' }),
+    ]);
+    expect(renderWireframeText(v)).toMatch(/Sales/);
+  });
+
+  it('drops invisible and direction-changing characters from every label', () => {
+    const v = makeVariant(canvas, [box('Sa\u202Eles\u200B\u{E0069}x', 0, 0, 1000, 800)]);
+    const out = renderWireframeText(v, { title: 'Ti\u2066tle' });
+    expect(out).not.toMatch(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/u);
+    expect(out).not.toMatch(/[\u{E0000}-\u{E007F}]/u);
+    expect(out).toContain('Salesx');
+    expect(renderWireframeSvg(v, { title: 'Ti\u2066tle' })).not.toMatch(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/u);
   });
 });
 
@@ -139,7 +181,7 @@ describe('renderWireframeSvg', () => {
   });
 
   it('puts floating objects last, dashed, and tags every group with its slot and kind', () => {
-    const v = makeVariant(canvas, [box('Float', 0, 0, 200, 100, { floating: true }), box('Base', 0, 0, 1000, 800)]);
+    const v = makeVariant(canvas, [box('Base', 0, 0, 1000, 800), box('Float', 0, 0, 200, 100, { floating: true })]);
     const doc = parseSvg(renderWireframeSvg(v));
     const groups = Array.from(doc.documentElement.getElementsByTagName('g'));
     expect(groups.map((g) => g.getAttribute('data-slot'))).toEqual(['sheet-base', 'sheet-float']);

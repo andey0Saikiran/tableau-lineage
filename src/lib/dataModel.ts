@@ -4,13 +4,24 @@
 // nothing is listed for it.
 
 import { isTopLevelDatasource, readTwbXml } from './extractor';
-import type { DataJoin, DataModel, DataRelationship, DataTable, DatasourceModel } from './layoutTypes';
-import { attr, childElements, descendants, firstChild, parseRoot, PARAMETERS_DATASOURCE } from './xmlHelpers';
+import type { DataColumn, DataJoin, DataModel, DataRelationship, DataTable, DatasourceModel } from './layoutTypes';
+import {
+  attr,
+  childElements,
+  descendants,
+  firstChild,
+  parseRoot,
+  PARAMETERS_DATASOURCE,
+  plainText,
+  stripBrackets,
+} from './xmlHelpers';
 
 const MAX_ITEMS = 200;
 const MAX_TEXT = 500;
 const MAX_DEPTH = 40;
 const MAX_NOTE_NAMES = 5;
+const MAX_COLUMNS = 5000;
+const MAX_ALIASES = 200;
 
 function clip(s: string): string {
   return s.length > MAX_TEXT ? s.slice(0, MAX_TEXT) : s;
@@ -162,11 +173,111 @@ function readObjectGraphs(ds: Element, c: Collector, relationships: DataRelation
   }
 }
 
+function blankToNull(s: string): string | null {
+  return s === '' ? null : clip(s);
+}
+
+/** Text of a metadata record's child, or null when the child is missing or empty. */
+function recordText(rec: Element, tag: string): string | null {
+  const el = firstChild(rec, tag);
+  return el ? blankToNull(plainText(el)) : null;
+}
+
+function readAliases(col: Element): { member: string; alias: string }[] | undefined {
+  const holder = firstChild(col, 'aliases');
+  if (!holder) return undefined;
+  const out: { member: string; alias: string }[] = [];
+  for (const a of childElements(holder, 'alias')) {
+    const member = attr(a, 'key');
+    const alias = attr(a, 'value');
+    if (member == null || alias == null) continue;
+    if (out.length >= MAX_ALIASES) break;
+    out.push({ member: clip(member), alias: clip(alias) });
+  }
+  return out.length ? out : undefined;
+}
+
+/**
+ * Every column of one data source. The metadata records give the database
+ * name and table of a column; the <column> elements give its caption, role,
+ * type and member aliases. Calculations have no metadata record, so their
+ * database name and table stay null. Nothing is guessed to fill a gap.
+ */
+function readColumns(ds: Element, notes: string[]): DataColumn[] {
+  const byName = new Map<string, DataColumn>();
+  let extra = 0;
+  const blank = (name: string): DataColumn => ({
+    name,
+    caption: null,
+    remoteName: null,
+    table: null,
+    datatype: null,
+    role: null,
+    type: null,
+    isCalculation: false,
+    isParameter: false,
+    hidden: false,
+  });
+  const slot = (name: string): DataColumn | null => {
+    const known = byName.get(name);
+    if (known) return known;
+    if (byName.size >= MAX_COLUMNS) {
+      extra++;
+      return null;
+    }
+    const made = blank(name);
+    byName.set(name, made);
+    return made;
+  };
+
+  for (const records of descendants(ds, 'metadata-records')) {
+    for (const rec of childElements(records, 'metadata-record')) {
+      const kind = attr(rec, 'class');
+      if (kind !== 'column' && kind !== 'measure') continue;
+      const local = recordText(rec, 'local-name');
+      if (!local) continue;
+      const name = clip(stripBrackets(local));
+      if (byName.has(name)) continue;
+      const col = slot(name);
+      if (!col) continue;
+      col.remoteName = recordText(rec, 'remote-name');
+      const parent = recordText(rec, 'parent-name');
+      col.table = parent ? clip(stripBrackets(parent)) : null;
+      col.datatype = recordText(rec, 'local-type');
+      col.caption = recordText(rec, 'caption');
+    }
+  }
+
+  for (const el of childElements(ds, 'column')) {
+    const raw = attr(el, 'name');
+    if (!raw) continue;
+    const col = slot(clip(stripBrackets(raw)));
+    if (!col) continue;
+    const caption = attr(el, 'caption');
+    if (caption) col.caption = clip(caption);
+    const role = attr(el, 'role');
+    if (role === 'dimension' || role === 'measure') col.role = role;
+    const type = attr(el, 'type');
+    if (type) col.type = clip(type);
+    const datatype = attr(el, 'datatype');
+    if (datatype) col.datatype = clip(datatype);
+    col.hidden = attr(el, 'hidden') === 'true';
+    col.isCalculation = firstChild(el, 'calculation') != null;
+    col.isParameter = attr(el, 'param-domain-type') != null;
+    const aliases = readAliases(el);
+    if (aliases) col.aliases = aliases;
+  }
+
+  if (extra > 0) notes.push(`${extra} more columns were left out after the first ${MAX_COLUMNS}.`);
+  return [...byName.values()];
+}
+
 function readDatasource(ds: Element, name: string): DatasourceModel {
   const label = attr(ds, 'caption') || name;
   const conn = firstChild(ds, 'connection');
   const published = conn != null && attr(conn, 'class') === 'sqlproxy';
   const model: DatasourceModel = { name, label, published, tables: [], joins: [], relationships: [], unions: [], notes: [] };
+  model.columns = readColumns(ds, model.notes);
   if (published) {
     model.notes.push('Published data source: its tables and joins live on the server, not in this file.');
     return model;

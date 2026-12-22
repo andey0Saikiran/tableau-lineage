@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { checkMigration } from '../src/lib/migrationCheck';
 import type { CheckFile } from '../src/lib/migrationCheck';
 import { renderSkeleton, todoMarker } from '../src/lib/layoutSkeleton';
-import { demoDashboard } from './helpers/layoutFactory';
+import { demoDashboard, makeCanvas, makeVariant } from './helpers/layoutFactory';
 import type { CheckStatus, ManifestItem, MigrationManifest, SkeletonFramework } from '../src/lib/layoutTypes';
 
 const slotItem = (id: string, extra: Partial<ManifestItem> = {}): ManifestItem => ({
@@ -283,4 +283,108 @@ describe('against generated starter code', () => {
       });
     });
   }
+});
+
+describe('mentioned and not-mentioned', () => {
+  const calc = nameItem('calc-total-patients', 'Total Patients');
+
+  it('the starter\'s own description comments do not count as a mention', () => {
+    const m = manifestOf([calc, slotItem('sheet-total-patients')]);
+    const text = [
+      '# TODO(tableau-lineage:sheet-total-patients) sheet "Total Patients"',
+      '# bar chart: rows Total Patients',
+      '// Total Patients again',
+      '<!-- Total Patients -->',
+      '{/* Total Patients */}',
+    ].join('\n');
+    expect(statusOf(m, [file(text)])).toEqual(['not-mentioned', 'todo']);
+  });
+
+  it('the name on a line of code, or the calc id anywhere, is a mention', () => {
+    expect(statusOf(manifestOf([calc]), [file('df["Total Patients"] = df.x.sum()')])).toEqual(['mentioned']);
+    expect(statusOf(manifestOf([calc]), [file('# calc-total-patients is built in query_total()')])).toEqual(['mentioned']);
+    expect(statusOf(manifestOf([calc]), [file('x = 1  # unrelated')])).toEqual(['not-mentioned']);
+  });
+
+  it('an untouched starter reports no calculation as mentioned', () => {
+    const m = manifestOf([slotItem('sheet-a', { label: 'Total Patients' }), calc]);
+    const code = renderSkeleton('Dash', demoDashboard(), 'streamlit').files[0].code;
+    const r = checkMigration(m, [file(code)]);
+    expect(r.summary.mentioned).toBe(0);
+  });
+});
+
+describe('slot ids inside text copied from the workbook', () => {
+  const items = [
+    slotItem('sheet-a'),
+    slotItem('sheet-b'),
+    slotItem('sheet-c'),
+    slotItem('text-notes', { kind: 'text', label: 'Notes: see sheet-a and sheet-b for detail' }),
+  ];
+  const m = manifestOf(items);
+
+  it('an id that only sits in a copied text is missing, not placed', () => {
+    const app = 'st.markdown("Notes: see sheet-a and sheet-b for detail", key="text-notes")\n';
+    expect(statusOf(m, [file(app)])).toEqual(['missing', 'missing', 'missing', 'placed']);
+  });
+
+  it('escaped quotes and line breaks in the copy still match', () => {
+    const app = 'st.markdown("Notes:\\nsee \\"sheet-a\\" and sheet-b for detail", key="text-notes")\n';
+    const r = checkMigration(manifestOf([...items.slice(0, 3), slotItem('text-notes', { kind: 'text', label: 'Notes:\nsee "sheet-a" and sheet-b for detail' })]), [file(app)]);
+    expect(r.findings.map((f) => f.status)).toEqual(['missing', 'missing', 'missing', 'placed']);
+  });
+
+  it('the same id used for real next to the copy still counts', () => {
+    const app = ['st.markdown("Notes: see sheet-a and sheet-b for detail", key="text-notes")', 'st.plotly_chart(fig, key="sheet-a")'].join('\n');
+    expect(statusOf(m, [file(app)])).toEqual(['placed', 'missing', 'missing', 'placed']);
+  });
+
+  it('full text passed in options covers ids beyond the clipped label', () => {
+    const long = 'x '.repeat(40) + 'then sheet-c is listed here';
+    const mm = manifestOf([slotItem('sheet-c'), slotItem('text-n', { kind: 'text', label: 'x x x x' })]);
+    const app = `st.markdown("${long}", key="text-n")\n`;
+    expect(checkMigration(mm, [file(app)]).findings[0].status).toBe('placed');
+    expect(checkMigration(mm, [file(app)], { copiedTexts: [long] }).findings[0].status).toBe('missing');
+  });
+
+  it('a text that is only an id gives no way to tell, so the id counts', () => {
+    const mm = manifestOf([slotItem('sheet-a'), slotItem('text-n', { kind: 'text', label: 'sheet-a' })]);
+    expect(checkMigration(mm, [file('st.markdown("sheet-a", key="text-n")')]).findings[0].status).toBe('placed');
+  });
+});
+
+describe('long lines', () => {
+  it('a line of repeated marker heads is scanned in linear time', () => {
+    const m = manifestOf([slotItem('sheet-a')]);
+    const t0 = Date.now();
+    const r = checkMigration(m, [file('TODO(tableau-lineage:'.repeat(60000))]);
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(r.findings[0].status).toBe('missing');
+  });
+
+  it('a real marker still counts next to forged long ones', () => {
+    const m = manifestOf([slotItem('sheet-a')]);
+    const r = checkMigration(m, [file('TODO(tableau-lineage:'.repeat(1000) + ' TODO(tableau-lineage:sheet-a)')]);
+    expect(r.findings[0].status).toBe('todo');
+  });
+});
+
+describe('ids in a text object of a real starter', () => {
+  it('the starter of a text that lists other slots does not place them, in every framework', () => {
+    const v = makeVariant(makeCanvas(1000, 800), [
+      { label: 'Notes', x: 0, y: 0, w: 1000, h: 100, kind: 'text', text: 'Charts: sheet-revenue-chart, sheet-cost-chart and sheet-profit-chart' },
+    ]);
+    const notesSlot = v.objects[0].slot;
+    const m = manifestOf([
+      slotItem(notesSlot, { kind: 'text', label: 'Charts: sheet-revenue-chart, sheet-cost-chart and sheet-profit-chart' }),
+      slotItem('sheet-revenue-chart'),
+      slotItem('sheet-cost-chart'),
+      slotItem('sheet-profit-chart'),
+    ]);
+    for (const fw of ['streamlit', 'dash', 'react', 'html'] as SkeletonFramework[]) {
+      const code = renderSkeleton('D', v, fw).files[0].code.split('\n').filter((l) => !l.includes('TODO(tableau-lineage:')).join('\n');
+      const statuses = checkMigration(m, [file(code)]).findings.map((f) => f.status);
+      expect(statuses.slice(1), fw).toEqual(['missing', 'missing', 'missing']);
+    }
+  });
 });

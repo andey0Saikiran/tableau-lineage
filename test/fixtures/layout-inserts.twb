@@ -1,0 +1,54 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook version='18.1' xmlns:user='http://www.tableausoftware.com/xml/user'>
+  <datasources>
+    <datasource name='federated.shop1' caption='Shop Data'>
+      <connection class='federated'/>
+      <column name='[Region Code]' caption='Region' datatype='string' role='dimension' type='nominal'/>
+      <column name='[Sales Amount]' caption='Sales' datatype='real' role='measure' type='quantitative'/>
+    </datasource>
+    <datasource name='Parameters' hasconnection='false'>
+      <column name='[Parameter 3]' caption='Top N' datatype='integer' role='measure' type='quantitative' param-domain-type='any'/>
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='Revenue'/>
+    <worksheet name='Trend'/>
+  </worksheets>
+  <dashboards>
+    <dashboard name='Overview'>
+      <layout-options>
+        <title>
+          <formatted-text>
+            <run>Sales for &lt;[federated.shop1].[sum:Sales Amount:qk]&gt; in &lt;Page Name&gt;</run>
+          </formatted-text>
+        </title>
+      </layout-options>
+      <size maxheight='800' maxwidth='1000' minheight='800' minwidth='1000' sizing-mode='fixed'/>
+      <zones>
+        <zone id='1' type-v2='layout-flow' param='vert' x='0' y='0' w='100000' h='100000'>
+          <zone id='2' type-v2='title' x='0' y='0' w='100000' h='10000'/>
+          <zone id='3' type-v2='text' x='0' y='10000' w='100000' h='10000'>
+            <formatted-text>
+              <run>Showing top &lt;[Parameters].[Parameter 3]&gt; by &lt;[federated.shop1].[none:Region Code:nk]&gt; and &lt;[Parameters].[Parameter 3]&gt;, then &lt;[nowhere].[Unknown Thing]&gt;.</run>
+            </formatted-text>
+          </zone>
+          <zone id='4' type-v2='layout-flow' param='horz' x='0' y='20000' w='100000' h='60000'>
+            <zone id='5' name='Revenue' x='0' y='20000' w='50000' h='60000'/>
+            <zone id='6' name='Trend' x='50000' y='20000' w='50000' h='60000'/>
+          </zone>
+          <zone id='7' type-v2='dashboard-object' x='0' y='80000' w='10000' h='10000'>
+            <button action='tsc:toggle' >
+              <toggle-action>zone-ids=[4, 9]</toggle-action>
+              <button-visual-state><caption><formatted-text><run>Hide all</run></formatted-text></caption></button-visual-state>
+            </button>
+          </zone>
+          <zone id='8' type-v2='dashboard-object' x='10000' y='80000' w='10000' h='10000'>
+            <button action='tsc:toggle'>
+              <toggle-action>zone-ids=[5]</toggle-action>
+            </button>
+          </zone>
+        </zone>
+      </zones>
+    </dashboard>
+  </dashboards>
+</workbook>

@@ -1,0 +1,131 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook version='18.1' xmlns:user='http://www.tableausoftware.com/xml/user'>
+  <datasources>
+    <datasource name='federated.shop1' caption='Shop Data'>
+      <connection class='federated'/>
+      <column name='[Region Code]' caption='Region' datatype='string' role='dimension' type='nominal'/>
+    </datasource>
+    <datasource name='Parameters' hasconnection='false'>
+      <column name='[Parameter 1]' caption='Chosen Region' datatype='string' role='measure' type='quantitative' param-domain-type='any'/>
+    </datasource>
+  </datasources>
+  <actions>
+    <edit-parameter-action caption='Pick region' name='[P1]'>
+      <activation type='on-select'/>
+      <source dashboard='Overview' type='sheet' worksheet='Revenue'/>
+      <agg-type type='max'/>
+      <clear-option type='set-value' value='s:LROOT:All'/>
+      <params>
+        <param name='source-field' value='[federated.shop1].[none:Region Code:nk]'/>
+        <param name='target-parameter' value='[Parameters].[Parameter 1]'/>
+      </params>
+    </edit-parameter-action>
+    <edit-parameter-action caption='Bare parameter action' name='[P2]'>
+      <activation type='on-select'/>
+      <source dashboard='Overview' type='sheet' worksheet='Revenue'/>
+      <params>
+        <param name='target-parameter' value='[Parameters].[Parameter 1]'/>
+      </params>
+    </edit-parameter-action>
+    <action caption='Open page' name='[U1]'>
+      <source dashboard='Overview' type='sheet' worksheet='Revenue'/>
+      <link caption='Show page' expression='https://example.com/&lt;[federated.shop1].[Region Code]&gt;'>
+        <url-action-type>specific-zone</url-action-type>
+        <url-action-target>9</url-action-target>
+      </link>
+    </action>
+    <action caption='Open page missing zone' name='[U2]'>
+      <source dashboard='Overview' type='sheet' worksheet='Revenue'/>
+      <link caption='' expression='https://example.com/'>
+        <url-action-type>specific-zone</url-action-type>
+        <url-action-target>77</url-action-target>
+      </link>
+    </action>
+    <action caption='Open in browser' name='[U3]'>
+      <source dashboard='Overview' type='sheet' worksheet='Revenue'/>
+      <link caption='' expression='https://example.com/'>
+        <url-action-type>browser</url-action-type>
+      </link>
+    </action>
+    <action caption='Open from data source' name='[U4]'>
+      <source datasource='federated.shop1' type='datasource'/>
+      <link caption='' expression='https://example.com/'>
+        <url-action-type>specific-zone</url-action-type>
+        <url-action-target>9</url-action-target>
+      </link>
+    </action>
+    <action caption='Cross filter' name='[F1]'>
+      <activation auto-clear='true' type='on-select'/>
+      <source dashboard='Overview' type='sheet' worksheet='Revenue'/>
+      <command command='tsc:tsl-filter'>
+        <param name='special-fields' value='all'/>
+        <param name='target' value='Overview'/>
+      </command>
+    </action>
+    <action caption='Cross filter kept' name='[F2]'>
+      <activation auto-clear='false' type='on-select'/>
+      <source dashboard='Overview' type='sheet' worksheet='Revenue'/>
+      <command command='tsc:tsl-filter'>
+        <param name='special-fields' value='all'/>
+        <param name='target' value='Overview'/>
+      </command>
+    </action>
+    <action caption='Cross filter silent' name='[F3]'>
+      <activation type='on-select'/>
+      <source dashboard='Detail' type='sheet' worksheet='Detail Table'/>
+      <command command='tsc:tsl-filter'>
+        <param name='target' value='Overview'/>
+      </command>
+    </action>
+    <action caption='Old style link filter' name='[F4]'>
+      <activation auto-clear='true' type='on-select'/>
+      <source dashboard='Detail' type='sheet' worksheet='Detail Table'/>
+      <link caption='' expression='tsl:Overview?[federated.shop1].[Region Code]=&lt;[federated.shop1].[Region Code]&gt;'/>
+    </action>
+    <edit-group-action caption='Update set' name='[S1]'>
+      <activation type='on-select'/>
+      <source dashboard='Overview' type='sheet' worksheet='Revenue'/>
+      <add-or-remove-marks value='assign'/>
+      <params>
+        <param name='selection-clear-set-option' value='do-nothing'/>
+        <param name='target-group' value='[federated.shop1].[Top Regions]'/>
+      </params>
+    </edit-group-action>
+    <edit-group-action caption='Update set no mode' name='[S2]'>
+      <activation type='on-select'/>
+      <source dashboard='Overview' type='sheet' worksheet='Revenue'/>
+      <params>
+        <param name='target-group' value='[federated.shop1].[Top Regions]'/>
+      </params>
+    </edit-group-action>
+    <nav-action caption='Go detail' name='[N1]'>
+      <activation type='on-select'/>
+      <source dashboard='Overview' type='sheet'/>
+      <params><param name='sheet' value='Detail'/></params>
+    </nav-action>
+  </actions>
+  <worksheets>
+    <worksheet name='Revenue'/>
+    <worksheet name='Trend'/>
+    <worksheet name='Detail Table'/>
+  </worksheets>
+  <dashboards>
+    <dashboard name='Overview'>
+      <size maxheight='800' maxwidth='1000' minheight='800' minwidth='1000' sizing-mode='fixed'/>
+      <zones>
+        <zone id='1' type-v2='layout-flow' param='vert' x='0' y='0' w='100000' h='100000'>
+          <zone id='2' name='Revenue' x='0' y='0' w='100000' h='50000'/>
+          <zone id='9' type-v2='web' url='https://example.com/' x='0' y='50000' w='100000' h='50000'/>
+        </zone>
+      </zones>
+    </dashboard>
+    <dashboard name='Detail'>
+      <size maxheight='800' maxwidth='1000' minheight='800' minwidth='1000' sizing-mode='fixed'/>
+      <zones>
+        <zone id='1' type-v2='layout-flow' param='vert' x='0' y='0' w='100000' h='100000'>
+          <zone id='3' name='Detail Table' x='0' y='0' w='100000' h='100000'/>
+        </zone>
+      </zones>
+    </dashboard>
+  </dashboards>
+</workbook>

@@ -10,6 +10,7 @@ import {
   localName,
   parseFieldRef,
   parseRoot,
+  pseudoFieldLabel,
   resolveField,
   splitBracketGroups,
 } from '../src/lib/xmlHelpers';
@@ -69,10 +70,10 @@ describe('xmlHelpers', () => {
   });
 
   it('finds attributes written behind a feature-flag prefix, preferring the newer form', () => {
-    const zone = parseRoot(
-      `<zone _.fcp.SetMembershipControl.false...type='filter' _.fcp.SetMembershipControl.true...type-v2='filter' ` +
-        `_.fcp.X.false...mode='old' _.fcp.X.true...mode='new' id='4' />`,
-    );
+    const zone = descendants(parseRoot(
+      `<workbook><zone _.fcp.SetMembershipControl.false...type='filter' _.fcp.SetMembershipControl.true...type-v2='filter' ` +
+        `_.fcp.X.false...mode='old' _.fcp.X.true...mode='new' id='4' /></workbook>`,
+    ), 'zone')[0];
     expect(attr(zone, 'type-v2')).toBe('filter');
     expect(attr(zone, 'type')).toBe('filter');
     expect(attr(zone, 'mode')).toBe('new');
@@ -163,3 +164,22 @@ describe('buildFieldIndex with a physical column list', () => {
     expect(resolved.meta?.datatype).toBe('integer');
   });
 });
+
+describe('names that are also properties of Object', () => {
+  it('pseudoFieldLabel treats constructor, toString and __proto__ as ordinary columns', () => {
+    for (const n of ['constructor', 'toString', 'valueOf', '__proto__', 'hasOwnProperty']) {
+      expect(pseudoFieldLabel(n)).toBeNull();
+    }
+    expect(pseudoFieldLabel(':Measure Names')).toBe('Measure Names');
+    expect(pseudoFieldLabel('Multiple Values')).toBe('Measure Values');
+  });
+
+  it('resolveField returns a string for a column named constructor', () => {
+    const root = parseRoot(`<workbook><datasources><datasource name='d'><column name='[constructor]' datatype='string' role='dimension' type='nominal'/></datasource></datasources></workbook>`);
+    const r = resolveField(parseFieldRef('[d].[constructor]'), buildFieldIndex(root));
+    expect(r.field).toBe('constructor');
+    const other = resolveField(parseFieldRef('[d].[__proto__]'), buildFieldIndex(root));
+    expect(other.field).toBe('__proto__');
+  });
+});
+

@@ -5,19 +5,23 @@
 
 import { LAYOUT_UNITS } from './layoutTypes';
 import type { LayoutObject, LayoutVariant, ZoneKind } from './layoutTypes';
+import { stripInvisible } from './textSafety';
 
 const U = LAYOUT_UNITS;
 
 /** Control characters, including the two XML cannot hold. */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\ufffe\uffff]/g;
 
-/** Same, but newlines and tabs become spaces so a label stays on one line. */
+/**
+ * A label made safe to draw: invisible and direction-changing characters are
+ * removed first, then newlines and tabs become spaces so it stays on one line.
+ */
 function oneLine(text: string): string {
-  return text.replace(CONTROL, ' ');
+  return stripInvisible(text).replace(CONTROL, ' ');
 }
 
 function xmlEscape(text: string): string {
-  return text
+  return stripInvisible(text)
     .replace(CONTROL, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -35,12 +39,24 @@ function fit(text: string, max: number): string {
   return chars.slice(0, max - 2).join('') + '..';
 }
 
+/** A box with fewer free characters than this counts as small. */
+const SMALL_BOX = 20;
+
 const drawable = (o: LayoutObject): boolean => !o.hidden;
 
-/** Tiled objects first, floating ones last so they sit on top. */
+/**
+ * Bottom to top. A floating object stored before the first tiled one (a
+ * background picture, say) sits under the layout in Tableau too, so it is
+ * painted first. The tiled objects come next and the other floating objects
+ * last, on top.
+ */
 function paintOrder(variant: LayoutVariant): LayoutObject[] {
   const shown = variant.objects.filter(drawable);
-  return [...shown.filter((o) => !o.floating), ...shown.filter((o) => o.floating)];
+  const firstTiled = shown.findIndex((o) => !o.floating);
+  if (firstTiled < 0) return shown;
+  const under = shown.filter((o, i) => o.floating && i < firstTiled);
+  const over = shown.filter((o, i) => o.floating && i > firstTiled);
+  return [...under, ...shown.filter((o) => !o.floating), ...over];
 }
 
 // ── Text ─────────────────────────────────────────────────────────────────────
@@ -77,10 +93,13 @@ export function renderWireframeText(variant: LayoutVariant, opts?: { title?: str
     if (r1 < r0 + 1) r1 = r0 + 1;
     const h = o.floating ? '=' : '-';
     const v = o.floating ? ':' : '|';
+    // A picture never wipes out what is under it: only its frame is drawn.
+    const seeThrough = o.kind === 'image';
     for (let r = r0; r <= r1; r++) {
       for (let c = c0; c <= c1; c++) {
         const edgeR = r === r0 || r === r1;
         const edgeC = c === c0 || c === c1;
+        if (seeThrough && !edgeR && !edgeC) continue;
         put(r, c, edgeR && edgeC ? '+' : edgeR ? h : edgeC ? v : ' ');
       }
     }
@@ -90,11 +109,24 @@ export function renderWireframeText(variant: LayoutVariant, opts?: { title?: str
     const pad = inner > 4 ? 1 : 0;
     const write = (r: number, text: string): void => {
       const chars = Array.from(fit(text, inner - pad));
-      chars.forEach((ch, i) => put(r, c0 + 1 + pad + i, ch));
+      chars.forEach((ch, i) => {
+        const col = c0 + 1 + pad + i;
+        if (seeThrough && grid[r]?.[col] !== ' ') return;
+        put(r, col, ch);
+      });
     };
     // A box too short to have a row inside (a 48 px control on an 800 px
     // canvas) still shows its name: the label is written into the top edge.
-    if (inner > 0) write(rowsInside >= 1 ? r0 + 1 : r0, oneLine(o.label));
+    if (inner > 0) {
+      const label = oneLine(o.label);
+      const number = String(o.order);
+      const labelRow = rowsInside >= 1 ? r0 + 1 : r0;
+      // In a small box that cannot hold the whole label, the number from the list under the drawing goes in front of what fits.
+      const room = inner - pad;
+      if (Array.from(label).length <= room || room >= SMALL_BOX || inner < number.length) write(labelRow, label);
+      else if (inner - pad >= number.length + 3) write(labelRow, `${number} ${label}`);
+      else write(labelRow, number);
+    }
     if (inner > 0 && rowsInside >= 2) write(r0 + 2, sizeText(o) ? `${o.kind} ${sizeText(o)}` : o.kind);
   }
 
@@ -155,11 +187,11 @@ export function renderWireframeSvg(variant: LayoutVariant, opts?: { title?: stri
     const w = Math.max(1, Math.round(((o.rect.x + o.rect.w) / U) * W) - x);
     const h = Math.max(1, Math.round(((o.rect.y + o.rect.h) / U) * H) - y);
     const colors = PALETTE[o.kind] ?? PALETTE.unknown;
-    const dash = o.floating ? ' stroke-dasharray="6 3"' : '';
+    const extra = (o.floating ? ' stroke-dasharray="6 3"' : '') + (o.kind === 'image' ? ' fill-opacity="0.35"' : '');
     out.push(`<g data-slot="${xmlEscape(o.slot)}" data-kind="${xmlEscape(o.kind)}">`);
-    out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${colors.fill}" stroke="${colors.stroke}" stroke-width="1"${dash}/>`);
+    out.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${colors.fill}" stroke="${colors.stroke}" stroke-width="1"${extra}/>`);
     if (w >= 30 && h >= 16) {
-      const label = fit(o.label.replace(CONTROL, ''), Math.max(1, Math.floor((w - 8) / 7)));
+      const label = fit(oneLine(o.label), Math.max(1, Math.floor((w - 8) / 7)));
       out.push(`<text x="${x + 4}" y="${y + 14}" font-size="12" fill="#111827">${xmlEscape(label)}</text>`);
       if (h >= 34) {
         const kind = fit(o.kind, Math.max(1, Math.floor((w - 8) / 6)));
