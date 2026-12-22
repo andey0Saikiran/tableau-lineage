@@ -384,6 +384,26 @@ export interface LayoutFlow {
 
 export type SkeletonFramework = 'html' | 'react' | 'dash' | 'streamlit';
 
+/**
+ * What the workbook knows about one slot, for the starter code to carry so the
+ * person or model filling it in does not have to look it up. Every field is
+ * optional and every string is untrusted workbook text.
+ */
+export interface SlotHint {
+  /** One line on what to build here, e.g. "bar chart: rows AVG(Sales); columns Region; color Segment". */
+  summary?: string;
+  /** Allowed values of a list parameter, in the workbook's order, without the quotes Tableau stores around strings. */
+  options?: string[];
+  /** The value the workbook was saved with, without surrounding quotes. */
+  value?: string;
+  /** Bounds and step of a range parameter, as written in the file. */
+  min?: string;
+  max?: string;
+  step?: string;
+  /** Tableau data type: string, integer, real, date, datetime or boolean. */
+  datatype?: string;
+}
+
 export interface SkeletonFile {
   /** Suggested file name, e.g. "app.py" or "Dashboard.jsx". */
   path: string;
@@ -506,6 +526,15 @@ export interface ChartGuess {
   type: string;
   /** Why, in one sentence. This is a reading aid inferred from mark and shelves, not a fact stored in the file. */
   reason: string;
+  /**
+   * How far to trust the type.
+   * high: the file stores a mark type that names the chart (Bar, Line, Area, Pie, Gantt bar, Polygon).
+   * medium: the mark type is stored but the chart also depends on the shelves (Circle or Shape as a
+   *   scatter plot, Text as one number or a table), or it is a map read from the generated
+   *   latitude and longitude fields.
+   * low: the mark type is Automatic, so the type is worked out from the shelves alone.
+   */
+  confidence: 'high' | 'medium' | 'low';
 }
 
 export interface WorksheetSpec {

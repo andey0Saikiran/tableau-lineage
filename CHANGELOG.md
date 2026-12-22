@@ -23,6 +23,15 @@ not rendered pixels, so colours, fonts, number formats and tooltip text are not 
 chart type is inferred when the mark type is Automatic. `check_migration` shows that an id is
 present in the code, not that the result is correct.
 
+Changed and fixed in the tools that already existed:
+
+- A workbook that starts with a byte-order mark, blank lines or a pasted note before the XML
+  declaration now parses. `.twb` files with a byte-order mark failed in the MCP server before.
+- `list_parameters` returns the bounds and step of a range parameter.
+- The dashboard reader finds phone and tablet layouts. It looked for the wrong tag name.
+- The audit panel and the landing page say only what the audit established ("likely unused"
+  where a section could not be read).
+
 ## Earlier versions
 
 See the [GitHub releases page](https://github.com/andey0Saikiran/tableau-lineage/releases).

@@ -164,9 +164,23 @@ function extractParameters(root: Element, s: ExtractState): void {
         value,
         datatype,
         allowed_values: allowedValues,
+        domain_type: readDomainType(col),
+        range: readParamRange(col),
       });
     }
   }
+}
+
+function readDomainType(col: Element): 'list' | 'range' | 'all' | null {
+  const t = (col.getAttribute('param-domain-type') || '').toLowerCase();
+  return t === 'list' || t === 'range' || t === 'all' ? t : null;
+}
+
+function readParamRange(col: Element): NonNullable<Parameter['range']> | null {
+  const el = findChild(col, 'range');
+  if (!el) return null;
+  const get = (n: string): string | null => (el.hasAttribute(n) ? el.getAttribute(n) : null);
+  return { min: get('min'), max: get('max'), step: get('granularity') };
 }
 
 /** Read a list parameter's <members> so the dictionary can show its options. */

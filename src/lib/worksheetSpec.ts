@@ -539,7 +539,7 @@ export function guessChart(spec: Pick<WorksheetSpec, 'mark' | 'rows' | 'cols' | 
   const geo = all.filter(isGeographic);
   if (geo.length > 0) {
     const names = geo.map((f) => f.field).filter((n, i, a) => a.indexOf(n) === i).join(' and ');
-    return { type: 'map', reason: `The shelves hold the generated ${names} fields, which Tableau uses to draw a map.` };
+    return { type: 'map', reason: `The shelves hold the generated ${names} fields, which Tableau uses to draw a map.`, confidence: 'medium' };
   }
 
   const mark = spec.mark;
@@ -550,40 +550,40 @@ export function guessChart(spec: Pick<WorksheetSpec, 'mark' | 'rows' | 'cols' | 
 
   if (key !== 'automatic') {
     const known = EXPLICIT_MARKS[key];
-    if (known) return { type: known[0], reason: `The mark type is ${mark}, which the file stores explicitly.` };
+    if (known) return { type: known[0], reason: `The mark type is ${mark}, which the file stores explicitly.`, confidence: 'high' };
     if (key === 'circle' || key === 'shape') {
       if (rowMeasure && colMeasure) {
-        return { type: 'scatter plot', reason: stored('a scatter plot because both shelves hold a measure') };
+        return { type: 'scatter plot', reason: stored('a scatter plot because both shelves hold a measure'), confidence: 'medium' };
       }
-      return { type: 'circle or shape chart', reason: `The mark type is ${mark}, which the file stores explicitly.` };
+      return { type: 'circle or shape chart', reason: `The mark type is ${mark}, which the file stores explicitly.`, confidence: 'medium' };
     }
     if (key === 'text') {
       if (rows.fields.length === 0 && cols.fields.length === 0) {
-        return { type: 'single number (KPI)', reason: 'The mark type is Text, which the file stores explicitly, and both shelves are empty.' };
+        return { type: 'single number (KPI)', reason: 'The mark type is Text, which the file stores explicitly, and both shelves are empty.', confidence: 'medium' };
       }
-      return { type: 'text table', reason: 'The mark type is Text, which the file stores explicitly, and fields sit on the shelves.' };
+      return { type: 'text table', reason: 'The mark type is Text, which the file stores explicitly, and fields sit on the shelves.', confidence: 'medium' };
     }
-    return { type: key, reason: `The mark type is ${mark}, which the file stores explicitly.` };
+    return { type: key, reason: `The mark type is ${mark}, which the file stores explicitly.`, confidence: 'high' };
   }
 
   const tail = 'Inferred, not stored in the file.';
   if (rows.fields.length === 0 && cols.fields.length === 0) {
     const hasText = spec.panes.some((p) => p.encodings.some((e) => e.channel === 'text'));
     return hasText
-      ? { type: 'single number (KPI)', reason: `Both shelves are empty and the marks card has a text field. ${tail}` }
-      : { type: 'text', reason: `Both shelves are empty and there is no text field. ${tail}` };
+      ? { type: 'single number (KPI)', reason: `Both shelves are empty and the marks card has a text field. ${tail}`, confidence: 'low' }
+      : { type: 'text', reason: `Both shelves are empty and there is no text field. ${tail}`, confidence: 'low' };
   }
   if (!rowMeasure && !colMeasure) {
-    return { type: 'text table', reason: `Neither shelf holds a continuous measure. ${tail}` };
+    return { type: 'text table', reason: `Neither shelf holds a continuous measure. ${tail}`, confidence: 'low' };
   }
   if (rowMeasure && colMeasure) {
-    return { type: 'scatter plot', reason: `Both shelves hold a continuous measure. ${tail}` };
+    return { type: 'scatter plot', reason: `Both shelves hold a continuous measure. ${tail}`, confidence: 'low' };
   }
   const otherDate = rowMeasure ? cols.fields.some(isDate) : rows.fields.some(isDate);
   if (otherDate) {
-    return { type: 'line chart', reason: `One shelf holds a continuous measure and the other a date. ${tail}` };
+    return { type: 'line chart', reason: `One shelf holds a continuous measure and the other a date. ${tail}`, confidence: 'low' };
   }
-  return { type: 'bar chart', reason: `One shelf holds a continuous measure and the other does not hold a date. ${tail}` };
+  return { type: 'bar chart', reason: `One shelf holds a continuous measure and the other does not hold a date. ${tail}`, confidence: 'low' };
 }
 
 // ── Putting a worksheet together ─────────────────────────────────────────────

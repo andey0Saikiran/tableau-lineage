@@ -1,5 +1,5 @@
 // Lightweight i18n with a complete English base and graceful per-key fallback
-// (the original shipped partial translations with no fallback — fixed here).
+// (the original shipped partial translations with no fallback; fixed here).
 
 export type Language = 'en' | 'es' | 'fr' | 'de' | 'hi' | 'te' | 'ta';
 
@@ -22,7 +22,7 @@ const en = {
   chooseFile: 'Choose file',
   analyzeWorkbook: 'Analyze Workbook',
   analyzing: 'Analyzing…',
-  privacyInline: 'Processed entirely in your browser — never uploaded.',
+  privacyInline: 'Processed entirely in your browser, never uploaded.',
 
   dataSources: 'Data Sources',
   calculatedFields: 'Calculated Fields',
@@ -60,7 +60,7 @@ const en = {
 
   privacyNoticeTitle: 'Your data stays with you',
   privacyNotice:
-    "Your workbook is parsed entirely in your browser — it's never uploaded, stored, or sent anywhere. The only thing collected is an anonymous, aggregate page-view count (no cookies, no personal data).",
+    "Your workbook is parsed entirely in your browser. It's never uploaded, stored, or sent anywhere. The only thing collected is an anonymous, aggregate page-view count (no cookies, no personal data).",
 
   compareTitle: 'Compare',
   featuresTitle: 'Features',
@@ -81,7 +81,7 @@ const partial: Record<Exclude<Language, 'en'>, Partial<Record<TranslationKey, st
     chooseFile: 'Elegir archivo',
     analyzeWorkbook: 'Analizar Libro',
     analyzing: 'Analizando…',
-    privacyInline: 'Procesado completamente en tu navegador — nunca se sube.',
+    privacyInline: 'Procesado completamente en tu navegador, nunca se sube.',
     dataSources: 'Fuentes de Datos',
     calculatedFields: 'Campos Calculados',
     rawFields: 'Campos Sin Procesar',
@@ -102,7 +102,7 @@ const partial: Record<Exclude<Language, 'en'>, Partial<Record<TranslationKey, st
     chooseFile: 'Choisir un fichier',
     analyzeWorkbook: 'Analyser le Classeur',
     analyzing: 'Analyse…',
-    privacyInline: 'Traité entièrement dans votre navigateur — jamais envoyé.',
+    privacyInline: 'Traité entièrement dans votre navigateur, jamais envoyé.',
     dataSources: 'Sources de Données',
     calculatedFields: 'Champs Calculés',
     rawFields: 'Champs Bruts',
@@ -123,7 +123,7 @@ const partial: Record<Exclude<Language, 'en'>, Partial<Record<TranslationKey, st
     chooseFile: 'Datei auswählen',
     analyzeWorkbook: 'Arbeitsmappe Analysieren',
     analyzing: 'Analysiere…',
-    privacyInline: 'Vollständig im Browser verarbeitet — nie hochgeladen.',
+    privacyInline: 'Vollständig im Browser verarbeitet, nie hochgeladen.',
     dataSources: 'Datenquellen',
     calculatedFields: 'Berechnete Felder',
     rawFields: 'Rohfelder',
@@ -144,7 +144,7 @@ const partial: Record<Exclude<Language, 'en'>, Partial<Record<TranslationKey, st
     chooseFile: 'फ़ाइल चुनें',
     analyzeWorkbook: 'वर्कबुक का विश्लेषण करें',
     analyzing: 'विश्लेषण हो रहा है…',
-    privacyInline: 'पूरी तरह आपके ब्राउज़र में संसाधित — कभी अपलोड नहीं।',
+    privacyInline: 'पूरी तरह आपके ब्राउज़र में संसाधित, कभी अपलोड नहीं।',
     dataSources: 'डेटा स्रोत',
     calculatedFields: 'गणना किए गए फ़ील्ड',
     rawFields: 'कच्चे फ़ील्ड',
@@ -165,7 +165,7 @@ const partial: Record<Exclude<Language, 'en'>, Partial<Record<TranslationKey, st
     chooseFile: 'ఫైల్ ఎంచుకోండి',
     analyzeWorkbook: 'వర్క్‌బుక్ విశ్లేషించండి',
     analyzing: 'విశ్లేషిస్తోంది…',
-    privacyInline: 'పూర్తిగా మీ బ్రౌజర్‌లో ప్రాసెస్ — ఎప్పుడూ అప్‌లోడ్ కాదు.',
+    privacyInline: 'పూర్తిగా మీ బ్రౌజర్‌లో ప్రాసెస్, ఎప్పుడూ అప్‌లోడ్ కాదు.',
     dataSources: 'డేటా మూలాలు',
     calculatedFields: 'గణించిన ఫీల్డ్‌లు',
     rawFields: 'ముడి ఫీల్డ్‌లు',
@@ -186,7 +186,7 @@ const partial: Record<Exclude<Language, 'en'>, Partial<Record<TranslationKey, st
     chooseFile: 'கோப்பு தேர்வு',
     analyzeWorkbook: 'பணிப்புத்தகத்தை பகுப்பாய்வு செய்',
     analyzing: 'பகுப்பாய்வு…',
-    privacyInline: 'முழுவதும் உங்கள் உலாவியில் செயலாக்கம் — பதிவேற்றம் இல்லை.',
+    privacyInline: 'முழுவதும் உங்கள் உலாவியில் செயலாக்கம், பதிவேற்றம் இல்லை.',
     dataSources: 'தரவு மூலங்கள்',
     calculatedFields: 'கணக்கிடப்பட்ட புலங்கள்',
     rawFields: 'மூல புலங்கள்',

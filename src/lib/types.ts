@@ -22,6 +22,10 @@ export interface Parameter {
   value: string;
   datatype: string;
   allowed_values: { value: string; alias?: string }[] | null;
+  /** list, range or all, from the file's param-domain-type; null when the file does not say. */
+  domain_type?: 'list' | 'range' | 'all' | null;
+  /** Bounds and step of a range parameter, exactly as written in the file. Null for any other parameter. */
+  range?: { min: string | null; max: string | null; step: string | null } | null;
 }
 
 /**

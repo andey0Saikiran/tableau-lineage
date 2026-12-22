@@ -35,7 +35,7 @@ export function Header({ t, language, onLanguage, onFeatures, onAbout, onPrivacy
             href={CREATOR.linkedin}
             target="_blank"
             rel="noopener noreferrer"
-            title={`Built by ${CREATOR.name} — connect on LinkedIn`}
+            title={`Built by ${CREATOR.name}. Connect on LinkedIn`}
             className="hidden items-center gap-1.5 rounded-lg px-2.5 py-2 text-sm font-medium text-muted transition-colors hover:bg-brand-50 hover:text-brand-700 md:inline-flex"
           >
             <Linkedin className="h-4 w-4" />

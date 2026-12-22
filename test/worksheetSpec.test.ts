@@ -107,6 +107,16 @@ describe('marks and chart guesses', () => {
     expect(sheet(charts, 'Heat Table').chartGuess.type).toBe('highlight table or heat map');
   });
 
+  it('gives every chart guess a confidence of high, medium or low', () => {
+    expect(sheet(charts, 'Sales by Region').chartGuess.confidence).toBe('high');
+    expect(sheet(charts, 'Heat Table').chartGuess.confidence).toBe('high');
+    expect(sheet(charts, 'Circle Marks').chartGuess.confidence).toBe('medium');
+    expect(sheet(charts, 'Text Table').chartGuess.confidence).toBe('medium');
+    expect(sheet(charts, 'Store Map').chartGuess.confidence).toBe('medium');
+    expect(sheet(charts, 'Bar Auto').chartGuess.confidence).toBe('low');
+    expect(sheet(charts, 'Blank Auto').chartGuess.confidence).toBe('low');
+  });
+
   it('calls a sheet on generated latitude and longitude a map and names them', () => {
     const s = sheet(charts, 'Store Map');
     expect(s.rows.fields[0].source).toBe('generated');
@@ -361,6 +371,14 @@ describe('the demo workbook', () => {
     expect(line.rows.fields[0]).toMatchObject({ field: 'Selected Measure', source: 'calculation' });
     expect(line.cols.fields[0].field).toBe('Date Period');
     expect(line.chartGuess.type).toBe('line chart');
+  });
+
+  it('rates the demo chart guesses by how the type was found', () => {
+    expect(sheet(demo, 'Patients by Cancer Type').chartGuess.confidence).toBe('high');
+    expect(sheet(demo, 'Treatment Cost Trends Over Time').chartGuess.confidence).toBe('high');
+    expect(sheet(demo, 'Patient Distribution by Stage').chartGuess.confidence).toBe('high');
+    expect(sheet(demo, 'Treatment Cost vs Survival Correlation').chartGuess.confidence).toBe('medium');
+    expect(sheet(demo, 'Total Patients').chartGuess.confidence).toBe('medium');
   });
 
   it('reads the demo filters from each sheet', () => {

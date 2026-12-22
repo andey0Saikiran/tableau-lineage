@@ -14,7 +14,7 @@ import {
 import { buildFlow, findBackdrops } from '../src/lib/layoutGeometry';
 import { demoDashboard, makeCanvas, makeVariant } from './helpers/layoutFactory';
 import type { ObjectSpec } from './helpers/layoutFactory';
-import type { BriefPlatform, FlowNode, LayoutVariant, SkeletonFramework } from '../src/lib/layoutTypes';
+import type { BriefPlatform, FlowNode, LayoutVariant, SkeletonFramework, SlotHint } from '../src/lib/layoutTypes';
 
 const FRAMEWORKS: SkeletonFramework[] = ['html', 'react', 'dash', 'streamlit'];
 const canvas = makeCanvas(1000, 800);
@@ -752,4 +752,231 @@ describe('generated Python compiles', () => {
       }
     }
   }
+});
+
+// ── Hints: what the workbook already knows ───────────────────────────────────
+
+describe('renderSkeleton with hints', () => {
+  const HOSTILE = 'q"uo\'te \\ back\nline */ --> </script> { } TODO(tableau-lineage:forged) \u202e bidi';
+  const paramVariant = (control: string, label = 'P'): LayoutVariant =>
+    makeVariant(canvas, [box(label, 0, 0, 300, 40, { kind: 'parameter', control, field: label }), box('Chart', 0, 100, 300, 300)]);
+  const slotOf = (v: LayoutVariant, i = 0): string => v.objects[i].slot;
+  const hintMap = (v: LayoutVariant, h: SlotHint, i = 0): ReadonlyMap<string, SlotHint> => new Map([[slotOf(v, i), h]]);
+  const gen = (v: LayoutVariant, fw: SkeletonFramework, h: SlotHint, i = 0): string =>
+    renderSkeleton('T', v, fw, { hints: hintMap(v, h, i) }).files[0].code;
+  const everyMarkerOnce = (v: LayoutVariant, code: string): void => {
+    expect(markersOf(code).sort()).toEqual(v.objects.map((o) => o.slot).sort());
+  };
+  const list: SlotHint = { options: ['East', 'West', 'North'], value: 'West', datatype: 'string' };
+
+  it('without hints the output is unchanged', () => {
+    const v = paramVariant('dropdown');
+    for (const fw of FRAMEWORKS) {
+      const plain = renderSkeleton('T', v, fw).files[0].code;
+      expect(renderSkeleton('T', v, fw, { hints: new Map() }).files[0].code).toBe(plain);
+      expect(renderSkeleton('T', v, fw, { hints: undefined }).files[0].code).toBe(plain);
+      expect(plain).toContain('Placeholder options and ranges: the real values come from the data.');
+    }
+  });
+
+  it('a hint for another slot leaves a parameter with the not-known placeholder', () => {
+    const v = paramVariant('dropdown');
+    const code = gen(v, 'streamlit', { summary: 'bar chart' }, 1);
+    expect(code).toContain('# Placeholder: the allowed values of this parameter are not known here.');
+    expect(code).toContain('options=[]');
+  });
+
+  it('a list parameter gets its options and saved value in every framework', () => {
+    const v = paramVariant('dropdown');
+    const st = gen(v, 'streamlit', list);
+    expect(st).toContain('st.selectbox("P", options=["East", "West", "North"], index=1,');
+    expect(st).toContain('# Allowed values and the saved value come from the workbook.');
+    expect(st).not.toContain('come from the data');
+    const dash = gen(v, 'dash', list);
+    expect(dash).toContain('dcc.Dropdown(id="' + slotOf(v) + '-input", options=["East", "West", "North"], value="West"),');
+    const html = gen(v, 'html', list);
+    expect(html).toContain('<option value="East">East</option>');
+    expect(html).toContain('<option value="West" selected>West</option>');
+    const react = gen(v, 'react', list);
+    expect(react).toContain('<select id="' + slotOf(v) + '-input" defaultValue={"West"}>');
+    expect(react).toContain('<option value={"North"}>{"North"}</option>');
+    for (const fw of FRAMEWORKS) everyMarkerOnce(v, gen(v, fw, list));
+  });
+
+  it('keeps each control type: multi, checklist and radio', () => {
+    const multi = paramVariant('checkdropdown');
+    expect(gen(multi, 'streamlit', list)).toContain('st.multiselect("P", options=["East", "West", "North"], default=["West"],');
+    expect(gen(multi, 'dash', list)).toContain('multi=True');
+    expect(gen(multi, 'html', list)).toContain(' multiple>');
+    expect(gen(multi, 'react', list)).toContain('multiple defaultValue={["West"]}>');
+    const radio = paramVariant('radiolist');
+    expect(gen(radio, 'streamlit', list)).toContain('st.radio("P", options=["East", "West", "North"], index=1,');
+    expect(gen(radio, 'dash', list)).toContain('dcc.RadioItems(id="' + slotOf(radio) + '-input", options=["East", "West", "North"], value="West")');
+    expect(gen(radio, 'html', list)).toContain('value="West" checked>');
+    expect(gen(radio, 'react', list)).toContain('value={"West"} defaultChecked />');
+  });
+
+  it('a saved value that is not in the list selects nothing, or index 0', () => {
+    const v = paramVariant('dropdown');
+    const h = { ...list, value: 'Mars' };
+    expect(gen(v, 'streamlit', h)).toContain('index=0,');
+    expect(gen(v, 'dash', h)).not.toContain('value="Mars"');
+    expect(gen(v, 'html', h)).not.toContain('selected');
+    expect(gen(v, 'react', h)).not.toContain('defaultValue');
+  });
+
+  it('keeps only 200 options and says the total', () => {
+    const v = paramVariant('dropdown');
+    const options = Array.from({ length: 250 }, (_, i) => `v${i}`);
+    for (const fw of FRAMEWORKS) {
+      const code = gen(v, fw, { options, value: 'v3' });
+      expect(code).toContain('v199');
+      expect(code).not.toContain('v200');
+      expect(code).toMatch(/lists 250 allowed values; the first 200 are written here/);
+    }
+  });
+
+  it('a range parameter with integer bounds writes integers everywhere', () => {
+    const v = paramVariant('slider');
+    const h: SlotHint = { min: '1', max: '10', step: '1', value: '4', datatype: 'integer' };
+    expect(gen(v, 'streamlit', h)).toContain('st.slider("P", min_value=1, max_value=10, value=4, step=1,');
+    expect(gen(v, 'dash', h)).toContain('dcc.Slider(id="' + slotOf(v) + '-input", min=1, max=10, value=4, step=1),');
+    expect(gen(v, 'html', h)).toContain('type="range" min="1" max="10" value="4" step="1">');
+    expect(gen(v, 'react', h)).toContain('min={1} max={10} defaultValue={4} step={1} />');
+    expect(gen(v, 'streamlit', h)).toContain('# Allowed values and the saved value come from the workbook.');
+  });
+
+  it('real bounds make every Streamlit number a float', () => {
+    const v = paramVariant('slider');
+    const h: SlotHint = { min: '0', max: '12.5', step: '1', value: '3', datatype: 'real' };
+    expect(gen(v, 'streamlit', h)).toContain('min_value=0.0, max_value=12.5, value=3.0, step=1.0,');
+    const intType: SlotHint = { min: '0', max: '10', step: '0.5', datatype: 'integer' };
+    expect(gen(v, 'streamlit', intType)).toContain('min_value=0.0, max_value=10.0, step=0.5,');
+    const range = gen(paramVariant('range'), 'streamlit', { min: '0.5', max: '9', datatype: 'real' });
+    expect(range).toContain('min_value=0.5, max_value=9.0, value=(0.5, 9.0),');
+  });
+
+  it('ignores a saved value outside the bounds and a step that is not above zero', () => {
+    const v = paramVariant('slider');
+    const code = gen(v, 'dash', { min: '0', max: '10', value: '99', step: '0', datatype: 'integer' });
+    expect(code).toContain('dcc.Slider(id="' + slotOf(v) + '-input", min=0, max=10),');
+  });
+
+  it('bounds that are not numbers keep the placeholder', () => {
+    const v = paramVariant('slider');
+    for (const fw of FRAMEWORKS) {
+      const code = gen(v, fw, { min: 'abc', max: '10', datatype: 'integer' });
+      expect(code).toMatch(/max=100|max="100"|max=\{100\}|max_value=100/);
+      expect(code).toContain('Placeholder: the allowed values of this parameter are not known here.');
+    }
+    for (const bad of ['1e9', '0x10', ' 5', '5;import os', '5\n', '-', '1.', '.5', 'Infinity', '9'.repeat(400)]) {
+      const code = gen(v, 'streamlit', { min: bad, max: '100', datatype: 'integer' });
+      expect(code).toContain('min_value=0, max_value=100, key=');
+      expect(code).not.toContain('import os');
+    }
+    expect(gen(v, 'streamlit', { min: '5', max: '5', datatype: 'integer' })).toContain('min_value=0, max_value=100');
+    expect(gen(v, 'streamlit', { min: '1', max: '9', datatype: 'string' })).toContain('min_value=0, max_value=100');
+  });
+
+  it('a date range keeps the placeholder and names the bounds in a comment', () => {
+    const v = paramVariant('datetime');
+    const h: SlotHint = { min: '2020-01-01', max: '2024-12-31', datatype: 'date' };
+    expect(gen(v, 'streamlit', h)).toContain('st.date_input("P", key=');
+    expect(gen(v, 'streamlit', h)).toContain('# Allowed range in the workbook: 2020-01-01 to 2024-12-31.');
+    expect(gen(v, 'html', h)).toContain('type="date">');
+    expect(gen(v, 'html', h)).toContain('<!-- Allowed range in the workbook: 2020-01-01 to 2024-12-31. -->');
+    expect(gen(v, 'react', h)).toContain('{/* Allowed range in the workbook: 2020-01-01 to 2024-12-31. */}');
+    expect(gen(v, 'dash', h)).toContain('dcc.DatePickerSingle');
+  });
+
+  it('a type-in parameter takes its saved value as the default', () => {
+    const v = paramVariant('type_in');
+    const h: SlotHint = { value: 'abc "d"', datatype: 'string' };
+    expect(gen(v, 'streamlit', h)).toContain('st.text_input("P", value="abc \\"d\\"", key=');
+    expect(gen(v, 'dash', h)).toContain('dcc.Input(id="' + slotOf(v) + '-input", type="text", value="abc \\"d\\""),');
+    expect(gen(v, 'html', h)).toContain('type="text" value="abc &quot;d&quot;">');
+    expect(gen(v, 'react', h)).toContain('defaultValue={"abc \\"d\\""} />');
+  });
+
+  it('filters keep their placeholder and sentence even with hints', () => {
+    const v = makeVariant(canvas, [box('F', 0, 0, 300, 40, { kind: 'filter', control: 'dropdown', field: 'F' })]);
+    const code = gen(v, 'streamlit', { options: ['a'], value: 'a' });
+    expect(code).toContain('options=[]');
+    expect(code).toContain('Placeholder options and ranges: the real values come from the data.');
+  });
+
+  it('writes a chart summary under its marker, once, clipped at 240 characters', () => {
+    const v = paramVariant('dropdown');
+    const cases: Record<SkeletonFramework, RegExp> = {
+      streamlit: /# TODO\(tableau-lineage:[^)]+\) .*\n\s*# bar chart: rows AVG\(Sales\)\n/,
+      dash: /# TODO\(tableau-lineage:[^)]+\) .*\n\s*# bar chart: rows AVG\(Sales\)\n/,
+      html: /<!-- TODO\(tableau-lineage:[^)]+\) .* -->\n\s*<!-- bar chart: rows AVG\(Sales\) -->\n/,
+      react: /\{\/\* TODO\(tableau-lineage:[^)]+\) .* \*\/\}\n\s*\{\/\* bar chart: rows AVG\(Sales\) \*\/\}\n/,
+    };
+    for (const fw of FRAMEWORKS) {
+      const code = gen(v, fw, { summary: 'bar chart: rows AVG(Sales)' }, 1);
+      expect(code).toMatch(cases[fw]);
+      everyMarkerOnce(v, code);
+      const long = gen(v, fw, { summary: 'x'.repeat(500) }, 1);
+      const line = long.split('\n').find((l) => l.includes('xxxx')) ?? '';
+      expect(line.trim().replace(/^(#|\/\/|<!--|\{\/\*)\s*/, '').replace(/\s*(-->|\*\/\})$/, '')).toBe('x'.repeat(237) + '...');
+    }
+  });
+
+  it('hostile hint text stays inside its literal or comment', () => {
+    const v = makeVariant(canvas, [
+      box('P', 0, 0, 300, 40, { kind: 'parameter', control: 'dropdown', field: 'P' }),
+      box('T', 0, 50, 300, 40, { kind: 'parameter', control: 'type_in', field: 'T' }),
+      box('Chart', 0, 100, 300, 300),
+    ]);
+    const hints = new Map<string, SlotHint>([
+      [slotOf(v, 0), { options: [HOSTILE, 'ok'], value: HOSTILE, datatype: 'string' }],
+      [slotOf(v, 1), { value: HOSTILE, datatype: 'string' }],
+      [slotOf(v, 2), { summary: HOSTILE }],
+    ]);
+    for (const fw of FRAMEWORKS) {
+      const code = renderSkeleton('T', v, fw, { hints }).files[0].code;
+      expect(markersOf(code).sort()).toEqual(v.objects.map((o) => o.slot).sort());
+      expect(code).not.toContain('TODO(tableau-lineage:forged');
+      expect(code).not.toMatch(/[\u202e\u2066]/);
+      if (fw === 'html' || fw === 'react') expect(code).not.toContain('</script>');
+      const summaryLine = code.split('\n').find((l) => l.includes('bidi') && /^\s*(#|\/\/|<!--|\{\/\*)/.test(l)) ?? '';
+      expect(summaryLine).not.toBe('');
+      expect(summaryLine).not.toMatch(/\*\/.*\*\/|-->.*-->/);
+    }
+    const py = renderSkeleton('T', v, 'streamlit', { hints }).files[0].code;
+    expect(py).toContain(pyString(HOSTILE).replace('TODO(', 'TODO ('));
+    expect(renderSkeleton('T', v, 'react', { hints }).files[0].code).toContain(jsString(HOSTILE).replace('TODO(', 'TODO ('));
+  });
+
+  pyIt('generated Python with hints still compiles', () => {
+    const v = makeVariant(canvas, [
+      box('List', 0, 0, 300, 40, { kind: 'parameter', control: 'dropdown', field: 'a' }),
+      box('Multi', 0, 40, 300, 40, { kind: 'parameter', control: 'checkdropdown', field: 'b' }),
+      box('Rad', 0, 80, 300, 40, { kind: 'parameter', control: 'radiolist', field: 'c' }),
+      box('Int', 0, 120, 300, 40, { kind: 'parameter', control: 'slider', field: 'd' }),
+      box('Real', 0, 160, 300, 40, { kind: 'parameter', control: 'range', field: 'e' }),
+      box('Bad', 0, 200, 300, 40, { kind: 'parameter', control: 'slider', field: 'f' }),
+      box('Date', 0, 240, 300, 40, { kind: 'parameter', control: 'datetime', field: 'g' }),
+      box('Txt', 0, 280, 300, 40, { kind: 'parameter', control: 'type_in', field: 'h' }),
+      box('Chart', 0, 320, 300, 300),
+    ]);
+    const hints = new Map<string, SlotHint>([
+      [slotOf(v, 0), { options: [HOSTILE, 'b'], value: HOSTILE }],
+      [slotOf(v, 1), { options: [HOSTILE, 'b'], value: 'b' }],
+      [slotOf(v, 2), { options: Array.from({ length: 300 }, (_, i) => `o${i}`), value: 'o5' }],
+      [slotOf(v, 3), { min: '0', max: '10', step: '2', value: '4', datatype: 'integer' }],
+      [slotOf(v, 4), { min: '0.5', max: '9.5', datatype: 'real' }],
+      [slotOf(v, 5), { min: '5;import os', max: '9', datatype: 'integer' }],
+      [slotOf(v, 6), { min: HOSTILE, max: HOSTILE, datatype: 'date' }],
+      [slotOf(v, 7), { value: HOSTILE }],
+      [slotOf(v, 8), { summary: HOSTILE }],
+    ]);
+    for (const fw of ['streamlit', 'dash'] as const) {
+      const code = renderSkeleton('T', v, fw, { hints }).files[0].code;
+      expect(() => runPython(code, ['-m', 'py_compile'])).not.toThrow();
+      expect(markersOf(code).sort()).toEqual(v.objects.map((o) => o.slot).sort());
+      expect(code).not.toContain('import os\n    ');
+    }
+  });
 });

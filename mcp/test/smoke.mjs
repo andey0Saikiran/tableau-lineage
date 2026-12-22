@@ -88,6 +88,10 @@ try {
 
   const params = jsonOf(await rpc('tools/call', { name: 'list_parameters', arguments: { path: demoTwbx } }));
   check('list_parameters includes used_by', params.parameters?.every((p) => Array.isArray(p.used_by)));
+  const target = params.parameters?.find((p) => p.name === 'Survival Target (Months)');
+  check('list_parameters returns the bounds of a range parameter',
+    target?.domain_type === 'range' && target.range?.min === '12' && target.range?.max === '120' && target.range?.step === '6',
+    JSON.stringify(target?.range));
 
   const graph = jsonOf(await rpc('tools/call', { name: 'get_lineage_graph', arguments: { path: demoTwbx } }));
   check('lineage graph has nodes and edges', graph.node_count > 0 && graph.edge_count > 0, `${graph.node_count} nodes, ${graph.edge_count} edges`);
@@ -248,8 +252,17 @@ try {
     wsAll.worksheets?.[0]?.inferredChartType);
   const firstWs = wsAll.worksheets[0].name;
   const wsOne = jsonOf(await call('get_worksheet_spec', { path: demoTwbx, worksheet: firstWs }));
-  check('get_worksheet_spec returns one sheet with an inferred type and its basis',
-    wsOne.worksheet?.name === firstWs && wsOne.worksheet.inferredChartType?.confidenceBasis?.length > 0 && wsOne.worksheet.rows !== undefined);
+  check('get_worksheet_spec returns one sheet with an inferred type, its confidence and its reason',
+    wsOne.worksheet?.name === firstWs && ['high', 'medium', 'low'].includes(wsOne.worksheet.inferredChartType?.confidence) &&
+      wsOne.worksheet.inferredChartType?.reason?.length > 0 && wsOne.worksheet.inferredChartType?.confidenceBasis === undefined && wsOne.worksheet.rows !== undefined);
+  const barRow = wsAll.worksheets.find((w) => w.name === 'Patients by Cancer Type');
+  const textRow = wsAll.worksheets.find((w) => w.name === 'Total Patients');
+  check('confidence comes from the library: high for the Bar sheet, medium for the Text sheet',
+    barRow?.confidence === 'high' && textRow?.confidence === 'medium' && barRow.reason?.length > 0, `${barRow?.confidence}, ${textRow?.confidence}`);
+  const barOne = jsonOf(await call('get_worksheet_spec', { path: demoTwbx, worksheet: 'Patients by Cancer Type' }));
+  const textOne = jsonOf(await call('get_worksheet_spec', { path: demoTwbx, worksheet: 'Total Patients' }));
+  check('one-sheet spec reports the same confidence',
+    barOne.worksheet?.inferredChartType?.confidence === 'high' && textOne.worksheet?.inferredChartType?.confidence === 'medium');
   const wsDash = jsonOf(await call('get_worksheet_spec', { path: demoTwbx, dashboard: dashName }));
   check('get_worksheet_spec for a dashboard returns its 12 sheets in reading order',
     wsDash.worksheets?.length === 12 && wsDash.worksheets[0].name === dl.dashboards[0].worksheets[0]);
@@ -259,6 +272,8 @@ try {
   const briefSt = textOf(await call('get_migration_brief', { path: demoTwbx }));
   check('get_migration_brief returns Markdown that starts with "# Migration brief"',
     briefSt.startsWith('# Migration brief') && /## Checklist/.test(briefSt) && /## Starter code/.test(briefSt), `${briefSt.length} chars`);
+  check('the demo brief carries the real options and slider bounds in its starter code',
+    briefSt.includes('options=["treatment_cost", "survival_months", "age"]') && briefSt.includes('min_value=12, max_value=120'));
   const briefNone = textOf(await call('get_migration_brief', { path: demoTwbx, framework: 'none', platform: 'none' }));
   check('framework none gives a brief with a checklist and no starter code',
     briefNone.startsWith('# Migration brief') && /## Checklist/.test(briefNone) && !/## Starter code/.test(briefNone));

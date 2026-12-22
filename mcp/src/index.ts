@@ -962,7 +962,6 @@ server.registerTool(
 );
 
 function specJson(s: WorksheetSpec) {
-  const markIsAutomatic = s.mark.toLowerCase() === 'automatic';
   return {
     name: s.name,
     title: s.title,
@@ -981,10 +980,7 @@ function specJson(s: WorksheetSpec) {
     inferredChartType: {
       type: s.chartGuess.type,
       reason: s.chartGuess.reason,
-      confidence: markIsAutomatic ? 'low' : 'medium',
-      confidenceBasis: markIsAutomatic
-        ? 'The mark type is Automatic, so the chart type is inferred from the shelves alone.'
-        : 'The mark type is stored in the file; the chart type is still an inference from the mark and the shelves.',
+      confidence: s.chartGuess.confidence,
     },
     dashboards: s.dashboards,
     notes: s.notes,
@@ -1041,6 +1037,7 @@ server.registerTool(
             mark: s.mark,
             inferredChartType: j.inferredChartType.type,
             confidence: j.inferredChartType.confidence,
+            reason: j.inferredChartType.reason,
             dashboards: s.dashboards,
           };
         }),

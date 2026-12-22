@@ -69,7 +69,7 @@ function FilterRow({ f, showWorksheets }: { f: WorkbookFilter; showWorksheets: b
       <MemberValues members={f.members} />
       {f.range && (f.range.min || f.range.max) && (
         <span className="text-xs text-muted">
-          range {f.range.min ?? '…'} – {f.range.max ?? '…'}
+          range {f.range.min ?? '…'} to {f.range.max ?? '…'}
         </span>
       )}
       {showWorksheets && (

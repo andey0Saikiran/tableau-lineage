@@ -79,7 +79,7 @@ export function PrivacyPanel({ open, onClose, t }: PanelProps) {
         <ul className="space-y-3 text-sm text-muted">
           <li className="flex gap-2">
             <ShieldCheck className="mt-0.5 h-4 w-4 flex-shrink-0 text-emerald-600" />
-            <span><b className="text-ink">Processed in your browser.</b> Your `.twbx` is read with your device's own CPU. It is never sent to a server, there is no server.</span>
+            <span><b className="text-ink">Processed in your browser.</b> Your `.twbx` is read with your device's own CPU. It is never sent to a server: there is no server.</span>
           </li>
           <li className="flex gap-2">
             <ShieldCheck className="mt-0.5 h-4 w-4 flex-shrink-0 text-emerald-600" />
@@ -87,7 +87,7 @@ export function PrivacyPanel({ open, onClose, t }: PanelProps) {
           </li>
           <li className="flex gap-2">
             <ShieldCheck className="mt-0.5 h-4 w-4 flex-shrink-0 text-emerald-600" />
-            <span><b className="text-ink">No cookies, no tracking.</b> The only thing collected is an anonymous, aggregate page-view count, no cookies, no personal data.</span>
+            <span><b className="text-ink">No cookies, no tracking.</b> The only thing collected is an anonymous, aggregate page-view count. No cookies, no personal data.</span>
           </li>
           <li className="flex gap-2">
             <ShieldCheck className="mt-0.5 h-4 w-4 flex-shrink-0 text-emerald-600" />

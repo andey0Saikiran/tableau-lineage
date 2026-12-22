@@ -252,7 +252,7 @@ export default function App() {
               <SqlPanel sql={sql} toast={showToast} />
             </Suspense>
 
-            <VisualizerFrame ref={iframeRef} html={reportHtml} title={`${result.fileLabel}, lineage`} />
+            <VisualizerFrame ref={iframeRef} html={reportHtml} title={`${result.fileLabel}: lineage`} />
           </section>
         )}
       </main>

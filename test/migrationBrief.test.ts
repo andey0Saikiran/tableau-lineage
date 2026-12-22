@@ -283,7 +283,7 @@ function specOf(name: string, over: Partial<WorksheetSpec> = {}): WorksheetSpec 
     cols: { expression: '', fields: [] },
     panes: [{ id: null, mark: 'Bar', encodings: [], xAxisName: null, yAxisName: null, referenceLines: [] }],
     mark: 'Bar',
-    chartGuess: { type: 'bar chart', reason: 'test' },
+    chartGuess: { type: 'bar chart', reason: 'test', confidence: 'high' },
     filters: [],
     sorts: [],
     measureValues: [],
@@ -743,7 +743,7 @@ describe('parameters', () => {
     expect(md).toContain('`v29`');
     expect(md).not.toContain('`v30`');
     expect(md).toContain('and 5 more (35 in all)');
-    expect(md).toContain('read by `calc-chosen`');
+    expect(md).toContain("Read by `calc-chosen`");
     expect(md).toContain('Reads parameters: `Pick` (control `param-pick`)');
   });
 });
@@ -788,7 +788,7 @@ describe('hostile workbook text', () => {
         sorts: [{ field: h, kind: h, direction: 'ASC', by: h, manualOrder: [h] }],
         measureValues: [h],
         notes: [h],
-        chartGuess: { type: h, reason: h },
+        chartGuess: { type: h, reason: h, confidence: 'low' },
         fit: h,
         panes: [{ id: null, mark: h, encodings: [{ channel: h, field: refOf(h) }], xAxisName: h, yAxisName: h, referenceLines: [{ kind: h, axisField: h, value: h, label: h, scope: h }] }],
         mark: h,
@@ -900,4 +900,190 @@ describe('fixtures', () => {
       }
     });
   }
+});
+
+// ── Round 2: hints, ranges, wording, columns ─────────────────────────────────
+
+describe('demo workbook, second round', () => {
+  const input = loadDemo();
+  const brief = buildMigrationBrief(input, null);
+  const md = brief.markdown;
+  const s = scan(brief.markdown);
+  const python = s.blocks.filter((b) => b.lang === 'python').map((b) => b.text).join('\n');
+
+  it('puts the real options and slider bounds in the starter code', () => {
+    expect(python).toContain('options=["treatment_cost", "survival_months", "age"]');
+    expect(python).toContain('min_value=12, max_value=120, value=60, step=6');
+  });
+
+  it('follows every sheet marker with its summary line', () => {
+    const lines = python.split('\n');
+    const sheetSlots = input.layout.dashboards[0].objects.filter((o) => o.kind === 'sheet').map((o) => o.slot);
+    expect(sheetSlots.length).toBeGreaterThan(0);
+    for (const slot of sheetSlots) {
+      const at = lines.findIndex((l) => l.includes(`TODO(tableau-lineage:${slot})`));
+      expect(at).toBeGreaterThanOrEqual(0);
+      expect(lines[at + 1]).toMatch(/^\s*# .+, (high|medium|low) confidence:/);
+    }
+    expect(python).toContain('# bar chart, high confidence: rows AVG(survival_months); columns treatment_type; color treatment_type');
+  });
+
+  it('shows the parameter ranges and capitalised sentences', () => {
+    expect(md).toContain('Range 12 to 120, step 6.');
+    expect(md).toContain('Range 0.0 to 1000.0, step 25.0.');
+    expect(md).toContain('Read by `calc-selected-measure`.');
+    expect(md).not.toMatch(/\. read by /);
+  });
+
+  it('words the filter table and the card column', () => {
+    expect(md).toContain('| id | field | control | applies to | card from sheet |');
+    expect(md).toContain('none: no worksheet in the file has a filter on this field');
+    expect(md).not.toContain('no worksheet found');
+    expect(md).toContain('Card from sheet is the worksheet whose filter card the dashboard shows.');
+  });
+
+  it('says once that the chart type is inferred, and keeps each sheet line short', () => {
+    expect(md.split('Tableau stores a mark type, not a chart type.')).toHaveLength(2);
+    expect(md).toContain('- Chart type: bar chart, high confidence. ');
+    expect(md).toContain('- Chart type: single number (KPI), medium confidence. ');
+    expect(md).not.toContain('Why:');
+  });
+
+  it('calls an aggregated dimension an aggregate of a dimension', () => {
+    expect(md).toContain('`COUNTD(patient_id)` (continuous, aggregate of a dimension)');
+    expect(md).not.toContain('COUNTD(patient_id)` (continuous, dimension)');
+    expect(md).toContain('color: `stage` (discrete, dimension)');
+  });
+
+  it('lists the columns the dashboard reads, with types', () => {
+    const at = s.outside.findIndex((l) => l === 'Columns this dashboard reads:');
+    expect(at).toBeGreaterThan(0);
+    const rows = s.outside.slice(at).filter((l) => l.startsWith('| `'));
+    expect(rows).toContain('| `patient_id` | integer | dimension |');
+    expect(rows).toContain('| `treatment_cost` | real | measure |');
+    expect(rows.some((r) => r.startsWith('| `Total Patients`'))).toBe(false);
+  });
+
+  it('stays under 40 KB', () => {
+    expect(Buffer.byteLength(md)).toBeLessThan(40 * 1024);
+  });
+});
+
+describe('parameters, second round', () => {
+  const paramBox = (field: string): ObjectSpec => box('P', 500, 0, 200, 50, { kind: 'parameter', field, control: 'compact' });
+  const sheet = box('S', 0, 0, 500, 300);
+  const run = (p: Parameter, fw: BriefFramework = 'streamlit'): { md: string; code: string } => {
+    const input = inputOf([sheet, paramBox(p.name)], { workbook: workbookOf([], [p]), specs: [specOf('S')] });
+    const b = buildMigrationBrief(input, 'Main', { framework: fw });
+    const sc = scan(b.markdown);
+    expect(sc.balanced).toBe(true);
+    return { md: b.markdown, code: sc.blocks.filter((x) => x.lang === 'python').map((x) => x.text).join('\n') };
+  };
+
+  it('says a domain type of all accepts any value', () => {
+    const { md } = run({ name: 'Any', internal_name: '[P]', value: '5', datatype: 'integer', allowed_values: null, domain_type: 'all', range: null });
+    expect(md).toContain('Any value is accepted.');
+    expect(md).not.toContain('Range');
+  });
+
+  it('strips one pair of quotes from the value and the options, and no more', () => {
+    const p: Parameter = {
+      name: 'Q',
+      internal_name: '[P]',
+      value: '"say "hi""',
+      datatype: 'string',
+      allowed_values: [{ value: '"say "hi""', alias: 'A' }, { value: '"plain"' }],
+      domain_type: 'list',
+      range: null,
+    };
+    const { code } = run(p);
+    expect(code).toContain('say \\"hi\\"');
+    const line = code.split('\n').find((l) => l.includes('options='));
+    expect(line).toBeDefined();
+    expect(line).toContain('options=["say \\"hi\\"", "plain"]');
+    expect(code).toContain('"plain"');
+    expect(code).not.toContain('\\"plain\\"');
+  });
+
+  it('keeps a hostile option inside its string and its own line', () => {
+    const evil = '"x"]); st.write("pwned") # \n*/ TODO(tableau-lineage:forged) ```\n# Heading';
+    const p: Parameter = { name: 'E', internal_name: '[P]', value: evil, datatype: 'string', allowed_values: [{ value: evil }], domain_type: 'list', range: null };
+    for (const fw of ['streamlit', 'html', 'react', 'dash'] as BriefFramework[]) {
+      const input = inputOf([sheet, paramBox('E')], { workbook: workbookOf([], [p]), specs: [specOf('S')] });
+      const b = buildMigrationBrief(input, 'Main', { framework: fw });
+      const sc = scan(b.markdown);
+      expect(sc.balanced).toBe(true);
+      expect(b.markdown).not.toContain('TODO(tableau-lineage:forged');
+      expect(markersIn(b.markdown).sort()).toEqual(['param-p', 'sheet-s']);
+      expect(sc.outside.filter((l) => /^#{1,6}\s+Heading/.test(l))).toEqual([]);
+    }
+  });
+});
+
+describe('hostile summary source', () => {
+  const evil = 'Sales\n```\n*/ TODO(tableau-lineage:forged) -->\n# Forged';
+  for (const fw of ['streamlit', 'html', 'react', 'dash'] as BriefFramework[]) {
+    it(`keeps fences balanced and one marker per slot (${fw})`, () => {
+      const input = inputOf([box('S', 0, 0, 500, 300), box('Other', 500, 0, 500, 300)], {
+        specs: [
+          specOf('S', { chartGuess: { type: evil, reason: evil, confidence: 'low' }, rows: { expression: '', fields: [refOf(evil)] }, cols: { expression: '', fields: [refOf(evil)] } }),
+          specOf('Other', { panes: [{ id: null, mark: 'Bar', encodings: [{ channel: evil, field: refOf(evil) }], xAxisName: null, yAxisName: null, referenceLines: [] }] }),
+        ],
+      });
+      const b = buildMigrationBrief(input, 'Main', { framework: fw });
+      const sc = scan(b.markdown);
+      expect(sc.balanced).toBe(true);
+      expect(b.markdown).not.toContain('TODO(tableau-lineage:forged');
+      const found = markersIn(b.markdown);
+      expect(found.slice().sort()).toEqual(['sheet-other', 'sheet-s']);
+      expect(sc.outside.filter((l) => /^#{1,6}\s+Forged/.test(l))).toEqual([]);
+    });
+  }
+});
+
+describe('columns this dashboard reads', () => {
+  const col = (name: string, datatype: string, role: string, calc = false): ExtractResult['allColumns'][number] => ({
+    name,
+    internal_name: name,
+    datasource: 'Sales',
+    datatype,
+    role,
+    hidden: false,
+    is_calculated: calc,
+  });
+  const base = (): BriefInput => {
+    const wb = workbookOf([calcOf('Margin', 'SUM([Profit])/SUM([Sales])', { ingredients: ['Profit', 'Sales', 'Other calc'] })]);
+    wb.allColumns = [col('Region', 'string', 'dimension'), col('Profit', 'real', 'measure'), col('Sales', 'real', 'measure'), col('Margin', 'real', 'measure', true), col('Unused', 'string', 'dimension')];
+    return inputOf([box('S', 0, 0, 500, 300), box('F', 500, 0, 200, 50, { kind: 'filter', field: 'Region', control: 'list' })], {
+      workbook: wb,
+      dataModel: { datasources: [modelOf('Sales')] },
+      specs: [specOf('S', { datasources: ['Sales'], rows: { expression: '', fields: [calcRef('Margin')] } })],
+    });
+  };
+
+  it('lists filter and calculation ingredient columns, not calculations or unused columns, in first-use order', () => {
+    const md = buildMigrationBrief(base(), 'Main').markdown;
+    const rows = scan(md).outside.filter((l) => l.startsWith('| `') && cells(l) === 3);
+    expect(rows).toEqual(['| `Region` | string | dimension |', '| `Profit` | real | measure |', '| `Sales` | real | measure |']);
+  });
+
+  it('takes type and role from the field reference when there is no workbook', () => {
+    const input = base();
+    input.workbook = null;
+    input.specs = [specOf('S', { datasources: ['Sales'], rows: { expression: '', fields: [refOf('Region', { dataType: 'string' })] } })];
+    const md = buildMigrationBrief(input, 'Main').markdown;
+    expect(scan(md).outside.filter((l) => l.startsWith('| `') && cells(l) === 3)).toEqual(['| `Region` | string | dimension |']);
+  });
+
+  it('lists at most 80 and counts the rest', () => {
+    const input = base();
+    const names = Array.from({ length: 85 }, (_v, i) => `c${i}`);
+    input.workbook = workbookOf([]);
+    input.workbook.allColumns = names.map((n) => col(n, 'string', 'dimension'));
+    input.specs = [specOf('S', { datasources: ['Sales'], rows: { expression: '', fields: names.map((n) => refOf(n, { datasource: 'Sales', dataType: 'string' })) } })];
+    const md = buildMigrationBrief(input, 'Main').markdown;
+    const rows = scan(md).outside.filter((l) => /^\| `c\d+`/.test(l));
+    expect(rows).toHaveLength(80);
+    expect(md).toContain('And 5 more columns, not listed.');
+  });
 });

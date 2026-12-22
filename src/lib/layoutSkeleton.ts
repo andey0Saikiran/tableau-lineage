@@ -20,6 +20,7 @@ import type {
   SkeletonFile,
   SkeletonFramework,
   SkeletonResult,
+  SlotHint,
 } from './layoutTypes';
 
 const U = LAYOUT_UNITS;
@@ -51,8 +52,8 @@ function cutText(text: string, max: number): string {
   return chars.length > max ? chars.slice(0, max).join('') : text;
 }
 
-/** Text made safe to sit inside a one-line comment of any of the four languages. */
-export function safeComment(text: string): string {
+/** Everything safeComment does except the length clip. */
+function cleanComment(text: string): string {
   let t = text.replace(LONE_SURROGATES, '\ufffd').replace(CONTROL_CHARS, ' ').replace(INVISIBLE_CHARS, '').replace(/\s+/g, ' ');
   const banned = ['*/', '/*', '-->', '<!--', '--!>', '{/*'];
   let before: string;
@@ -63,11 +64,24 @@ export function safeComment(text: string): string {
   t = t.replace(/\s+/g, ' ');
   // A comment may not contain the start of a script tag, even where it would do no harm.
   t = t.replace(/<(?=\s*\/?\s*script)/gi, '< ');
-  t = defang(t).trim();
-  t = cutText(t, 120);
+  return defang(t).trim();
+}
+
+/** Text made safe to sit inside a one-line comment of any of the four languages. */
+export function safeComment(text: string): string {
+  let t = cutText(cleanComment(text), 120);
   const last = t.charCodeAt(t.length - 1);
   if (last >= 0xd800 && last <= 0xdbff) t = t.slice(0, -1);
   return t.trim();
+}
+
+const SUMMARY_MAX = 240;
+
+/** A hint summary as comment text: same sanitising as safeComment, clipped at 240 characters with a visible "...". */
+function summaryComment(text: string): string {
+  const chars = Array.from(cleanComment(text));
+  if (chars.length <= SUMMARY_MAX) return chars.join('');
+  return chars.slice(0, SUMMARY_MAX - 3).join('').trimEnd() + '...';
 }
 
 const hex = (n: number, width: number): string => n.toString(16).padStart(width, '0');
@@ -205,6 +219,111 @@ function describe(o: LayoutObject): string {
   return bits.join(', ');
 }
 
+// ── What the workbook already knows about a slot ────────────────────────────
+
+/**
+ * Hints of the render in progress. Set by renderSkeleton for the length of one synchronous
+ * render, so the many element writers do not each need another argument.
+ */
+let activeHints: ReadonlyMap<string, SlotHint> | null = null;
+
+const hintOf = (o: LayoutObject): SlotHint | undefined => activeHints?.get(o.slot);
+
+const MAX_OPTIONS = 200;
+const PLAIN_NUMBER = /^-?\d+(\.\d+)?$/;
+
+/** A plain decimal as a number, or null. The text is checked before it is converted, and exponent forms are refused. */
+function parsePlain(text: string | undefined): number | null {
+  if (text === undefined || !PLAIN_NUMBER.test(text)) return null;
+  const n = Number(text);
+  return Number.isFinite(n) && !String(n).includes('e') ? n : null;
+}
+
+interface ListPlan {
+  options: string[];
+  /** Position of the saved value among the options kept, or -1. */
+  selected: number;
+  total: number;
+}
+
+interface NumPlan {
+  /** Numbers as source text, all written the same way. */
+  min: string;
+  max: string;
+  value: string | null;
+  step: string | null;
+}
+
+interface ParamPlan {
+  /** The widget shape to draw; differs from the file's only when a slider is given a list of values. */
+  shape: Shape;
+  list?: ListPlan;
+  num?: NumPlan;
+  /** Saved value for a type-in box. */
+  text?: string;
+  /** Comment text about bounds the widget cannot carry. */
+  bounds?: string;
+}
+
+function planNumeric(h: SlotHint): NumPlan | null {
+  if (h.datatype !== 'integer' && h.datatype !== 'real') return null;
+  const min = parsePlain(h.min);
+  const max = parsePlain(h.max);
+  if (min === null || max === null || min >= max) return null;
+  const v = parsePlain(h.value);
+  const value = v !== null && v >= min && v <= max ? v : null;
+  const st = parsePlain(h.step);
+  const step = st !== null && st > 0 ? st : null;
+  const given = [min, max, ...(value === null ? [] : [value]), ...(step === null ? [] : [step])];
+  const whole = h.datatype === 'integer' && given.every((n) => Number.isInteger(n));
+  const fmt = (n: number): string => (whole ? String(n) : Number.isInteger(n) ? n.toFixed(1) : String(n));
+  return { min: fmt(min), max: fmt(max), value: value === null ? null : fmt(value), step: step === null ? null : fmt(step) };
+}
+
+/** What to draw for a parameter control, from its hint. Null when there is nothing to add to the placeholder. */
+function planParam(o: LayoutObject): ParamPlan | null {
+  const h = hintOf(o);
+  if (o.kind !== 'parameter' || !h) return null;
+  const base = controlOf(o).shape;
+  const all = h.options && h.options.length > 0 ? h.options : null;
+  const list = (): ListPlan | undefined => {
+    if (!all) return undefined;
+    const options = all.slice(0, MAX_OPTIONS);
+    return { options, selected: h.value === undefined ? -1 : options.indexOf(h.value), total: all.length };
+  };
+  const num = planNumeric(h);
+  const boundsText = (): string | undefined => {
+    if (h.min === undefined && h.max === undefined) return undefined;
+    const dated = h.datatype === 'date' || h.datatype === 'datetime';
+    if (!dated && !num) return undefined;
+    return `Allowed range in the workbook: ${h.min ?? '?'} to ${h.max ?? '?'}${h.step !== undefined ? `, step ${h.step}` : ''}.`;
+  };
+  switch (base) {
+    case 'multi':
+    case 'checklist':
+    case 'radio':
+    case 'single': {
+      const l = list();
+      return l ? { shape: base, list: l } : { shape: base, bounds: boundsText() };
+    }
+    case 'slider':
+    case 'range': {
+      if (num) return { shape: base, num };
+      const l = list();
+      return l ? { shape: 'single', list: l } : { shape: base, bounds: boundsText() };
+    }
+    case 'text':
+      return h.value !== undefined ? { shape: base, text: h.value } : { shape: base };
+    default:
+      return { shape: base, bounds: boundsText() };
+  }
+}
+
+/** The widget shape for a control, after any hint has been applied. */
+function shapeOf(o: LayoutObject): Shape {
+  return planParam(o)?.shape ?? controlOf(o).shape;
+}
+
 function markerLine(o: LayoutObject): string {
   return `${todoMarker(safeSlot(o.slot))} ${safeComment(describe(o))}`;
 }
@@ -221,7 +340,18 @@ function buttonAction(o: LayoutObject): string | null {
 function extraNotes(o: LayoutObject): string[] {
   const out: string[] = [];
   if (isControl(o)) {
-    out.push('Placeholder options and ranges: the real values come from the data.');
+    const plan = planParam(o);
+    if (o.kind === 'parameter' && activeHints !== null && activeHints.size > 0) {
+      if (plan && (plan.list || plan.num)) out.push('Allowed values and the saved value come from the workbook.');
+      else if (plan && plan.text !== undefined) out.push('The saved value comes from the workbook.');
+      else out.push('Placeholder: the allowed values of this parameter are not known here.');
+      if (plan?.bounds) out.push(plan.bounds);
+      if (plan?.list && plan.list.total > MAX_OPTIONS) {
+        out.push(`The workbook lists ${plan.list.total} allowed values; the first ${MAX_OPTIONS} are written here.`);
+      }
+    } else {
+      out.push('Placeholder options and ranges: the real values come from the data.');
+    }
     if (!controlOf(o).known) out.push('The file names no control type, so a single-select dropdown is used.');
   }
   if (o.kind === 'legend') {
@@ -244,7 +374,9 @@ function extraNotes(o: LayoutObject): string[] {
 
 /** Marker line then extra lines, each with the language's comment syntax. */
 function commentLines(o: LayoutObject, wrap: (text: string) => string): string[] {
-  return [wrap(markerLine(o)), ...extraNotes(o).map(wrap)];
+  const summary = hintOf(o)?.summary;
+  const summaryLine = summary === undefined ? '' : summaryComment(summary);
+  return [wrap(markerLine(o)), ...(summaryLine === '' ? [] : [wrap(summaryLine)]), ...extraNotes(o).map(wrap)];
 }
 
 function textOf(o: LayoutObject): string {
@@ -463,24 +595,39 @@ const pyComment = (text: string): string => '# ' + text;
 
 // ── Streamlit ────────────────────────────────────────────────────────────────
 
+const pyList = (items: string[]): string => '[' + items.map(pyString).join(', ') + ']';
+
 function stControl(o: LayoutObject, key: string): string {
   const label = pyString(o.label);
-  switch (controlOf(o).shape) {
+  const plan = planParam(o);
+  const list = plan?.list;
+  const num = plan?.num;
+  const options = list ? pyList(list.options) : '[]';
+  const index = list ? `, index=${Math.max(list.selected, 0)}` : '';
+  switch (shapeOf(o)) {
     case 'multi':
-    case 'checklist':
-      return `st.multiselect(${label}, options=[], key=${key})`;
+    case 'checklist': {
+      const dflt = list && list.selected >= 0 ? `, default=${pyList([list.options[list.selected]])}` : '';
+      return `st.multiselect(${label}, options=${options}${dflt}, key=${key})`;
+    }
     case 'radio':
-      return `st.radio(${label}, options=[], key=${key})`;
+      return `st.radio(${label}, options=${options}${index}, key=${key})`;
     case 'slider':
-      return `st.slider(${label}, min_value=0, max_value=100, key=${key})`;
+      return num
+        ? `st.slider(${label}, min_value=${num.min}, max_value=${num.max}${num.value ? `, value=${num.value}` : ''}${num.step ? `, step=${num.step}` : ''}, key=${key})`
+        : `st.slider(${label}, min_value=0, max_value=100, key=${key})`;
     case 'range':
-      return `st.slider(${label}, min_value=0, max_value=100, value=(0, 100), key=${key})`;
+      return num
+        ? `st.slider(${label}, min_value=${num.min}, max_value=${num.max}, value=(${num.min}, ${num.max})${num.step ? `, step=${num.step}` : ''}, key=${key})`
+        : `st.slider(${label}, min_value=0, max_value=100, value=(0, 100), key=${key})`;
     case 'date':
       return `st.date_input(${label}, key=${key})`;
     case 'text':
-      return `st.text_input(${label}, key=${key})`;
+      return plan?.text !== undefined
+        ? `st.text_input(${label}, value=${pyString(plan.text)}, key=${key})`
+        : `st.text_input(${label}, key=${key})`;
     default:
-      return `st.selectbox(${label}, options=[], key=${key})`;
+      return `st.selectbox(${label}, options=${options}${index}, key=${key})`;
   }
 }
 
@@ -643,23 +790,39 @@ function renderStreamlit(name: string, variant: LayoutVariant, platform: BriefPl
 function dashControl(o: LayoutObject, slot: string): string[] {
   const input = quoted(slot, '-input');
   const label = `html.Label(${pyString(o.label)}, htmlFor=${input}),`;
-  switch (controlOf(o).shape) {
+  const plan = planParam(o);
+  const list = plan?.list;
+  const num = plan?.num;
+  const options = list ? pyList(list.options) : '[]';
+  const picked = list && list.selected >= 0 ? list.options[list.selected] : null;
+  const step = num?.step ? `, step=${num.step}` : '';
+  switch (shapeOf(o)) {
     case 'multi':
-      return [label, `dcc.Dropdown(id=${input}, options=[], multi=True),`];
+      return [label, `dcc.Dropdown(id=${input}, options=${options}${picked !== null ? `, value=${pyList([picked])}` : ''}, multi=True),`];
     case 'checklist':
-      return [label, `dcc.Checklist(id=${input}, options=[]),`];
+      return [label, `dcc.Checklist(id=${input}, options=${options}${picked !== null ? `, value=${pyList([picked])}` : ''}),`];
     case 'radio':
-      return [label, `dcc.RadioItems(id=${input}, options=[]),`];
+      return [label, `dcc.RadioItems(id=${input}, options=${options}${picked !== null ? `, value=${pyString(picked)}` : ''}),`];
     case 'slider':
-      return [label, `dcc.Slider(id=${input}, min=0, max=100),`];
+      return [
+        label,
+        num
+          ? `dcc.Slider(id=${input}, min=${num.min}, max=${num.max}${num.value ? `, value=${num.value}` : ''}${step}),`
+          : `dcc.Slider(id=${input}, min=0, max=100),`,
+      ];
     case 'range':
-      return [label, `dcc.RangeSlider(id=${input}, min=0, max=100),`];
+      return [
+        label,
+        num
+          ? `dcc.RangeSlider(id=${input}, min=${num.min}, max=${num.max}, value=[${num.min}, ${num.max}]${step}),`
+          : `dcc.RangeSlider(id=${input}, min=0, max=100),`,
+      ];
     case 'date':
       return [label, `${o.kind === 'filter' ? 'dcc.DatePickerRange' : 'dcc.DatePickerSingle'}(id=${input}),`];
     case 'text':
-      return [label, `dcc.Input(id=${input}, type="text"),`];
+      return [label, `dcc.Input(id=${input}, type="text"${plan?.text !== undefined ? `, value=${pyString(plan.text)}` : ''}),`];
     default:
-      return [label, `dcc.Dropdown(id=${input}, options=[]),`];
+      return [label, `dcc.Dropdown(id=${input}, options=${options}${picked !== null ? `, value=${pyString(picked)}` : ''}),`];
   }
 }
 
@@ -734,26 +897,58 @@ const cssStyle = (s: Style): string => s.map(([k, v]) => `${k}: ${v}`).join('; '
 function htmlControl(o: LayoutObject, slot: string): string[] {
   const input = quoted(slot, '-input');
   const label = `<label for=${input}>${htmlEscape(o.label)}</label>`;
-  switch (controlOf(o).shape) {
+  const plan = planParam(o);
+  const list = plan?.list;
+  const num = plan?.num;
+  const select = (extra: string): string[] =>
+    list
+      ? [
+          `<select id=${input}${extra}>`,
+          ...list.options.map(
+            (v, i) => `  <option value="${htmlEscape(v)}"${i === list.selected ? ' selected' : ''}>${htmlEscape(v)}</option>`,
+          ),
+          '</select>',
+        ]
+      : [`<select id=${input}${extra}></select>`];
+  const step = num?.step ? ` step="${num.step}"` : '';
+  switch (shapeOf(o)) {
     case 'multi':
     case 'checklist':
-      return [label, `<select id=${input} multiple></select>`];
+      return [label, ...select(' multiple')];
     case 'radio':
-      return [`<fieldset id=${input}>`, `  <legend>${htmlEscape(o.label)}</legend>`, '</fieldset>'];
+      return [
+        `<fieldset id=${input}>`,
+        `  <legend>${htmlEscape(o.label)}</legend>`,
+        ...(list
+          ? list.options.map(
+              (v, i) =>
+                `  <label><input type="radio" name=${input} value="${htmlEscape(v)}"${i === list.selected ? ' checked' : ''}> ${htmlEscape(v)}</label>`,
+            )
+          : []),
+        '</fieldset>',
+      ];
     case 'slider':
-      return [label, `<input id=${input} type="range" min="0" max="100">`];
-    case 'range':
+      return [
+        label,
+        num
+          ? `<input id=${input} type="range" min="${num.min}" max="${num.max}"${num.value ? ` value="${num.value}"` : ''}${step}>`
+          : `<input id=${input} type="range" min="0" max="100">`,
+      ];
+    case 'range': {
+      const lo = num ? `min="${num.min}" max="${num.max}" value="${num.min}"${step}` : 'min="0" max="100"';
+      const hi = num ? `min="${num.min}" max="${num.max}" value="${num.max}"${step}` : 'min="0" max="100"';
       return [
         `<label for=${quoted(slot, '-input-min')}>${htmlEscape(o.label)}</label>`,
-        `<input id=${quoted(slot, '-input-min')} type="range" min="0" max="100">`,
-        `<input id=${quoted(slot, '-input-max')} type="range" min="0" max="100">`,
+        `<input id=${quoted(slot, '-input-min')} type="range" ${lo}>`,
+        `<input id=${quoted(slot, '-input-max')} type="range" ${hi}>`,
       ];
+    }
     case 'date':
       return [label, `<input id=${input} type="date">`];
     case 'text':
-      return [label, `<input id=${input} type="text">`];
+      return [label, `<input id=${input} type="text"${plan?.text !== undefined ? ` value="${htmlEscape(plan.text)}"` : ''}>`];
     default:
-      return [label, `<select id=${input}></select>`];
+      return [label, ...select('')];
   }
 }
 
@@ -827,26 +1022,58 @@ const jsStyle = (s: Style): string =>
 function reactControl(o: LayoutObject, slot: string): string[] {
   const input = quoted(slot, '-input');
   const label = `<label htmlFor=${input}>{${jsString(o.label)}}</label>`;
-  switch (controlOf(o).shape) {
+  const plan = planParam(o);
+  const list = plan?.list;
+  const num = plan?.num;
+  const picked = list && list.selected >= 0 ? list.options[list.selected] : null;
+  const select = (multiple: boolean): string[] => {
+    if (!list) return [`<select id=${input}${multiple ? ' multiple' : ''} />`];
+    const dflt = picked === null ? '' : multiple ? ` defaultValue={[${jsString(picked)}]}` : ` defaultValue={${jsString(picked)}}`;
+    return [
+      `<select id=${input}${multiple ? ' multiple' : ''}${dflt}>`,
+      ...list.options.map((v) => `  <option value={${jsString(v)}}>{${jsString(v)}}</option>`),
+      '</select>',
+    ];
+  };
+  const step = num?.step ? ` step={${num.step}}` : '';
+  switch (shapeOf(o)) {
     case 'multi':
     case 'checklist':
-      return [label, `<select id=${input} multiple />`];
+      return [label, ...select(true)];
     case 'radio':
-      return [`<fieldset id=${input}>`, `  <legend>{${jsString(o.label)}}</legend>`, '</fieldset>'];
+      return [
+        `<fieldset id=${input}>`,
+        `  <legend>{${jsString(o.label)}}</legend>`,
+        ...(list
+          ? list.options.map(
+              (v, i) =>
+                `  <label><input type="radio" name=${input} value={${jsString(v)}}${i === list.selected ? ' defaultChecked' : ''} /> {${jsString(v)}}</label>`,
+            )
+          : []),
+        '</fieldset>',
+      ];
     case 'slider':
-      return [label, `<input id=${input} type="range" min={0} max={100} />`];
-    case 'range':
+      return [
+        label,
+        num
+          ? `<input id=${input} type="range" min={${num.min}} max={${num.max}}${num.value ? ` defaultValue={${num.value}}` : ''}${step} />`
+          : `<input id=${input} type="range" min={0} max={100} />`,
+      ];
+    case 'range': {
+      const lo = num ? `min={${num.min}} max={${num.max}} defaultValue={${num.min}}${step}` : 'min={0} max={100}';
+      const hi = num ? `min={${num.min}} max={${num.max}} defaultValue={${num.max}}${step}` : 'min={0} max={100}';
       return [
         `<label htmlFor=${quoted(slot, '-input-min')}>{${jsString(o.label)}}</label>`,
-        `<input id=${quoted(slot, '-input-min')} type="range" min={0} max={100} />`,
-        `<input id=${quoted(slot, '-input-max')} type="range" min={0} max={100} />`,
+        `<input id=${quoted(slot, '-input-min')} type="range" ${lo} />`,
+        `<input id=${quoted(slot, '-input-max')} type="range" ${hi} />`,
       ];
+    }
     case 'date':
       return [label, `<input id=${input} type="date" />`];
     case 'text':
-      return [label, `<input id=${input} type="text" />`];
+      return [label, `<input id=${input} type="text"${plan?.text !== undefined ? ` defaultValue={${jsString(plan.text)}}` : ''} />`];
     default:
-      return [label, `<select id=${input} />`];
+      return [label, ...select(false)];
   }
 }
 
@@ -909,17 +1136,22 @@ export function renderSkeleton(
   dashboardName: string,
   variant: LayoutVariant,
   framework: SkeletonFramework,
-  opts?: { platform?: BriefPlatform },
+  opts?: { platform?: BriefPlatform; hints?: ReadonlyMap<string, SlotHint> },
 ): SkeletonResult {
   const platform: BriefPlatform = opts?.platform ?? 'none';
-  switch (framework) {
-    case 'streamlit':
-      return renderStreamlit(dashboardName, variant, platform);
-    case 'dash':
-      return renderDash(dashboardName, variant, platform);
-    case 'react':
-      return renderReact(dashboardName, variant, platform);
-    default:
-      return renderHtml(dashboardName, variant);
+  activeHints = opts?.hints ?? null;
+  try {
+    switch (framework) {
+      case 'streamlit':
+        return renderStreamlit(dashboardName, variant, platform);
+      case 'dash':
+        return renderDash(dashboardName, variant, platform);
+      case 'react':
+        return renderReact(dashboardName, variant, platform);
+      default:
+        return renderHtml(dashboardName, variant);
+    }
+  } finally {
+    activeHints = null;
   }
 }

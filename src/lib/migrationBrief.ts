@@ -27,6 +27,7 @@ import type {
   ManifestKind,
   MigrationBrief,
   MigrationManifest,
+  SlotHint,
   WorkbookAction,
   WorkbookInteractions,
   WorkbookLayout,
@@ -50,6 +51,7 @@ const MAX_FORMULAS = 60;
 const FORMULA_CLIP = 2000;
 const SQL_CLIP = 3000;
 const MAX_PARAM_VALUES = 30;
+const MAX_COLUMNS = 80;
 const DATABRICKS_DOCS = 'https://docs.databricks.com/aws/en/dev-tools/databricks-apps/';
 
 // ── Small helpers ────────────────────────────────────────────────────────────
@@ -548,10 +550,20 @@ function calcLookup(plan: Plan): (name: string, datasource: string | null) => Ca
   };
 }
 
+const AGGREGATE_DERIVATIONS = new Set(['Sum', 'Avg', 'Count', 'CountD', 'Min', 'Max', 'Median', 'Stdev', 'Stdevp', 'Var', 'Varp', 'Percentile', 'Attribute']);
+
+/** A dimension that the shelf aggregates (a distinct count of an id) is a number, so it is not called a plain dimension. */
+function roleText(ref: FieldRef): string | null {
+  if (!ref.role) return null;
+  if (ref.role === 'dimension' && ref.derivation != null && AGGREGATE_DERIVATIONS.has(ref.derivation)) return 'aggregate of a dimension';
+  return ref.role;
+}
+
 function refText(ref: FieldRef, find: (name: string, ds: string | null) => CalcEntry | null): string {
   const bits: string[] = [];
   if (ref.pill) bits.push(ref.pill);
-  if (ref.role) bits.push(ref.role);
+  const role = roleText(ref);
+  if (role) bits.push(role);
   switch (ref.source) {
     case 'calculation': {
       const hit = find(ref.field, ref.datasource);
@@ -593,6 +605,10 @@ function sectionCharts(plan: Plan): string[] {
     lines.push('No worksheet sits on this dashboard.', '');
     return lines;
   }
+  lines.push(
+    'Tableau stores a mark type, not a chart type. The chart type given for each sheet is worked out from the mark and the shelves, and the confidence says how much of that is stored and how much is inferred.',
+    '',
+  );
   // A filter that several worksheets carry identically is described once, not once per sheet.
   const filterKey = (f: WorksheetFilterSpec): string => JSON.stringify([f.field, f.kind, f.isContext, f.exclude, f.members, f.min, f.max]);
   const carriers = new Map<string, { filter: WorksheetFilterSpec; sheets: string[] }>();
@@ -629,12 +645,12 @@ function sectionCharts(plan: Plan): string[] {
       continue;
     }
     if (placed.length > 1) lines.push(`- Also placed as ${placed.slice(1).map((o) => code(o.slot)).join(', ')}.`);
-    lines.push(`- Chart type, inferred from the mark and the shelves and not stored in the file: ${mdText(spec.chartGuess.type)}. Why: ${mdText(spec.chartGuess.reason)}`);
+    lines.push(`- Chart type: ${mdText(spec.chartGuess.type)}, ${spec.chartGuess.confidence} confidence. ${mdText(spec.chartGuess.reason)}`);
     const marks = [...new Set(spec.panes.map((p) => p.mark))];
     const markList = marks.length > 0 ? marks : [spec.mark];
     const automatic = markList.includes('Automatic');
     lines.push(
-      `- Mark: ${markList.map(code).join(', ')}${automatic ? ' (Automatic: the file names no mark, so Tableau chose it from the shelves and the chart type above is inferred)' : ''}${spec.dualAxis === true ? '; dual axis' : ''}`,
+      `- Mark: ${markList.map(code).join(', ')}${automatic ? ' (Automatic: the file names no mark, so Tableau chose it from the shelves)' : ''}${spec.dualAxis === true ? '; dual axis' : ''}`,
     );
     const shelf = (label: string, fields: FieldRef[], expression: string): void => {
       if (fields.length === 0) lines.push(`- ${label}: ${expression ? `${code(expression)} (no field resolved)` : 'empty'}`);
@@ -685,8 +701,26 @@ function findParameter(workbook: ExtractResult | null, o: LayoutObject): Paramet
   return params.find((p) => p.name === field) ?? params.find((p) => o.fieldRef != null && p.internal_name !== '' && o.fieldRef.includes(p.internal_name)) ?? null;
 }
 
+/** What a parameter without a list of values accepts, from its range or its domain type. */
+/** A plain number is written as is; anything else goes through the Markdown escaping. */
+function num(v: string): string {
+  return /^-?\d+(\.\d+)?$/.test(v) ? v : mdText(v);
+}
+
+function rangeText(p: Parameter): string {
+  const r = p.range;
+  if (p.domain_type === 'range' || (r != null && (r.min != null || r.max != null))) {
+    if (r && r.min != null && r.max != null) return `Range ${num(r.min)} to ${num(r.max)}${r.step != null ? `, step ${num(r.step)}` : ''}.`;
+    if (r && r.min != null) return `Range from ${num(r.min)} upward, no maximum stored${r.step != null ? `, step ${num(r.step)}` : ''}.`;
+    if (r && r.max != null) return `Range up to ${num(r.max)}, no minimum stored${r.step != null ? `, step ${num(r.step)}` : ''}.`;
+    return 'Range, but the file stores no bounds.';
+  }
+  if (p.domain_type === 'all') return 'Any value is accepted.';
+  return 'No list of allowed values or range in the file.';
+}
+
 function appliesText(sheets: string[], total: number): string {
-  if (sheets.length === 0) return 'no worksheet found';
+  if (sheets.length === 0) return 'none: no worksheet in the file has a filter on this field';
   return sheets.length === total ? `all ${total} worksheets` : sheets.join(', ');
 }
 
@@ -712,8 +746,9 @@ function sectionControls(plan: Plan, input: BriefInput): string[] {
         s?.ownerSheet ? mdCell(s.ownerSheet) : '-',
       ];
     });
-    lines.push(...table(['id', 'field', 'control', 'applies to', 'owner sheet'], rows));
-    lines.push('Applies to is matched by field name: a worksheet is listed when it carries a filter on a field with the same name. Check it against the workbook where it matters.', '');
+    lines.push(...table(['id', 'field', 'control', 'applies to', 'card from sheet'], rows));
+    lines.push('Applies to is matched by field name: a worksheet is listed when it carries a filter on a field with the same name. Check it against the workbook where it matters.');
+    lines.push('Card from sheet is the worksheet whose filter card the dashboard shows.', '');
   }
   if (params.length > 0) {
     lines.push('Parameter controls:', '');
@@ -725,19 +760,19 @@ function sectionControls(plan: Plan, input: BriefInput): string[] {
         continue;
       }
       const values = p.allowed_values
-        ? limited(
+        ? 'Allowed: ' + limited(
             p.allowed_values.slice(0, MAX_PARAM_VALUES).map((v) => code(v.value) + (v.alias ? ` (${mdText(v.alias)})` : '')),
             MAX_PARAM_VALUES,
-          ) + (p.allowed_values.length > MAX_PARAM_VALUES ? `, and ${p.allowed_values.length - MAX_PARAM_VALUES} more (${p.allowed_values.length} in all)` : '')
-        : 'no list of allowed values in the file';
+          ) + (p.allowed_values.length > MAX_PARAM_VALUES ? `, and ${p.allowed_values.length - MAX_PARAM_VALUES} more (${p.allowed_values.length} in all)` : '') + '.'
+        : rangeText(p);
       const dependants = (input.workbook?.fields ?? []).filter((f) => f.parameter_dependencies.includes(p.name));
       const ids = dependants.map((f) => plan.calcs.find((c) => c.field === f)).filter((c): c is CalcEntry => c != null).map((c) => code(c.id));
       const rest = dependants.length - ids.length;
       const dep =
         dependants.length === 0
-          ? 'no calculation reads it'
-          : `read by ${ids.length > 0 ? ids.join(', ') : 'no calculation on this dashboard'}${rest > 0 ? `${ids.length > 0 ? ' and ' : '; '}${rest} other calculation${rest === 1 ? '' : 's'} in the workbook` : ''}`;
-      lines.push(`- ${code(o.slot)}: ${mdText(p.name)}, type ${mdText(p.datatype)}, ${mdText(control)}. Current value ${code(p.value)}. Allowed: ${values}. ${dep}.`);
+          ? 'No calculation reads it.'
+          : `Read by ${ids.length > 0 ? ids.join(', ') : 'no calculation on this dashboard'}${rest > 0 ? `${ids.length > 0 ? ' and ' : '; '}${rest} other calculation${rest === 1 ? '' : 's'} in the workbook` : ''}.`;
+      lines.push(`- ${code(o.slot)}: ${mdText(p.name)}, type ${mdText(p.datatype)}, ${mdText(control)}. Current value ${code(p.value)}. ${values} ${dep}`);
     }
     lines.push('');
   }
@@ -881,12 +916,73 @@ function sectionCalcs(plan: Plan, input: BriefInput): string[] {
   return lines;
 }
 
+interface ColumnUse {
+  name: string;
+  type: string;
+  role: string;
+}
+
+/** The plain columns the dashboard reads, per data source caption, in order of first use. */
+function columnsRead(plan: Plan, input: BriefInput): Map<string, ColumnUse[]> {
+  const out = new Map<string, Map<string, ColumnUse>>();
+  const all = input.workbook?.allColumns ?? null;
+  const known = (caption: string): boolean => plan.data.some((d) => d.caption === caption);
+  const captionOf = (ds: string | null): string | null => {
+    if (ds == null) return null;
+    const hit = plan.data.find((d) => d.caption === ds || d.model?.name === ds || d.model?.label === ds);
+    return hit ? hit.caption : null;
+  };
+  const add = (caption: string, name: string, type: string, role: string): void => {
+    const per = out.get(caption) ?? new Map<string, ColumnUse>();
+    out.set(caption, per);
+    const prev = per.get(name);
+    if (!prev) per.set(name, { name, type, role });
+    else {
+      if (!prev.type) prev.type = type;
+      if (!prev.role) prev.role = role;
+    }
+  };
+  // A name seen without a field reference: only the workbook's column list can place it.
+  const addByName = (name: string, datasource: string | null): void => {
+    if (!all) return;
+    const hits = all.filter((c) => c.name === name && !c.is_calculated);
+    const want = captionOf(datasource);
+    for (const c of hits) {
+      const caption = captionOf(c.datasource);
+      if (caption == null || (want != null && caption !== want)) continue;
+      add(caption, c.name, c.datatype, c.role);
+    }
+  };
+  const addRef = (ref: FieldRef, fallback: string | null): void => {
+    if (ref.source !== 'field') return;
+    const caption = captionOf(ref.datasource) ?? fallback;
+    if (caption == null || !known(caption)) return;
+    const col = all?.find((c) => c.name === ref.field && captionOf(c.datasource) === caption);
+    if (col?.is_calculated) return;
+    // The workbook's own column list wins; the shelf reference fills a role it leaves blank.
+    add(caption, ref.field, col ? col.datatype : ref.dataType ?? '', col ? col.role || ref.role || '' : ref.role ?? '');
+  };
+  for (const w of plan.dash.worksheets) {
+    const spec = plan.specs.get(w);
+    if (!spec) continue;
+    const fallback = spec.datasources.map(captionOf).find((c): c is string => c != null) ?? null;
+    for (const ref of specFieldRefs(spec)) addRef(ref, fallback);
+    for (const n of specPlainNames(spec)) addByName(n, fallback);
+  }
+  for (const o of plan.objectsInOrder) if (o.kind === 'filter') addByName(o.field ?? o.label, null);
+  for (const c of plan.calcs) for (const ing of c.field.ingredients) addByName(ing, c.field.datasource);
+  const result = new Map<string, ColumnUse[]>();
+  for (const [caption, per] of out) result.set(caption, [...per.values()]);
+  return result;
+}
+
 function sectionData(plan: Plan, input: BriefInput): string[] {
   const lines = ['## Data', ''];
   if (plan.data.length === 0) {
     lines.push('No data source could be tied to the worksheets on this dashboard' + (plan.missingSpecs.length > 0 ? ' (some worksheets have no spec).' : '.'), '');
     return lines;
   }
+  const columns = columnsRead(plan, input);
   for (const d of plan.data) {
     lines.push(`### ${code(d.id)}: ${mdText(d.caption)}`, '');
     const m = d.model;
@@ -911,6 +1007,12 @@ function sectionData(plan: Plan, input: BriefInput): string[] {
       for (const n of m.notes) lines.push(`- Note: ${mdText(n)}`);
     }
     lines.push('');
+    const cols = columns.get(d.caption) ?? [];
+    if (cols.length > 0) {
+      lines.push('Columns this dashboard reads:', '');
+      lines.push(...table(['column', 'type', 'role'], cols.slice(0, MAX_COLUMNS).map((c) => [cellCode(c.name), mdCell(c.type || 'not stated'), mdCell(c.role || 'not stated')])));
+      if (cols.length > MAX_COLUMNS) lines.push(`And ${cols.length - MAX_COLUMNS} more columns, not listed.`, '');
+    }
     for (const q of queries) {
       const chars = Array.from(q.sql);
       lines.push(`Custom SQL ${code(q.relation_name)}:`, '', mdFence(chars.length > SQL_CLIP ? chars.slice(0, SQL_CLIP).join('') : q.sql, 'sql'), '');
@@ -977,8 +1079,56 @@ function sectionDevices(plan: Plan): string[] {
   return ['## Phone and tablet layouts', '', ...plan.dash.devices.flatMap(deviceBlock)];
 }
 
-function sectionStarter(dash: DashboardLayout, framework: Exclude<BriefFramework, 'none'>, platform: BriefPlatform): string[] {
-  const result = renderSkeleton(dash.name, dash, framework, { platform });
+/** Tableau stores a string value with double quotes around it; the app needs the bare text. */
+function unquote(v: string): string {
+  return v.length >= 2 && v.startsWith('"') && v.endsWith('"') ? v.slice(1, -1) : v;
+}
+
+function sheetSummary(spec: WorksheetSpec): string {
+  const names = (fields: FieldRef[]): string => fields.map(fieldLabel).join(', ');
+  const parts: string[] = [];
+  if (spec.rows.fields.length > 0) parts.push(`rows ${names(spec.rows.fields)}`);
+  if (spec.cols.fields.length > 0) parts.push(`columns ${names(spec.cols.fields)}`);
+  const seen = new Set<string>();
+  for (const pane of spec.panes) {
+    for (const e of pane.encodings) {
+      if (!e.field) continue;
+      const part = `${e.channel} ${fieldLabel(e.field)}`;
+      if (!seen.has(part)) {
+        seen.add(part);
+        parts.push(part);
+      }
+    }
+  }
+  const head = `${spec.chartGuess.type}, ${spec.chartGuess.confidence} confidence`;
+  return parts.length > 0 ? `${head}: ${parts.join('; ')}` : head;
+}
+
+function slotHints(plan: Plan, input: BriefInput): Map<string, SlotHint> {
+  const hints = new Map<string, SlotHint>();
+  for (const o of plan.objectsInOrder) {
+    if (o.kind === 'sheet' && o.sheet != null) {
+      const spec = plan.specs.get(o.sheet);
+      if (spec) hints.set(o.slot, { summary: sheetSummary(spec) });
+    } else if (o.kind === 'parameter') {
+      const p = findParameter(input.workbook, o);
+      if (!p) continue;
+      const hint: SlotHint = { value: unquote(p.value), datatype: p.datatype };
+      if (p.allowed_values && p.allowed_values.length > 0) hint.options = p.allowed_values.map((v) => unquote(v.value));
+      if (p.range) {
+        if (p.range.min != null) hint.min = p.range.min;
+        if (p.range.max != null) hint.max = p.range.max;
+        if (p.range.step != null) hint.step = p.range.step;
+      }
+      hints.set(o.slot, hint);
+    }
+  }
+  return hints;
+}
+
+function sectionStarter(plan: Plan, input: BriefInput, framework: Exclude<BriefFramework, 'none'>, platform: BriefPlatform): string[] {
+  const dash = plan.dash;
+  const result = renderSkeleton(dash.name, dash, framework, { platform, hints: slotHints(plan, input) });
   const lines = ['## Starter code', '', `Framework: ${code(framework)}.`, ''];
   for (const f of result.files) lines.push(`### ${code(f.path)}`, '', mdFence(f.code, f.language, { keepMarkers: true }), '');
   if (result.notes.length > 0) {
@@ -1039,7 +1189,7 @@ export function buildMigrationBrief(
   ];
   if (platform === 'databricks-apps') lines.push(...sectionDatabricks());
   if (dash.devices.length > 0) lines.push(...sectionDevices(plan));
-  if (framework !== 'none') lines.push(...sectionStarter(dash, framework, platform));
+  if (framework !== 'none') lines.push(...sectionStarter(plan, input, framework, platform));
   lines.push(...sectionNotCovered(), ...sectionChecklist(plan.items));
 
   // Collapse runs of blank lines between blocks. Fenced blocks are single entries, so their content is never touched.
