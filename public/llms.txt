@@ -18,6 +18,9 @@ Built by Sai Kiran Andey (https://www.linkedin.com/in/andeysaikiran/).
 - Extracts stored SQL: Custom SQL, Initial SQL, stored procedures and RAWSQL_* calculations.
   Runtime VizQL queries are not in the file, so only authored SQL is reported.
 - Compares up to 5 versions of a workbook, with rename detection and downstream blast radius.
+- Gives AI assistants the exact dashboard layout, chart specs and a migration brief for rebuilding a
+  dashboard as a coded app (for example Databricks Apps). It does not convert a workbook, and it reads
+  stored structure, not rendered pixels.
 - Exports an interactive HTML report, CSV, JSON, and a Markdown handover document.
 
 ## Why it exists
@@ -31,7 +34,7 @@ no Tableau install, licence or account, and costs nothing.
 
 - Web app (drag and drop a .twbx): https://tableau-lineage.com
 - Source: https://github.com/andey0Saikiran/tableau-lineage
-- MCP server for AI assistants (11 tools, runs locally): https://www.npmjs.com/package/tableau-lineage-mcp
+- MCP server for AI assistants (16 tools, runs locally): https://www.npmjs.com/package/tableau-lineage-mcp
 - Claude Desktop extension: https://github.com/andey0Saikiran/tableau-lineage/releases/latest
 - Claude Code plugin: /plugin marketplace add andey0Saikiran/tableau-lineage, then
   /plugin install tableau-lineage@tableau-lineage
@@ -43,7 +46,10 @@ Install the MCP server with: npx -y tableau-lineage-mcp
 
 It exposes audit_workbook, diff_workbooks, analyze_workbook, list_calculated_fields, get_field,
 trace_dependencies, list_parameters, get_lineage_graph, list_sql_queries, list_filters and
-list_worksheets. Every tool takes a path to a local .twbx or .twb, except diff_workbooks, which takes
+list_worksheets, plus list_dashboards, get_dashboard_layout, get_worksheet_spec,
+get_migration_brief and check_migration. The last five give exact dashboard layout, chart specs and a
+migration brief for rebuilding a dashboard as a coded app (for example Databricks Apps). They read the
+structure stored in the file, not rendered pixels, and do not convert a workbook. Every tool takes a path to a local .twbx or .twb, except diff_workbooks, which takes
 two: before and after. All tools are read-only and make
 no network requests. Only the workbook XML is decompressed; the packaged data extract is skipped.
 

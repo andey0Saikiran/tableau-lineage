@@ -176,10 +176,11 @@ and double-click it. One click, no terminal and no Node setup.
 claude mcp add tableau-lineage -- npx -y tableau-lineage-mcp
 ```
 
-Eleven tools: `analyze_workbook`, `audit_workbook`, `diff_workbooks`,
+Sixteen tools: `analyze_workbook`, `audit_workbook`, `diff_workbooks`,
 `list_calculated_fields`, `get_field`, `trace_dependencies`, `list_parameters`,
-`get_lineage_graph`, `list_sql_queries`, `list_filters`, `list_worksheets`. Full docs in
-[`mcp/`](mcp/).
+`get_lineage_graph`, `list_sql_queries`, `list_filters`, `list_worksheets`,
+`list_dashboards`, `get_dashboard_layout`, `get_worksheet_spec`, `get_migration_brief`,
+`check_migration`. Full docs in [`mcp/`](mcp/).
 
 Things worth asking it:
 
@@ -187,6 +188,31 @@ Things worth asking it:
 - "What changed between these two versions, and what does it break?"
 - "Which sheets filter on Region, and what values are selected?"
 - "Write a data dictionary for this workbook."
+
+### Rebuilding a dashboard somewhere else
+
+When a dashboard is rebuilt as a coded app (Databricks Apps with Streamlit, Dash or React, for
+example), an assistant working from a screenshot loses the layout and misses objects. Five of the
+tools exist for that job:
+
+- `list_dashboards` and `get_dashboard_layout` give the canvas size, the exact position and
+  size of every object, which ones float, the container nesting and a text wireframe.
+- `get_worksheet_spec` gives how each chart is built: mark type, rows and columns, encodings,
+  sorts, filters and reference lines.
+- `get_migration_brief` puts layout, chart specs, filters, parameters, interactions,
+  calculations, the data model, starter code and a checklist into one Markdown document.
+- `check_migration` reads the rebuilt app's source folder and reports which objects are placed,
+  still marked to do, or missing, with file names and line numbers.
+
+Example prompt: "Read ~/Downloads/Sales.twbx and rebuild the Executive Overview dashboard as a
+Streamlit app for Databricks Apps. Start with get_migration_brief, keep every slot id, and run
+check_migration until nothing is missing."
+
+Limits: it does not convert a workbook automatically. It reads the structure stored in the file,
+not rendered pixels, so colours, fonts, number formats and tooltip text are not covered. When a
+mark type is Automatic, the chart type is inferred and the brief says so. `check_migration`
+shows that an id is present in the code, not that the chart shows the right data. It does not run
+the app. Everything still runs on your machine.
 
 ## Run locally
 

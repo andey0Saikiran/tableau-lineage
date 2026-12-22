@@ -1,7 +1,7 @@
 {
   "name": "tableau-lineage-mcp",
-  "version": "1.0.1",
-  "description": "Tableau workbook lineage and audit MCP server. Runs 100% locally, the .twbx never leaves your machine. Calculated-field lineage, unused fields, duplicate calcs, performance findings, version diffs, stored SQL.",
+  "version": "1.1.0",
+  "description": "Tableau workbook MCP server. Runs locally, nothing is uploaded. Lineage, audit and diff, plus exact dashboard layout, chart specs and migration briefs for rebuilding a dashboard as a coded app (Streamlit, Dash, React).",
   "type": "module",
   "license": "MIT",
   "homepage": "https://tableau-lineage.com",
@@ -45,7 +45,11 @@
     "claude-desktop",
     "cursor",
     "impact-analysis",
-    "tableau-lineage"
+    "tableau-lineage",
+    "migration",
+    "databricks",
+    "streamlit",
+    "dashboard-layout"
   ],
   "scripts": {
     "build": "tsc --noEmit && esbuild src/index.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/index.js",

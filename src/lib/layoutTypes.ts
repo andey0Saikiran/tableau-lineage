@@ -656,7 +656,9 @@ export type ManifestKind =
   | 'story'
   | 'calculation'
   | 'action'
-  | 'datasource';
+  | 'datasource'
+  /** A dashboard object of a kind this tool does not recognise. */
+  | 'other';
 
 export interface ManifestItem {
   /** Slot id for a layout object; "calc-…", "action-…", "data-…" for the rest. */

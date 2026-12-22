@@ -79,7 +79,7 @@ export function PrivacyPanel({ open, onClose, t }: PanelProps) {
         <ul className="space-y-3 text-sm text-muted">
           <li className="flex gap-2">
             <ShieldCheck className="mt-0.5 h-4 w-4 flex-shrink-0 text-emerald-600" />
-            <span><b className="text-ink">Processed in your browser.</b> Your `.twbx` is read with your device's own CPU. It is never sent to a server — there is no server.</span>
+            <span><b className="text-ink">Processed in your browser.</b> Your `.twbx` is read with your device's own CPU. It is never sent to a server, there is no server.</span>
           </li>
           <li className="flex gap-2">
             <ShieldCheck className="mt-0.5 h-4 w-4 flex-shrink-0 text-emerald-600" />
@@ -87,7 +87,7 @@ export function PrivacyPanel({ open, onClose, t }: PanelProps) {
           </li>
           <li className="flex gap-2">
             <ShieldCheck className="mt-0.5 h-4 w-4 flex-shrink-0 text-emerald-600" />
-            <span><b className="text-ink">No cookies, no tracking.</b> The only thing collected is an anonymous, aggregate page-view count — no cookies, no personal data.</span>
+            <span><b className="text-ink">No cookies, no tracking.</b> The only thing collected is an anonymous, aggregate page-view count, no cookies, no personal data.</span>
           </li>
           <li className="flex gap-2">
             <ShieldCheck className="mt-0.5 h-4 w-4 flex-shrink-0 text-emerald-600" />
@@ -214,7 +214,7 @@ export function FeaturesPanel({ open, onClose, t }: PanelProps) {
               <code className="rounded bg-slate-100 px-1.5 py-0.5 text-[13px] text-ink">tableau-lineage-mcp</code>, so
               Claude, Cursor, and other MCP clients can read workbooks on your machine.
             </>,
-            <>{b('11 tools')}: audit, version diff, analyze, list calculations, field detail, dependency tracing, parameters, lineage graph, SQL, filters, worksheets.</>,
+            <>{b('16 tools')}: audit, version diff, analyze, list calculations, field detail, dependency tracing, parameters, lineage graph, SQL, filters, worksheets, dashboard layout, chart specs, a migration brief and a check of a rebuilt app.</>,
             <>Runs {b('100% locally')}, same as the site: the workbook never leaves your computer.</>,
           ]}
         />

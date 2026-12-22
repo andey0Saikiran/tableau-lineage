@@ -62,7 +62,7 @@ export default function App() {
   }, [language]);
 
   // Fire only on the transition into "done" (not on every render where status is
-  // already done — e.g. a language change would otherwise re-toast).
+  // already done, e.g. a language change would otherwise re-toast).
   const prevStatus = useRef(status);
   useEffect(() => {
     if (status === 'done' && prevStatus.current !== 'done') {
@@ -81,7 +81,7 @@ export default function App() {
   useEffect(() => setSelectedType(null), [reportHtml]);
 
   const handleSelectType = (type: HighlightType) => {
-    // Filters aren't graph nodes — the card opens the per-worksheet breakdown.
+    // Filters aren't graph nodes, the card opens the per-worksheet breakdown.
     if (type === 'filter') {
       const panel = document.getElementById('filters-panel');
       panel?.setAttribute('open', '');
@@ -96,7 +96,7 @@ export default function App() {
       // than letting the iframe focus quietly scroll the page to its bottom.
       if (next) iframeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     } catch {
-      /* iframe not ready yet — harmless */
+      /* iframe not ready yet, harmless */
     }
   };
 
@@ -151,7 +151,7 @@ export default function App() {
           <section className="mx-auto grid max-w-6xl items-center gap-8 px-5 py-8 lg:min-h-[calc(100vh-65px)] lg:grid-cols-2 lg:gap-14 lg:py-0">
             <LandingCopy />
 
-            {/* Upload — first on mobile, right column on desktop */}
+            {/* Upload, first on mobile, right column on desktop */}
             <div className="order-1 lg:order-2">
               <FileUpload
                 t={t}
@@ -175,7 +175,7 @@ export default function App() {
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-bold text-ink">Works with Claude and Cursor via MCP</p>
                   <p className="text-xs text-muted">
-                    Let your AI assistant audit and read workbooks on your machine: 11 tools, nothing uploaded.
+                    Let your AI assistant audit, read and map workbooks on your machine: 16 tools, nothing uploaded.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -252,7 +252,7 @@ export default function App() {
               <SqlPanel sql={sql} toast={showToast} />
             </Suspense>
 
-            <VisualizerFrame ref={iframeRef} html={reportHtml} title={`${result.fileLabel} — lineage`} />
+            <VisualizerFrame ref={iframeRef} html={reportHtml} title={`${result.fileLabel}, lineage`} />
           </section>
         )}
       </main>

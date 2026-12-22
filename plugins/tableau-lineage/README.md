@@ -1,4 +1,4 @@
-# Tableau Lineage — Claude Code plugin
+# Tableau Lineage: Claude Code plugin
 
 Audit and trace Tableau workbooks (`.twbx` / `.twb`) without leaving Claude Code.
 
@@ -16,9 +16,14 @@ Audit and trace Tableau workbooks (`.twbx` / `.twb`) without leaving Claude Code
 - *"What changed between v3 and v4 of this dashboard?"*
 - *"Why is this workbook slow?"*
 - *"Which sheets filter on Region?"*
+- *"Rebuild the Executive Overview dashboard from Sales.twbx as a Streamlit app for Databricks Apps."*
 
-Eleven read-only tools: audit, lineage tracing, diff, calculated fields, parameters,
-filters, worksheets, dashboards, data sources, stored SQL, and the full dependency graph.
+Sixteen read-only tools: audit, lineage tracing, diff, calculated fields, parameters,
+filters, worksheets, dashboards, data sources, stored SQL, the full dependency graph, and
+five for rebuilding a dashboard elsewhere (`list_dashboards`, `get_dashboard_layout`,
+`get_worksheet_spec`, `get_migration_brief`, `check_migration`). The plugin also includes
+a skill, `tableau-dashboard-migration`, that walks an assistant through a rebuild. It does not
+convert a workbook automatically, and it reads stored structure, not rendered pixels.
 
 ## Privacy
 

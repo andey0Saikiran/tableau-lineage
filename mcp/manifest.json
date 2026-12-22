@@ -2,9 +2,9 @@
   "manifest_version": "0.2",
   "name": "tableau-lineage",
   "display_name": "Tableau Workbook Auditor",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Audit and explore Tableau workbooks locally: unused fields, duplicate calculations, performance findings, full lineage, filters, dashboards, stored SQL, and version diffs.",
-  "long_description": "Reads Tableau packaged workbooks (.twbx) and workbook definitions (.twb) from your own disk and answers questions about them, without the file ever leaving your machine.\n\nAsk your assistant things like \"what would break if I change [Profit Ratio]?\", \"which fields in this workbook is nobody using?\", \"why is this dashboard slow?\", or \"what changed between these two versions?\".\n\nEleven read-only tools cover: an audit (unused fields with a confidence level and the reason, duplicate calculations including the same-name-different-formula case, and 15 static performance rules), full calculated-field lineage with upstream and downstream impact, parameters, filters with their per-worksheet breakdown, worksheets and dashboards, data sources including extract vs live, any SQL the workbook stores (Custom SQL, Initial SQL, stored procedures, RAWSQL), and a semantic diff between two versions.\n\nThe extension makes no network requests at all. It parses workbooks in memory on your machine and writes nothing to disk. It is MIT licensed and fully open source, so the privacy claim is verifiable rather than promised.\n\nThe same engine also runs as a free browser app at tableau-lineage.com.",
+  "long_description": "Reads Tableau packaged workbooks (.twbx) and workbook definitions (.twb) from your own disk and answers questions about them, without the file ever leaving your machine.\n\nAsk your assistant things like \"what would break if I change [Profit Ratio]?\", \"which fields in this workbook is nobody using?\", \"why is this dashboard slow?\", or \"what changed between these two versions?\".\n\nSixteen tools cover: an audit (unused fields with a confidence level and the reason, duplicate calculations including the same-name-different-formula case, and 15 static performance rules), full calculated-field lineage with upstream and downstream impact, parameters, filters with their per-worksheet breakdown, worksheets and dashboards, data sources including extract vs live, any SQL the workbook stores (Custom SQL, Initial SQL, stored procedures, RAWSQL), a semantic diff between two versions, and a set of tools for rebuilding a dashboard as a coded app: the exact dashboard layout, chart specs, a migration brief in Markdown, and a check of a rebuilt app against the dashboard. These read the structure stored in the file, not rendered pixels, and they do not convert a workbook automatically.\n\nThe extension makes no network requests at all. It parses workbooks in memory on your machine and writes nothing to disk. It is MIT licensed and fully open source, so the privacy claim is verifiable rather than promised.\n\nThe same engine also runs as a free browser app at tableau-lineage.com.",
   "author": {
     "name": "Sai Kiran Andey",
     "url": "https://www.linkedin.com/in/andeysaikiran/"
@@ -28,7 +28,10 @@
     "audit",
     "business-intelligence",
     "documentation",
-    "sql"
+    "sql",
+    "migration",
+    "databricks",
+    "dashboard-layout"
   ],
   "server": {
     "type": "node",
@@ -84,6 +87,26 @@
     {
       "name": "get_lineage_graph",
       "description": "The complete dependency graph as nodes and edges."
+    },
+    {
+      "name": "list_dashboards",
+      "description": "Every dashboard with its canvas size, object counts, worksheets, phone and tablet layouts and stories, plus worksheets that are on no dashboard."
+    },
+    {
+      "name": "get_dashboard_layout",
+      "description": "Exact position and size of every object on one dashboard, floating objects, container nesting, a text wireframe and the embedded thumbnail when the workbook has one."
+    },
+    {
+      "name": "get_worksheet_spec",
+      "description": "How a chart is built: mark type, rows and columns, encodings, sorts, filters, reference lines, and an inferred chart type with its confidence."
+    },
+    {
+      "name": "get_migration_brief",
+      "description": "One Markdown brief for rebuilding a dashboard as a coded app: layout, chart specs, filters, interactions, calculations, data model, starter code and a checklist."
+    },
+    {
+      "name": "check_migration",
+      "description": "Compares a rebuilt app source folder with the dashboard and reports which objects are placed, still marked to do, or missing. Reads source files only; does not run the app."
     }
   ],
   "tools_generated": false,

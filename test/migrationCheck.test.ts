@@ -1,0 +1,286 @@
+import { describe, expect, it } from 'vitest';
+import { checkMigration } from '../src/lib/migrationCheck';
+import type { CheckFile } from '../src/lib/migrationCheck';
+import { renderSkeleton, todoMarker } from '../src/lib/layoutSkeleton';
+import { demoDashboard } from './helpers/layoutFactory';
+import type { CheckStatus, ManifestItem, MigrationManifest, SkeletonFramework } from '../src/lib/layoutTypes';
+
+const slotItem = (id: string, extra: Partial<ManifestItem> = {}): ManifestItem => ({
+  id,
+  kind: 'sheet',
+  label: id,
+  evidence: 'slot',
+  required: true,
+  detail: null,
+  ...extra,
+});
+const nameItem = (id: string, label: string, extra: Partial<ManifestItem> = {}): ManifestItem => ({
+  id,
+  kind: 'calculation',
+  label,
+  evidence: 'name',
+  required: false,
+  detail: null,
+  ...extra,
+});
+const manifestOf = (items: ManifestItem[]): MigrationManifest => ({ workbook: 'wb', dashboard: 'Dash', items });
+const file = (text: string, path = 'app.py'): CheckFile => ({ path, text });
+const statusOf = (m: MigrationManifest, files: CheckFile[]): CheckStatus[] =>
+  checkMigration(m, files).findings.map((f) => f.status);
+
+describe('slot evidence', () => {
+  const m = manifestOf([slotItem('sheet-a'), slotItem('sheet-b'), slotItem('sheet-c'), slotItem('sheet-d')]);
+  const text = [
+    '# TODO(tableau-lineage:sheet-a) the first chart',
+    'st.plotly_chart(fig, key="sheet-a")',
+    'st.plotly_chart(fig, key="sheet-b")',
+    '# sheet-c is not built yet',
+    '# TODO(tableau-lineage:sheet-d) last one',
+  ].join('\n');
+
+  it('reports todo, placed and missing', () => {
+    const r = checkMigration(m, [file(text)]);
+    expect(r.findings.map((f) => f.status)).toEqual(['todo', 'placed', 'missing', 'todo']);
+    expect(r.findings[0].where).toEqual(['app.py:1']);
+    expect(r.findings[1].where).toEqual(['app.py:3']);
+    expect(r.filesScanned).toBe(1);
+    expect(r.dashboard).toBe('Dash');
+  });
+
+  it('puts comment-only lines in where for a missing slot', () => {
+    const r = checkMigration(m, [file(text)]);
+    expect(r.findings[2].where).toEqual(['app.py:4']);
+  });
+
+  it('does not let a marker place the slot', () => {
+    expect(statusOf(manifestOf([slotItem('sheet-a')]), [file('# TODO(tableau-lineage:sheet-a) x')])).toEqual(['todo']);
+  });
+
+  it('keeps todo when the marker and the element share a line', () => {
+    const r = checkMigration(manifestOf([slotItem('sheet-a')]), [file('<div data-slot="sheet-a"></div> <!-- TODO(tableau-lineage:sheet-a) -->')]);
+    expect(r.findings[0].status).toBe('todo');
+  });
+
+  it('reads markers in Python, JSX and HTML comments', () => {
+    const one = manifestOf([slotItem('sheet-a')]);
+    expect(statusOf(one, [file('# TODO(tableau-lineage:sheet-a) x\n')])).toEqual(['todo']);
+    expect(statusOf(one, [file('{/* TODO(tableau-lineage:sheet-a) x */}\n<div data-slot="sheet-a" />', 'App.jsx')])).toEqual(['todo']);
+    expect(statusOf(one, [file('<!-- TODO(tableau-lineage:sheet-a) x -->\n<div id="sheet-a"></div>', 'i.html')])).toEqual(['todo']);
+    expect(statusOf(one, [file('{/* done */}\n<div data-slot="sheet-a" />', 'App.jsx')])).toEqual(['placed']);
+    expect(statusOf(one, [file('<!-- note -->\n<div id="sheet-a"></div>', 'i.html')])).toEqual(['placed']);
+  });
+
+  it('treats an id only in comments as missing, for each comment style', () => {
+    const one = manifestOf([slotItem('sheet-a')]);
+    for (const t of ['# sheet-a', '// sheet-a', '/* sheet-a */', ' * sheet-a', '<!-- sheet-a -->', '{/* sheet-a */}']) {
+      expect(statusOf(one, [file(t)])).toEqual(['missing']);
+    }
+  });
+
+  it('handles CRLF and reports 1-based lines', () => {
+    const r = checkMigration(manifestOf([slotItem('sheet-a'), slotItem('sheet-b')]), [
+      file('x = 1\r\n# TODO(tableau-lineage:sheet-a)\r\nkey="sheet-b"\r\n'),
+    ]);
+    expect(r.findings.map((f) => f.status)).toEqual(['todo', 'placed']);
+    expect(r.findings[0].where).toEqual(['app.py:2']);
+    expect(r.findings[1].where).toEqual(['app.py:3']);
+  });
+
+  it('caps where at three, in file order', () => {
+    const body = ['key="sheet-a"', 'key="sheet-a"', 'key="sheet-a"', 'key="sheet-a"'];
+    const r = checkMigration(manifestOf([slotItem('sheet-a')]), [file(body.join('\n'), 'one.py'), file(body.join('\n'), 'two.py')]);
+    expect(r.findings[0].where).toEqual(['one.py:1', 'one.py:2', 'one.py:3']);
+    const r2 = checkMigration(manifestOf([slotItem('sheet-a')]), [file('x', 'one.py'), file('key="sheet-a"', 'two.py')]);
+    expect(r2.findings[0].where).toEqual(['two.py:1']);
+  });
+});
+
+describe('longest id rule', () => {
+  const m = manifestOf([slotItem('sheet-sales'), slotItem('sheet-sales-2')]);
+
+  it('gives sheet-sales-2 to the longer id', () => {
+    expect(statusOf(m, [file('key="sheet-sales-2"')])).toEqual(['missing', 'placed']);
+  });
+  it('gives sheet-sales-graph to sheet-sales', () => {
+    expect(statusOf(m, [file('key="sheet-sales-graph"')])).toEqual(['placed', 'missing']);
+  });
+  it('gives sheet-salesforce to nothing', () => {
+    expect(statusOf(m, [file('key="sheet-salesforce"')])).toEqual(['missing', 'missing']);
+  });
+  it('counts the plain id too', () => {
+    expect(statusOf(m, [file('key="sheet-sales"\nkey="sheet-sales-2"')])).toEqual(['placed', 'placed']);
+  });
+  it('does not match a token that merely contains the id', () => {
+    expect(statusOf(m, [file('xsheet-sales\nsheet-salesx')])).toEqual(['missing', 'missing']);
+  });
+});
+
+describe('name evidence', () => {
+  const m = manifestOf([
+    nameItem('calc-profit-ratio', 'Profit Ratio'),
+    nameItem('action-filter-region', 'Filter Region'),
+    nameItem('data-orders', 'Orders'),
+    nameItem('calc-xy', 'xy'),
+  ]);
+
+  it('is mentioned by id, comments included', () => {
+    const r = checkMigration(m, [file('# uses calc-profit-ratio here')]);
+    expect(r.findings[0].status).toBe('mentioned');
+    expect(r.findings[0].where).toEqual(['app.py:1']);
+  });
+  it('is mentioned by label, case-insensitively, as a whole phrase', () => {
+    expect(statusOf(m, [file('df["PROFIT ratio"] = 1')])[0]).toBe('mentioned');
+    expect(statusOf(m, [file('profit ratios = 1')])[0]).toBe('not-mentioned');
+    expect(statusOf(m, [file('superorders = 1')])[2]).toBe('not-mentioned');
+    expect(statusOf(m, [file('df = load("Orders")')])[2]).toBe('mentioned');
+  });
+  it('is not mentioned when absent', () => {
+    expect(statusOf(m, [file('print(1)')])).toEqual(['not-mentioned', 'not-mentioned', 'not-mentioned', 'not-mentioned']);
+  });
+  it('matches labels under four characters only by id', () => {
+    expect(statusOf(m, [file('xy = 1')])[3]).toBe('not-mentioned');
+    expect(statusOf(m, [file('# calc-xy')])[3]).toBe('mentioned');
+  });
+  it('records label hits across lines and files, capped at three', () => {
+    const r = checkMigration(m, [file('orders\nx\norders\norders', 'a.py'), file('orders', 'b.py')]);
+    expect(r.findings[2].where).toEqual(['a.py:1', 'a.py:3', 'a.py:4']);
+  });
+  it('merges id hits and label hits in line order', () => {
+    const r = checkMigration(m, [file('a\nprofit ratio\nb\ncalc-profit-ratio')]);
+    expect(r.findings[0].where).toEqual(['app.py:2', 'app.py:4']);
+  });
+  it('skips label phrase search on lines over 20000 characters but still finds ids', () => {
+    const long = 'x'.repeat(25000);
+    expect(statusOf(m, [file(`${long} profit ratio ${long}`)])[0]).toBe('not-mentioned');
+    expect(statusOf(m, [file(`${long} calc-profit-ratio ${long}`)])[0]).toBe('mentioned');
+  });
+});
+
+describe('summary and odd input', () => {
+  it('has all five keys and totals equal the finding count', () => {
+    const m = manifestOf([slotItem('a-1'), slotItem('a-2'), slotItem('a-3'), nameItem('calc-x', 'Alpha beta'), nameItem('calc-y', 'Gamma delta')]);
+    const r = checkMigration(m, [file('# TODO(tableau-lineage:a-1)\nkey="a-2"\nalpha beta')]);
+    expect(Object.keys(r.summary).sort()).toEqual(['missing', 'mentioned', 'not-mentioned', 'placed', 'todo'].sort());
+    expect(r.summary).toEqual({ todo: 1, placed: 1, missing: 1, mentioned: 1, 'not-mentioned': 1 });
+    const total = Object.values(r.summary).reduce((a, b) => a + b, 0);
+    expect(total).toBe(r.findings.length);
+    expect(r.findings.map((f) => f.id)).toEqual(m.items.map((i) => i.id));
+  });
+
+  it('handles an empty file list and an empty manifest', () => {
+    const none = checkMigration(manifestOf([slotItem('a'), nameItem('calc-b', 'Beta thing')]), []);
+    expect(none.findings.map((f) => f.status)).toEqual(['missing', 'not-mentioned']);
+    expect(none.filesScanned).toBe(0);
+    const empty = checkMigration(manifestOf([]), [file('anything')]);
+    expect(empty.findings).toEqual([]);
+    expect(Object.values(empty.summary)).toEqual([0, 0, 0, 0, 0]);
+    expect(empty.caveats.length).toBeGreaterThanOrEqual(3);
+    expect(empty.caveats.length).toBeLessThanOrEqual(4);
+  });
+
+  it('lets the first duplicate id win', () => {
+    const m = manifestOf([slotItem('a-1', { label: 'first' }), slotItem('a-1', { label: 'second' })]);
+    const r = checkMigration(m, [file('key="a-1"')]);
+    expect(r.findings.map((f) => [f.label, f.status])).toEqual([
+      ['first', 'placed'],
+      ['second', 'placed'],
+    ]);
+    expect(r.summary.placed).toBe(2);
+  });
+
+  it('does not throw on hostile ids and labels and never treats them as patterns', () => {
+    const m = manifestOf([
+      nameItem('calc-1', '(.*)+$[a-z'),
+      nameItem('calc-2', '\\'),
+      nameItem('calc-3', ''),
+      nameItem('calc-4', '   '),
+      nameItem('calc-5', 'a'.repeat(100000)),
+      nameItem('calc-6', 'line one\nline two'),
+      slotItem('(.*)'),
+      slotItem('[a-'),
+      slotItem(''),
+      slotItem('a\u0000b'),
+    ]);
+    const files = [file('plain text with abc and aaaa\nline one\nline two\n(.*)+$[a-z?')];
+    expect(() => checkMigration(m, files)).not.toThrow();
+    const r = checkMigration(m, files);
+    expect(r.findings[0].status).toBe('mentioned');
+    expect(r.findings[1].status).toBe('not-mentioned');
+    expect(r.findings[2].status).toBe('not-mentioned');
+    expect(r.findings[4].status).toBe('not-mentioned');
+    expect(r.findings[5].status).toBe('not-mentioned');
+    expect(r.findings[6].status).toBe('missing');
+    expect(r.findings[8].status).toBe('missing');
+  });
+
+  it('a label that looks like a pattern matches only itself', () => {
+    const m = manifestOf([nameItem('calc-1', 'a.*c')]);
+    expect(statusOf(m, [file('abc')])).toEqual(['not-mentioned']);
+    expect(statusOf(m, [file('see a.*c now')])).toEqual(['mentioned']);
+  });
+
+  it('cannot forge a marker through a workbook-controlled slot id', () => {
+    const m = manifestOf([slotItem('a)'), slotItem('a')]);
+    expect(statusOf(m, [file('# TODO(tableau-lineage:a)')])).toEqual(['missing', 'todo']);
+  });
+
+  it('finishes a 2 MB single line quickly', () => {
+    const items: ManifestItem[] = [];
+    for (let i = 0; i < 50; i++) items.push(slotItem(`sheet-${i}`), nameItem(`calc-${i}`, `Calculation number ${i}`));
+    const chunk = 'foo-bar baz-qux sheet-7-x calculation number 3 aaaa-aaaa-aaaa ';
+    const big = chunk.repeat(Math.ceil((2 * 1024 * 1024) / chunk.length));
+    const t0 = Date.now();
+    const r = checkMigration(manifestOf(items), [file(big)]);
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(r.findings.find((f) => f.id === 'sheet-7')?.status).toBe('placed');
+    const hugeToken = 'a-'.repeat(1024 * 1024);
+    const t1 = Date.now();
+    checkMigration(manifestOf(items), [file(hugeToken)]);
+    expect(Date.now() - t1).toBeLessThan(2000);
+  });
+});
+
+describe('against generated starter code', () => {
+  const variant = demoDashboard();
+  const items: ManifestItem[] = variant.objects.map((o) =>
+    slotItem(o.slot, { kind: o.kind, label: o.label }),
+  );
+  const m = manifestOf(items);
+  const frameworks: SkeletonFramework[] = ['streamlit', 'react'];
+
+  for (const fw of frameworks) {
+    describe(fw, () => {
+      const rendered = renderSkeleton('Demo', variant, fw);
+      const f = rendered.files[0];
+      const code = f.code;
+      const target = variant.objects[0].slot;
+      const other = variant.objects[1].slot;
+
+      it('reports every fresh slot as todo', () => {
+        const r = checkMigration(m, [{ path: f.path, text: code }]);
+        expect(r.summary.todo).toBe(items.length);
+        expect(r.summary.placed + r.summary.missing).toBe(0);
+      });
+
+      it('turns one slot into placed when its marker line is removed', () => {
+        const marker = todoMarker(target);
+        const text = code.split('\n').filter((l) => l.indexOf(marker) < 0).join('\n');
+        expect(text.length).toBeLessThan(code.length);
+        const r = checkMigration(m, [{ path: f.path, text }]);
+        const byId = new Map(r.findings.map((x) => [x.id, x.status]));
+        expect(byId.get(target)).toBe('placed');
+        expect(byId.get(other)).toBe('todo');
+        expect(r.summary.todo).toBe(items.length - 1);
+        expect(r.summary.placed).toBe(1);
+      });
+
+      it('turns one slot into missing when its element is deleted', () => {
+        const text = code.split('\n').filter((l) => l.indexOf(target) < 0).join('\n');
+        const r = checkMigration(m, [{ path: f.path, text }]);
+        const byId = new Map(r.findings.map((x) => [x.id, x.status]));
+        expect(byId.get(target)).toBe('missing');
+        expect(byId.get(other)).toBe('todo');
+      });
+    });
+  }
+});

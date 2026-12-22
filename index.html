@@ -169,6 +169,14 @@
               "@type": "Answer",
               "text": "It is completely free and open source. Tableau Catalog is a strong option for organization-wide lineage if you have Data Management licensed and your content is published to Tableau Server or Cloud. This tool covers a narrower job: calculated-field and parameter lineage for a single .twbx file on your own machine, with nothing uploaded."
             }
+          },
+          {
+            "@type": "Question",
+            "name": "Can it help me move a Tableau dashboard to Databricks Apps or another tool?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "It does not convert anything. The MCP server gives an AI assistant the exact position and size of every object on a dashboard, the chart specs, the filters, parameters and actions, and a checklist, so it can build the app and you can check what is still missing. It reads the structure stored in the workbook file, not rendered pixels, so colours, fonts, number formats and tooltip text are not covered. The chart type is inferred when the mark type is Automatic. The check only shows that an object is present in the code, not that it shows the right data. Everything runs on your machine."
+            }
           }
         ]
       }

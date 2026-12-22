@@ -1,6 +1,9 @@
 // End-to-end smoke test: spawns the built server and speaks real MCP JSON-RPC
 // over stdio against the repo's demo workbook. Run: npm test (in mcp/).
 import { spawn } from 'node:child_process';
+import { zipSync } from 'fflate';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -46,7 +49,7 @@ function notify(method, params) {
 
 let failures = 0;
 function check(label, cond, detail = '') {
-  console.log(`${cond ? '  ✅' : '  ❌'} ${label}${detail ? ' — ' + detail : ''}`);
+  console.log(`${cond ? '  ✅' : '  ❌'} ${label}${detail ? ': ' + detail : ''}`);
   if (!cond) failures++;
 }
 const textOf = (res) => res.content?.[0]?.text ?? '';
@@ -65,8 +68,8 @@ try {
   const tools = await rpc('tools/list', {});
   const names = tools.tools.map((t) => t.name).sort();
   check(
-    'exposes all 11 tools',
-    ['analyze_workbook', 'audit_workbook', 'diff_workbooks', 'get_field', 'get_lineage_graph', 'list_calculated_fields', 'list_filters', 'list_parameters', 'list_sql_queries', 'list_worksheets', 'trace_dependencies']
+    'exposes all 16 tools',
+    names.length === 16 && ['analyze_workbook', 'audit_workbook', 'diff_workbooks', 'get_field', 'get_lineage_graph', 'list_calculated_fields', 'list_filters', 'list_parameters', 'list_sql_queries', 'list_worksheets', 'trace_dependencies', 'list_dashboards', 'get_dashboard_layout', 'get_worksheet_spec', 'get_migration_brief', 'check_migration']
       .every((n) => names.includes(n)),
     names.join(', '),
   );
@@ -176,6 +179,166 @@ try {
     && !d.calculations?.added?.some((f) => f.field_name === 'Regional Revenue'));
   const same = jsonOf(await rpc('tools/call', { name: 'diff_workbooks', arguments: { before: sqlFixture, after: sqlFixture } }));
   check('diffing a workbook against itself reports no changes', same.identical === true && same.totalChanges === 0);
+
+
+  // ── Dashboard layout, chart specs, migration ────────────────────────────────
+  const call = (name, args) => rpc('tools/call', { name, arguments: args });
+  const fixtures = path.join(here, '..', '..', 'test', 'fixtures');
+
+  const dl = jsonOf(await call('list_dashboards', { path: demoTwbx }));
+  check('list_dashboards finds the one dashboard with 12 worksheets',
+    dl.dashboards?.length === 1 && dl.dashboards[0].worksheets?.length === 12 && dl.dashboards[0].objectCounts?.sheet === 12,
+    dl.dashboards?.[0]?.name);
+  check('list_dashboards names get_migration_brief and lists orphan sheets',
+    /get_migration_brief/.test(dl.hint) && Array.isArray(dl.worksheetsOnNoDashboard));
+  const dashName = dl.dashboards[0].name;
+
+  const lay = await call('get_dashboard_layout', { path: demoTwbx });
+  const layJson = jsonOf(lay);
+  check('get_dashboard_layout returns 23 visible objects',
+    layJson.visibleObjects === 23 && layJson.objects.filter((o) => !o.hidden).length === 23, `${layJson.visibleObjects}`);
+  check('layout objects carry slot ids and pixel boxes',
+    layJson.objects.every((o) => typeof o.slot === 'string' && o.slot.length > 0 && o.px && o.px.w > 0));
+  check('layout returns a text wireframe as the second block',
+    lay.content.length >= 2 && lay.content[1].type === 'text' && lay.content[1].text.split('\n').length > 5);
+  check('layout says what happened to the thumbnail', typeof layJson.thumbnail === 'string' && layJson.thumbnail.length > 0, layJson.thumbnail);
+  // No shipped fixture has a dashboard thumbnail, so inject a 1x1 PNG into a copy of one.
+  const png1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const thumbDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-smoke-thumb-'));
+  try {
+    const src = fs.readFileSync(path.join(fixtures, 'layout-noroot.twb'), 'utf8');
+    const withThumb = path.join(thumbDir, 'thumb.twb');
+    fs.writeFileSync(withThumb, src.replace('</workbook>', `<thumbnails><thumbnail height="1" name="No Root" width="1">${png1}</thumbnail></thumbnails></workbook>`));
+    const thumbLay = await call('get_dashboard_layout', { path: withThumb, dashboard: 'No Root' });
+    check('layout attaches the embedded thumbnail as an image block',
+      thumbLay.content.some((c) => c.type === 'image' && c.mimeType === 'image/png' && c.data === png1),
+      thumbLay.content.map((c) => c.type).join(','));
+    const bigThumb = path.join(thumbDir, 'big.twb');
+    const bigPng = png1.slice(0, -4) + 'A'.repeat(450000) + png1.slice(-4);
+    fs.writeFileSync(bigThumb, src.replace('</workbook>', `<thumbnails><thumbnail height="1" name="No Root" width="1">${bigPng}</thumbnail></thumbnails></workbook>`));
+    const bigLay = await call('get_dashboard_layout', { path: bigThumb, dashboard: 'No Root' });
+    check('an oversized thumbnail is left out and the JSON says so',
+      !bigLay.content.some((c) => c.type === 'image') && /left out/.test(jsonOf(bigLay).thumbnail), jsonOf(bigLay).thumbnail.slice(0, 60));
+  } finally {
+    fs.rmSync(thumbDir, { recursive: true, force: true });
+  }
+
+  const devFixture = path.join(fixtures, 'layout-devices.twb');
+  const devList = jsonOf(await call('list_dashboards', { path: devFixture }));
+  const devDash = devList.dashboards.find((d) => d.deviceLayouts.length > 0);
+  check('list_dashboards reports device layouts', !!devDash, JSON.stringify(devDash?.deviceLayouts));
+  if (devDash) {
+    const stackDev = devDash.deviceLayouts.find((v) => v.arrangement === 'stack');
+    if (stackDev) {
+      const st = jsonOf(await call('get_dashboard_layout', { path: devFixture, dashboard: devDash.name, device: stackDev.name }));
+      check('stack device layout returns the order and says positions are not stored',
+        Array.isArray(st.stack) && st.stack.length > 0 && /not stored/.test(st.positionsNote) && st.objects.every((o) => o.px === undefined));
+    }
+    const badDev = await call('get_dashboard_layout', { path: devFixture, dashboard: devDash.name, device: 'No Such Device' });
+    check('unknown device is an error that lists the valid names',
+      badDev.isError === true && devDash.deviceLayouts.every((v) => textOf(badDev).includes(v.name)), textOf(badDev).slice(0, 80));
+  }
+  const badDash = await call('get_dashboard_layout', { path: demoTwbx, dashboard: 'No Such Dashboard' });
+  check('unknown dashboard is an error that lists the valid names',
+    badDash.isError === true && textOf(badDash).includes(dashName), textOf(badDash).slice(0, 80));
+
+  const wsAll = jsonOf(await call('get_worksheet_spec', { path: demoTwbx }));
+  check('get_worksheet_spec summary has one row per worksheet',
+    wsAll.worksheets?.length === 12 && wsAll.worksheets.every((w) => w.name && w.mark && w.inferredChartType && w.confidence && Array.isArray(w.dashboards)),
+    wsAll.worksheets?.[0]?.inferredChartType);
+  const firstWs = wsAll.worksheets[0].name;
+  const wsOne = jsonOf(await call('get_worksheet_spec', { path: demoTwbx, worksheet: firstWs }));
+  check('get_worksheet_spec returns one sheet with an inferred type and its basis',
+    wsOne.worksheet?.name === firstWs && wsOne.worksheet.inferredChartType?.confidenceBasis?.length > 0 && wsOne.worksheet.rows !== undefined);
+  const wsDash = jsonOf(await call('get_worksheet_spec', { path: demoTwbx, dashboard: dashName }));
+  check('get_worksheet_spec for a dashboard returns its 12 sheets in reading order',
+    wsDash.worksheets?.length === 12 && wsDash.worksheets[0].name === dl.dashboards[0].worksheets[0]);
+  const badWs = await call('get_worksheet_spec', { path: demoTwbx, worksheet: 'No Such Sheet' });
+  check('unknown worksheet is an error that lists valid names', badWs.isError === true && textOf(badWs).includes(firstWs));
+
+  const briefSt = textOf(await call('get_migration_brief', { path: demoTwbx }));
+  check('get_migration_brief returns Markdown that starts with "# Migration brief"',
+    briefSt.startsWith('# Migration brief') && /## Checklist/.test(briefSt) && /## Starter code/.test(briefSt), `${briefSt.length} chars`);
+  const briefNone = textOf(await call('get_migration_brief', { path: demoTwbx, framework: 'none', platform: 'none' }));
+  check('framework none gives a brief with a checklist and no starter code',
+    briefNone.startsWith('# Migration brief') && /## Checklist/.test(briefNone) && !/## Starter code/.test(briefNone));
+  const briefBad = await call('get_migration_brief', { path: demoTwbx, framework: 'cobol' });
+  check('an unknown framework is rejected', briefBad.isError === true);
+  const briefBadDash = await call('get_migration_brief', { path: demoTwbx, dashboard: 'Nope' });
+  check('brief for an unknown dashboard is an error', briefBadDash.isError === true && textOf(briefBadDash).includes(dashName));
+
+  // A .twbx with no calculated fields: the calculation extractor rejects it, the brief must still work.
+  const noCalcDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-smoke-nocalc-'));
+  try {
+    const twbText = fs.readFileSync(path.join(fixtures, 'layout-noroot.twb'));
+    const noCalcTwbx = path.join(noCalcDir, 'nocalc.twbx');
+    fs.writeFileSync(noCalcTwbx, zipSync({ 'nocalc.twb': new Uint8Array(twbText) }));
+    const rejected = await call('analyze_workbook', { path: noCalcTwbx });
+    const noCalcBrief = await call('get_migration_brief', { path: noCalcTwbx });
+    check('workbook with no calculated fields still produces a brief',
+      rejected.isError === true && !noCalcBrief.isError && textOf(noCalcBrief).startsWith('# Migration brief'),
+      textOf(rejected).slice(0, 70));
+  } finally {
+    fs.rmSync(noCalcDir, { recursive: true, force: true });
+  }
+
+  // check_migration against a temporary folder.
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-smoke-'));
+  try {
+    const starter = briefSt.slice(briefSt.indexOf('## Starter code'));
+    const section = starter.slice(0, starter.indexOf('\n## ', 5) >= 0 ? starter.indexOf('\n## ', 5) : undefined);
+    const fileRe = /### `([^`\/\\]+)`\n\n```[a-z]*\n([\s\S]*?)\n```/g;
+    const written = [];
+    for (const m of section.matchAll(fileRe)) {
+      fs.writeFileSync(path.join(tmp, m[1]), m[2] + '\n');
+      written.push(m[1]);
+    }
+    check('starter code was cut out of the brief', written.includes('app.py'), written.join(', '));
+    const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-smoke-empty-'));
+    try {
+      const fresh = jsonOf(await call('check_migration', { path: demoTwbx, app_path: tmp }));
+      const slotFindings = fresh.findings.filter((f) => /^(sheet|filter|param)-/.test(f.id));
+      check('fresh starter code: every slot is todo',
+        slotFindings.length === 23 && slotFindings.every((f) => f.status === 'todo' && f.where.length > 0),
+        JSON.stringify(fresh.summary));
+      check('check_migration reports scanned files and skipped counts, no contents',
+        fresh.scanned?.includes('app.py') && typeof fresh.skipped === 'object' && fresh.skipped['file-type-not-read']?.count >= 1
+        && !JSON.stringify(fresh).includes('import streamlit'), JSON.stringify(fresh.skipped));
+
+      const appPy = path.join(tmp, 'app.py');
+      const lines = fs.readFileSync(appPy, 'utf8').split('\n');
+      const mi = lines.findIndex((l) => l.includes('TODO(tableau-lineage:sheet-'));
+      const doneSlot = /TODO\(tableau-lineage:([^)\s]+)\)/.exec(lines[mi])[1];
+      lines.splice(mi, 1);
+      fs.writeFileSync(appPy, lines.join('\n'));
+      const part = jsonOf(await call('check_migration', { path: demoTwbx, app_path: tmp }));
+      const doneF = part.findings.find((f) => f.id === doneSlot);
+      const others = part.findings.filter((f) => /^(sheet|filter|param)-/.test(f.id) && f.id !== doneSlot);
+      check('removing one marker makes that slot placed and the rest todo',
+        doneF?.status === 'placed' && others.every((f) => f.status === 'todo'), `${doneSlot}: ${doneF?.status}`);
+
+      fs.mkdirSync(path.join(tmp, 'node_modules'));
+      fs.writeFileSync(path.join(tmp, 'node_modules', 'x.js'), '// ' + doneSlot);
+      fs.symlinkSync(appPy, path.join(tmp, 'link.py'));
+      const skipRun = jsonOf(await call('check_migration', { path: demoTwbx, app_path: tmp }));
+      check('node_modules and symbolic links are skipped and reported',
+        skipRun.skipped['skipped-folder']?.examples?.includes('node_modules') && skipRun.skipped['symbolic-link']?.examples?.includes('link.py')
+        && !skipRun.scanned.includes('link.py'), JSON.stringify(skipRun.skipped));
+
+      const empty = jsonOf(await call('check_migration', { path: demoTwbx, app_path: emptyDir }));
+      const emptySlots = empty.findings.filter((f) => /^(sheet|filter|param)-/.test(f.id));
+      check('empty folder: every slot is missing',
+        emptySlots.length === 23 && emptySlots.every((f) => f.status === 'missing') && empty.filesScanned === 0, JSON.stringify(empty.summary));
+    } finally {
+      fs.rmSync(emptyDir, { recursive: true, force: true });
+    }
+    const noApp = await call('check_migration', { path: demoTwbx, app_path: path.join(tmp, 'does-not-exist') });
+    check('missing app_path is a clear error', noApp.isError === true && /not found/.test(textOf(noApp)), textOf(noApp).slice(0, 60));
+    const badChk = await call('check_migration', { path: demoTwbx, dashboard: 'Nope', app_path: tmp });
+    check('check_migration with an unknown dashboard is an error', badChk.isError === true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 
   const missing = await rpc('tools/call', { name: 'get_field', arguments: { path: demoTwbx, field: 'No Such Field Xyz' } });
   check('unknown field returns a clean error', missing.isError === true, textOf(missing).slice(0, 60));
