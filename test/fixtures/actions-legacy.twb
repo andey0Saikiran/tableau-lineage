@@ -1,0 +1,38 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<!-- Hand-written fixture. Action shapes found in older real workbooks: a
+     filter action that carries both a command and a tsl: link, a link-only
+     filter action, and an action element behind a feature-flag prefix. -->
+<workbook>
+  <datasources>
+    <datasource caption='Sales' name='csv.100'>
+      <column caption='Sales Country' datatype='string' name='[country]' role='dimension' type='nominal' />
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='Summary' />
+    <worksheet name='By Year' />
+    <worksheet name='By Quarter' />
+  </worksheets>
+  <actions>
+    <action caption='Country to year' name='[Action1]'>
+      <source datasource='csv.100' type='datasource' />
+      <link caption='Country to year' delimiter=',' escape='\' expression='tsl:By%20Year?%5Bcsv.100%5D.%5Bcountry%5D~s0=&lt;[country]~na&gt;' include-null='true' multi-select='true' url-escape='true' />
+      <command command='tsc:tsl-filter'>
+        <param name='target' value='By Year' />
+      </command>
+    </action>
+    <action caption='Country to quarter' name='[Action2]'>
+      <activation type='on-select' />
+      <source type='sheet' worksheet='Summary' />
+      <link caption='Country to quarter' expression='tsl:By%20Quarter?%5Bcsv.100%5D.%5Bcountry%5D~s0=&lt;[country]~na&gt;' />
+    </action>
+    <_.fcp.SomeFlag.true...action caption='Flagged highlight' name='[Action3]'>
+      <activation type='on-hover' />
+      <source type='sheet' worksheet='Summary' />
+      <command command='tsc:brush'>
+        <param name='field-captions' value='Sales Country' />
+        <param name='target' value='By Year' />
+      </command>
+    </_.fcp.SomeFlag.true...action>
+  </actions>
+</workbook>

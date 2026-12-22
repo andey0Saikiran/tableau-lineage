@@ -11,6 +11,7 @@ import {
   childElements,
   descendants,
   firstChild,
+  localName,
   parseFieldRef,
   parseRoot,
   resolveField,
@@ -107,6 +108,22 @@ function topLevelEquals(s: string): number {
   return -1;
 }
 
+/** Percent-decoding that never throws: a stray "%" in a sheet or field name is left as written. */
+function decodePercent(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+/** The sheet a "tsl:Target%20Sheet?..." link filters: the part between "tsl:" and "?". */
+function tslTarget(expression: string): string | null {
+  const q = expression.indexOf('?');
+  const name = decodePercent(expression.slice(4, q >= 0 ? q : expression.length)).trim();
+  return name ? clip(name) : null;
+}
+
 /** Captions of the fields a "tsl:" link expression filters on. */
 function tslFields(expression: string, index: FieldIndex): string[] {
   const q = expression.indexOf('?');
@@ -114,7 +131,8 @@ function tslFields(expression: string, index: FieldIndex): string[] {
   const out: string[] = [];
   for (const piece of body.split('&')) {
     const eq = topLevelEquals(piece);
-    const left = eq >= 0 ? piece.slice(0, eq) : piece;
+    // Real files percent-encode the left side: "%5Bds%5D.%5BRegion%5D~s0".
+    const left = decodePercent(eq >= 0 ? piece.slice(0, eq) : piece);
     if (splitBracketGroups(left).length === 0) continue;
     const caption = resolveField(parseFieldRef(left.trim()), index).field;
     if (caption && !out.includes(caption)) out.push(caption);
@@ -157,8 +175,7 @@ function blankAction(name: string, caption: string): WorkbookAction {
 }
 
 /** Set the target fields for a filter or highlight action from its "target" and "exclude" params. */
-function applyTarget(a: WorkbookAction, layout: WorkbookLayout | undefined): void {
-  const target = a.params['target'];
+function applyTarget(a: WorkbookAction, layout: WorkbookLayout | undefined, target: string | null | undefined): void {
   if (!target) return;
   const dash = layout?.dashboards.find((d) => d.name === target) ?? null;
   if (!dash) {
@@ -193,24 +210,28 @@ function readAction(el: Element, tag: string, index: FieldIndex, layout: Workboo
   if (tag === 'action') {
     const link = firstChild(el, 'link');
     const command = firstChild(el, 'command');
-    if (link) {
-      const expression = attr(link, 'expression') ?? '';
+    const cmd = command ? attr(command, 'command') : null;
+    const expression = link ? attr(link, 'expression') ?? '' : '';
+    a.command = cmd;
+    if (cmd === 'tsc:tsl-filter' || cmd === 'tsc:brush') {
+      // The command decides. Older files also carry a tsl: link beside it, and
+      // that link is then the only place the fields are listed.
+      a.kind = cmd === 'tsc:tsl-filter' ? 'filter' : 'highlight';
+      applyTarget(a, layout, p['target']);
+      if (p['field-captions']) a.fields = splitCommas(p['field-captions']);
+      else if (expression.startsWith('tsl:')) a.fields = tslFields(expression, index);
+      a.onClear = p['on-empty'] ?? null;
+    } else if (link) {
       if (expression.startsWith('tsl:')) {
         a.kind = 'filter';
         a.fields = tslFields(expression, index);
+        applyTarget(a, layout, p['target'] ?? tslTarget(expression));
       } else {
         a.kind = 'url';
         a.url = clip(expression);
       }
     } else if (command) {
-      const cmd = attr(command, 'command');
-      a.command = cmd;
-      a.kind = cmd === 'tsc:tsl-filter' ? 'filter' : cmd === 'tsc:brush' ? 'highlight' : 'unknown';
-      if (a.kind === 'filter' || a.kind === 'highlight') {
-        applyTarget(a, layout);
-        if (p['field-captions']) a.fields = splitCommas(p['field-captions']);
-        a.onClear = p['on-empty'] ?? null;
-      }
+      a.kind = 'unknown';
     }
   } else if (tag === 'nav-action') {
     a.kind = 'go-to-sheet';
@@ -245,7 +266,8 @@ function readActions(root: Element, layout: WorkbookLayout | undefined): ReadAct
   const index = buildFieldIndex(root);
   for (const block of childElements(root, 'actions')) {
     for (const el of childElements(block)) {
-      const tag = el.nodeName;
+      // An action element can sit behind a feature-flag prefix like any other.
+      const tag = localName(el);
       if (!ACTION_TAGS.has(tag)) continue;
       if (attr(el, 'enabled') === 'false') {
         out.disabled++;

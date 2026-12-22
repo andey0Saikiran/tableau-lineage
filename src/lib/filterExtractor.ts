@@ -7,7 +7,7 @@
 // shows it), so results are deduplicated by (datasource, field, kind) with the
 // worksheet list aggregated.
 
-import { TableauExtractionError, readTwbXml, isTopLevelDatasource } from './extractor';
+import { TableauExtractionError, readTwbXml, isTopLevelDatasource, parseXmlDocument } from './extractor';
 
 export type FilterKind = 'categorical' | 'quantitative' | 'relative-date' | string;
 
@@ -125,7 +125,7 @@ function filterLocation(el: Element): string | null {
 }
 
 function parseRoot(xmlString: string): Element {
-  const doc = new DOMParser().parseFromString(xmlString, 'application/xml');
+  const doc = parseXmlDocument(xmlString);
   if (doc.getElementsByTagName('parsererror').length > 0) {
     throw new TableauExtractionError('Could not parse the workbook XML (.twb).');
   }

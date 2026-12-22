@@ -4,17 +4,10 @@
 // children or firstElementChild. And three extractors need the same rules for
 // turning a Tableau field reference into the caption a person would recognise.
 
-import { TableauExtractionError, isTopLevelDatasource } from './extractor';
+import { TableauExtractionError, isTopLevelDatasource, parseXmlDocument } from './extractor';
 
 export function parseRoot(xmlString: string): Element {
-  let doc: Document;
-  try {
-    doc = new DOMParser().parseFromString(xmlString, 'application/xml');
-  } catch {
-    // A browser reports broken XML with a <parsererror> element. The parser
-    // used in Node throws its own error instead. Callers get one error type.
-    throw new TableauExtractionError('Could not parse the workbook XML (.twb).');
-  }
+  const doc = parseXmlDocument(xmlString);
   if (doc.getElementsByTagName('parsererror').length > 0) {
     throw new TableauExtractionError('Could not parse the workbook XML (.twb).');
   }
@@ -147,6 +140,8 @@ export interface ColumnMeta {
   isCalculation: boolean;
   /** True for a column of the Parameters data source. */
   isParameter: boolean;
+  /** True for a set or a group: Tableau stores those as <group>, not <column>. */
+  isGroup: boolean;
 }
 
 export interface DatasourceMeta {
@@ -166,6 +161,12 @@ export interface FieldIndex {
    * stubs inside each worksheet's dependencies and not on the data source.
    */
   global: Map<string, ColumnMeta>;
+  /**
+   * Logical tables of the newer data model: object id to caption. Tableau
+   * generates a row-count field per table ("Orders (Count)") and refers to it
+   * by the table's id, which ends in a 32-character code nobody would recognise.
+   */
+  tables: Map<string, string>;
 }
 
 export const PARAMETERS_DATASOURCE = 'Parameters';
@@ -187,6 +188,7 @@ function columnMeta(col: Element, isParameter: boolean): ColumnMeta | null {
     datatype: attr(col, 'datatype'),
     isCalculation: childElements(col, 'calculation').length > 0,
     isParameter,
+    isGroup: false,
   };
 }
 
@@ -223,6 +225,24 @@ export function buildFieldIndex(root: Element): FieldIndex {
       if (!known) columns.set(meta.name, meta);
       else fillGaps(known, meta);
     }
+    // Sets and groups are <group> elements. A reference to one resolves like a
+    // field, but there is no <column> to describe it.
+    for (const g of childElements(ds, 'group')) {
+      const rawName = attr(g, 'name');
+      if (!rawName) continue;
+      const gname = stripBrackets(rawName);
+      if (columns.has(gname)) continue;
+      columns.set(gname, {
+        name: gname,
+        caption: attr(g, 'caption'),
+        role: null,
+        type: null,
+        datatype: null,
+        isCalculation: false,
+        isParameter: false,
+        isGroup: true,
+      });
+    }
     datasources.set(name, { name, label: attr(ds, 'caption') || name, columns });
   }
 
@@ -232,7 +252,16 @@ export function buildFieldIndex(root: Element): FieldIndex {
     if (!meta || !meta.caption) continue;
     if (!global.has(meta.name)) global.set(meta.name, meta);
   }
-  return { datasources, global };
+
+  const tables = new Map<string, string>();
+  for (const graph of descendants(root, 'object-graph')) {
+    for (const obj of descendants(graph, 'object')) {
+      const id = attr(obj, 'id');
+      const caption = attr(obj, 'caption');
+      if (id && caption && !tables.has(id)) tables.set(id, caption);
+    }
+  }
+  return { datasources, global, tables };
 }
 
 /**
@@ -279,6 +308,8 @@ export interface ParsedFieldRef {
   prefix: string | null;
   /** Instance suffix ("nk", "ok", "qk"); null for a plain column. */
   suffix: string | null;
+  /** True for the row count Tableau generates per logical table ("Orders (Count)"); `column` is then the table's id. */
+  tableCount: boolean;
 }
 
 // An instance token looks like "sum:Sales:qk": a lower-case derivation, the
@@ -287,13 +318,21 @@ export interface ParsedFieldRef {
 // index ("...:qk:1"); it is dropped.
 const INSTANCE_TOKEN = /^([a-z][a-z0-9-]*):(.+):([a-z]{2})(?::\d+)?$/;
 
+/** Tableau puts this marker in front of a logical table's id, e.g. in the generated "Orders (Count)" field. */
+const TABLE_OBJECT = '__tableau_internal_object_id__';
+
 export function parseFieldRef(raw: string): ParsedFieldRef {
   const groups = splitBracketGroups(raw);
   const token = groups.length ? groups[groups.length - 1] : raw.trim();
-  const datasource = groups.length >= 2 ? groups[groups.length - 2] : null;
+  // "[datasource].[__tableau_internal_object_id__].[cnt:Orders_1A2B...:qk]":
+  // the marker is not a data source, the group before it is.
+  let before = groups.length - 2;
+  const tableCount = before >= 0 && groups[before] === TABLE_OBJECT;
+  if (tableCount) before--;
+  const datasource = before >= 0 ? groups[before] : null;
   const m = INSTANCE_TOKEN.exec(token);
-  if (m) return { raw, datasource, token, column: m[2], prefix: m[1], suffix: m[3] };
-  return { raw, datasource, token, column: token, prefix: null, suffix: null };
+  if (m) return { raw, datasource, token, column: m[2], prefix: m[1], suffix: m[3], tableCount };
+  return { raw, datasource, token, column: token, prefix: null, suffix: null, tableCount };
 }
 
 export interface ResolvedField {
@@ -302,6 +341,8 @@ export interface ResolvedField {
   /** Caption of the data source, when the reference names one that exists. */
   datasourceLabel: string | null;
   meta: ColumnMeta | null;
+  /** True when the reference is the generated row count of a logical table; `field` is then the table's caption. */
+  tableCount: boolean;
 }
 
 const PSEUDO_FIELDS: Record<string, string> = {
@@ -322,7 +363,13 @@ export function pseudoFieldLabel(column: string): string | null {
 export function resolveField(parsed: ParsedFieldRef, index: FieldIndex): ResolvedField {
   const ds = parsed.datasource ? index.datasources.get(parsed.datasource) ?? null : null;
   const pseudo = pseudoFieldLabel(parsed.column);
-  if (pseudo) return { field: pseudo, datasourceLabel: ds?.label ?? null, meta: null };
+  if (pseudo) return { field: pseudo, datasourceLabel: ds?.label ?? null, meta: null, tableCount: false };
+
+  if (parsed.tableCount) {
+    // Fall back to the id without its trailing 32-character code.
+    const caption = index.tables.get(parsed.column) ?? parsed.column.replace(/_[0-9A-Fa-f]{32}$/, '');
+    return { field: caption, datasourceLabel: ds?.label ?? null, meta: null, tableCount: true };
+  }
 
   // A table-calculation instance can nest a second derivation in front of the
   // column ("pcto:sum:Sales:qk" parses to column "sum:Sales"). Try the column
@@ -340,9 +387,9 @@ export function resolveField(parsed: ParsedFieldRef, index: FieldIndex): Resolve
       }
     }
     if (!meta) meta = index.global.get(name) ?? null;
-    if (meta) return { field: meta.caption || meta.name, datasourceLabel: ds?.label ?? null, meta };
+    if (meta) return { field: meta.caption || meta.name, datasourceLabel: ds?.label ?? null, meta, tableCount: false };
   }
-  return { field: parsed.column, datasourceLabel: ds?.label ?? null, meta: null };
+  return { field: parsed.column, datasourceLabel: ds?.label ?? null, meta: null, tableCount: false };
 }
 
 // ── Column instances ─────────────────────────────────────────────────────────
@@ -368,6 +415,11 @@ export interface ColumnInstance {
  * token. This is the authoritative link from "[sum:Sales:qk]" to the column and
  * the aggregation; parseFieldRef is the fallback when an instance is missing.
  */
+function lastGroup(ref: string): string {
+  const groups = splitBracketGroups(ref);
+  return groups.length ? groups[groups.length - 1] : stripBrackets(ref);
+}
+
 export function buildInstanceIndex(scope: Element): Map<string, Map<string, ColumnInstance>> {
   const out = new Map<string, Map<string, ColumnInstance>>();
   for (const block of descendants(scope, 'datasource-dependencies')) {
@@ -381,11 +433,13 @@ export function buildInstanceIndex(scope: Element): Map<string, Map<string, Colu
       const name = attr(ci, 'name');
       const column = attr(ci, 'column');
       if (!name || !column) continue;
-      const token = stripBrackets(name);
+      // A table row count is written with two groups,
+      // "[__tableau_internal_object_id__].[cnt:Orders_1A2B...:qk]". The last one is the token.
+      const token = lastGroup(name);
       if (map.has(token)) continue;
       map.set(token, {
         token,
-        column: stripBrackets(column),
+        column: lastGroup(column),
         derivation: attr(ci, 'derivation'),
         type: attr(ci, 'type'),
         pivot: attr(ci, 'pivot'),

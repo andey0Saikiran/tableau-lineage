@@ -496,7 +496,7 @@ function computeStats(s: ExtractState): LineageStats {
  * tested in Node (with an injected DOMParser) without a real ZIP.
  */
 export function extractFromXml(xmlString: string, fileLabel = 'Tableau Workbook'): ExtractResult {
-  const doc = new DOMParser().parseFromString(xmlString, 'application/xml');
+  const doc = parseXmlDocument(xmlString);
   const parserError = doc.getElementsByTagName('parsererror');
   if (parserError.length > 0) {
     throw new TableauExtractionError('Could not parse the workbook XML (.twb).');
@@ -561,6 +561,33 @@ export function readTwbXml(buffer: ArrayBuffer): string {
     throw new TableauExtractionError('No .twb workbook was found inside the .twbx archive.');
   }
   return strFromU8(entries[twbName]);
+}
+
+/**
+ * Workbook text that a strict XML parser will accept. A byte-order mark or a
+ * blank line before the XML declaration is harmless in a .twb but fatal to the
+ * parser used in Node, and people sometimes paste a note above the declaration
+ * when they share a workbook. Whatever comes before the first tag cannot hold
+ * markup, so it is dropped. A long run of text with no tag is left alone: that
+ * is not a workbook, and the parser should say so.
+ */
+export function cleanXmlText(xml: string): string {
+  const firstTag = xml.indexOf('<');
+  if (firstTag <= 0 || firstTag > 4096) return xml;
+  return xml.slice(firstTag);
+}
+
+/**
+ * Parse workbook text. A browser reports broken XML with a <parsererror>
+ * element, which every caller checks for. The parser used in Node throws its
+ * own error instead, so that is turned into the one error callers expect.
+ */
+export function parseXmlDocument(xml: string): Document {
+  try {
+    return new DOMParser().parseFromString(cleanXmlText(xml), 'application/xml');
+  } catch {
+    throw new TableauExtractionError('Could not parse the workbook XML (.twb).');
+  }
 }
 
 /**

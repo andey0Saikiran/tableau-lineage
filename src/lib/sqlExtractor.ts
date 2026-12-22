@@ -4,7 +4,7 @@
 // Honest scope note: a workbook only STORES SQL the author wrote. The queries
 // Tableau generates at runtime for live connections are not in the file.
 
-import { TableauExtractionError, readTwbXml, isTopLevelDatasource } from './extractor';
+import { TableauExtractionError, readTwbXml, isTopLevelDatasource, parseXmlDocument } from './extractor';
 
 export interface SqlConnection {
   class: string;
@@ -71,7 +71,7 @@ export function extractSqlFromXml(
   xmlString: string,
   fileLabel = 'Tableau Workbook',
 ): SqlExtractResult {
-  const doc = new DOMParser().parseFromString(xmlString, 'application/xml');
+  const doc = parseXmlDocument(xmlString);
   if (doc.getElementsByTagName('parsererror').length > 0) {
     throw new TableauExtractionError('Could not parse the workbook XML (.twb).');
   }

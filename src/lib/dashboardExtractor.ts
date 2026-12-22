@@ -10,7 +10,7 @@
 // extractor reports what it finds and the UI simply omits what is absent
 // rather than implying a workbook is fresh when the file does not say so.
 
-import { TableauExtractionError, readTwbXml, isTopLevelDatasource } from './extractor';
+import { TableauExtractionError, readTwbXml, isTopLevelDatasource, parseXmlDocument } from './extractor';
 
 export interface DashboardInfo {
   name: string;
@@ -63,7 +63,7 @@ export interface ProvenanceExtractResult {
 }
 
 function parseRoot(xmlString: string): Element {
-  const doc = new DOMParser().parseFromString(xmlString, 'application/xml');
+  const doc = parseXmlDocument(xmlString);
   if (doc.getElementsByTagName('parsererror').length > 0) {
     throw new TableauExtractionError('Could not parse the workbook XML (.twb).');
   }

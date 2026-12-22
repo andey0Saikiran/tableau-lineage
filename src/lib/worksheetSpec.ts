@@ -146,8 +146,9 @@ function makeRef(raw: string, ctx: RefContext): FieldRef {
   let source: FieldRef['source'];
   if (parsed.column === ':Measure Names') source = 'measure-names';
   else if (parsed.column === 'Multiple Values') source = 'measure-values';
-  else if (column.endsWith('(generated)') || column === 'Number of Records') source = 'generated';
+  else if (resolved.tableCount || column.endsWith('(generated)') || column === 'Number of Records') source = 'generated';
   else if (parsed.datasource === 'Parameters' || meta?.isParameter) source = 'parameter';
+  else if (meta?.isGroup) source = 'set-or-group';
   else if (meta?.isCalculation || (!meta && stub?.isCalculation)) source = 'calculation';
   else if (meta || stub) source = 'field';
   else source = 'unknown';
@@ -630,6 +631,12 @@ function readWorksheet(
     notes.push(
       `Uses a table calculation on ${label}. Its result depends on how the view is laid out (addressing and partitioning), which this spec does not reproduce.`,
     );
+  }
+
+  for (const f of everyField) {
+    if (!f.raw.includes('[__tableau_internal_object_id__]')) continue;
+    const note = `${fieldLabel(f)} is the row count Tableau generates for the table ${f.field}.`;
+    if (!notes.includes(note)) notes.push(note);
   }
 
   let measureValues: string[] = [];

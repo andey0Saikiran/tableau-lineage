@@ -1,0 +1,56 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<!-- Hand-written fixture. Two things real workbooks do that have no <column>:
+     the row count Tableau generates per logical table, and a set. -->
+<workbook xmlns:user='http://www.tableausoftware.com/xml/user'>
+  <datasources>
+    <datasource caption='Recipes' name='federated.r1'>
+      <connection class='federated'>
+        <relation name='recipes.csv' table='[recipes#csv]' type='table'>
+          <columns>
+            <column datatype='string' name='cuisine' ordinal='0' />
+          </columns>
+        </relation>
+      </connection>
+      <column caption='Cuisine' datatype='string' name='[cuisine]' role='dimension' type='nominal' />
+      <group caption='Top Cuisines' name='[Top Cuisines Set]' name-style='unqualified' user:ui-builder='filter-group'>
+        <groupfilter function='member' level='[cuisine]' member='&quot;Thai&quot;' />
+      </group>
+      <_.fcp.ObjectModelEncapsulateLegacy.true...object-graph>
+        <objects>
+          <object caption='recipes.csv' id='recipes.csv_0123456789ABCDEF0123456789ABCDEF'>
+            <properties context=''>
+              <relation name='recipes.csv' table='[recipes#csv]' type='table' />
+            </properties>
+          </object>
+        </objects>
+      </_.fcp.ObjectModelEncapsulateLegacy.true...object-graph>
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='Recipes per Cuisine'>
+      <table>
+        <view>
+          <datasources>
+            <datasource caption='Recipes' name='federated.r1' />
+          </datasources>
+          <datasource-dependencies datasource='federated.r1'>
+            <column caption='Cuisine' datatype='string' name='[cuisine]' role='dimension' type='nominal' />
+            <column-instance column='[cuisine]' derivation='None' name='[none:cuisine:nk]' pivot='key' type='nominal' />
+            <column-instance column='[Top Cuisines Set]' derivation='InOut' name='[io:Top Cuisines Set:nk]' pivot='key' type='nominal' />
+            <column-instance column='[__tableau_internal_object_id__].[recipes.csv_0123456789ABCDEF0123456789ABCDEF]' derivation='Count' name='[__tableau_internal_object_id__].[cnt:recipes.csv_0123456789ABCDEF0123456789ABCDEF:qk]' pivot='key' type='quantitative' />
+          </datasource-dependencies>
+        </view>
+        <panes>
+          <pane>
+            <mark class='Bar' />
+            <encodings>
+              <color column='[federated.r1].[io:Top Cuisines Set:nk]' />
+            </encodings>
+          </pane>
+        </panes>
+        <rows>[federated.r1].[none:cuisine:nk]</rows>
+        <cols>[federated.r1].[__tableau_internal_object_id__].[cnt:recipes.csv_0123456789ABCDEF0123456789ABCDEF:qk]</cols>
+      </table>
+    </worksheet>
+  </worksheets>
+</workbook>

@@ -1,0 +1,66 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<!-- Hand-written fixture. Device layouts as real workbooks store them: an
+     automatic phone layout is one vertical stack whose zones keep their
+     desktop boxes, and a layout the author arranged has boxes of its own. -->
+<workbook>
+  <worksheets>
+    <worksheet name='Region Map' />
+    <worksheet name='City Detail' />
+    <worksheet name='Trend' />
+  </worksheets>
+  <dashboards>
+    <dashboard name='Auto Phone'>
+      <size maxheight='800' maxwidth='1000' minheight='800' minwidth='1000' />
+      <zones>
+        <zone h='100000' id='4' type-v2='layout-basic' w='100000' x='0' y='0'>
+          <zone h='98000' id='3' name='Region Map' w='98400' x='800' y='1000' />
+        </zone>
+        <zone h='33250' id='10' name='City Detail' w='33300' x='80200' y='66750' />
+        <zone h='10000' hidden-by-user='true' id='11' name='Trend' w='20000' x='0' y='0' />
+      </zones>
+      <devicelayouts>
+        <devicelayout auto-generated='true' name='Phone'>
+          <size maxheight='700' minheight='700' sizing-mode='vscroll' />
+          <zones>
+            <zone h='100000' id='12' type-v2='layout-basic' w='100000' x='0' y='0'>
+              <zone h='98000' id='13' param='vert' type-v2='layout-flow' w='98400' x='800' y='1000'>
+                <zone fixed-size='280' h='98000' id='3' is-fixed='true' name='Region Map' w='98400' x='800' y='1000' />
+                <zone h='33250' id='10' name='City Detail' w='33300' x='80200' y='66750' />
+                <zone h='10000' hidden-by-user='true' id='11' name='Trend' w='20000' x='0' y='0' />
+              </zone>
+            </zone>
+          </zones>
+        </devicelayout>
+      </devicelayouts>
+    </dashboard>
+    <dashboard name='Arranged'>
+      <size maxheight='800' maxwidth='1000' minheight='800' minwidth='1000' />
+      <zones>
+        <zone h='100000' id='4' type-v2='layout-basic' w='100000' x='0' y='0'>
+          <zone h='100000' id='3' name='Region Map' w='50000' x='0' y='0' />
+          <zone h='100000' id='5' name='Trend' w='50000' x='50000' y='0' />
+        </zone>
+      </zones>
+      <devicelayouts>
+        <devicelayout name='Phone'>
+          <size maxheight='1200' minheight='1200' sizing-mode='vscroll' />
+          <zones>
+            <zone h='100000' id='20' type-v2='layout-basic' w='100000' x='0' y='0'>
+              <zone h='60000' id='3' name='Region Map' w='100000' x='0' y='0' />
+              <zone h='40000' id='5' name='Trend' w='100000' x='0' y='60000' />
+            </zone>
+          </zones>
+        </devicelayout>
+        <devicelayout name='Tablet'>
+          <size maxheight='800' minheight='800' sizing-mode='vscroll' />
+          <zones>
+            <zone h='100000' id='21' type-v2='layout-basic' w='100000' x='0' y='0'>
+              <zone h='100000' id='3' name='Region Map' w='50000' x='0' y='0' />
+              <zone h='100000' id='5' name='Trend' w='50000' x='50000' y='0' />
+            </zone>
+          </zones>
+        </devicelayout>
+      </devicelayouts>
+    </dashboard>
+  </dashboards>
+</workbook>
