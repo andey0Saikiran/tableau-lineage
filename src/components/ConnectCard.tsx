@@ -2,6 +2,7 @@ import { Star, MessageSquare } from 'lucide-react';
 import { Linkedin } from './BrandIcons';
 import { CREATOR, REPO_URL } from '../lib/site';
 import type { AuditResult } from '../lib/audit';
+import { deadWording } from '../lib/deadWording';
 
 /**
  * The one place the tool asks for anything back.
@@ -29,16 +30,8 @@ export function headline(audit: AuditResult | null, failedSections: string[] = [
     `${count} ${count === 1 ? one : many}`;
 
   if (audit.dead.length > 0) {
-    // The dead list mixes calculations, columns and parameters, and grades each
-    // by confidence. Name what is actually in it, and hedge unless every entry
-    // is a definite "unused": the rows below say "Likely unused" otherwise.
-    const params = audit.dead.filter((d) => d.kind === 'parameter').length;
-    const noun =
-      params === 0 ? ['field', 'fields']
-        : params === audit.dead.length ? ['parameter', 'parameters']
-          : ['field or parameter', 'fields and parameters'];
-    const certainty =
-      !incomplete && audit.dead.every((d) => d.confidence === 'unused') ? 'unused' : 'likely unused';
+    // Same wording as the audit panel's summary directly below.
+    const { certainty, noun } = deadWording(audit.dead, incomplete);
     return `Found ${n(audit.dead.length, `${certainty} ${noun[0]}`, `${certainty} ${noun[1]}`)} in this workbook.`;
   }
   if (audit.duplicates.length > 0) {

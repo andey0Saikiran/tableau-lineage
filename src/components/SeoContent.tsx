@@ -81,12 +81,11 @@ export function SeoContent() {
         </h2>
         <p className="mt-3 max-w-2xl text-pretty text-[15px] leading-relaxed text-muted">
           Inheriting a Tableau dashboard usually means an afternoon of double-clicking fields to work out
-          where a number comes from, and no way at all to tell what in it is dead. This tool audits and
-          reads the calculated-field dependencies, unused fields, filters, dashboards, stored SQL and
-          metadata inside any{' '}
-          <code className="rounded bg-slate-100 px-1.5 py-0.5 text-sm text-ink">.twbx</code> and lays them
-          out as an interactive lineage graph and a searchable data dictionary, all in your browser, with
-          nothing uploaded.
+          where a number comes from, and no way at all to tell what in it is dead. This tool audits any{' '}
+          <code className="rounded bg-slate-100 px-1.5 py-0.5 text-sm text-ink">.twbx</code> for unused
+          fields, duplicate calculations and performance problems, draws its calculated-field dependencies
+          as an interactive lineage graph with a searchable data dictionary, and lists its filters,
+          dashboards, data sources and stored SQL. All of it runs in your browser, with nothing uploaded.
         </p>
         <p className="mt-3 max-w-2xl text-pretty text-[15px] leading-relaxed text-muted">
           It helps when you inherit a workbook you did not build, audit a calculation before changing it,

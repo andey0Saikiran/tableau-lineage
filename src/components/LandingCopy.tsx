@@ -18,8 +18,8 @@ export function LandingCopy() {
       <p className="mt-4 max-w-lg text-pretty text-[15px] leading-relaxed text-muted">
         Find unused fields, duplicate calculations, and performance problems inside any{' '}
         <code className="rounded bg-slate-100 px-1.5 py-0.5 text-sm text-ink">.twbx</code>, alongside
-        a full lineage graph of every calculated field, parameter, filter, and dashboard. Nothing is
-        uploaded.
+        a lineage graph of every calculated field, the fields and parameters it depends on, and the
+        worksheets that use it. Nothing is uploaded.
       </p>
 
       <HeroGraph className="mt-6 max-w-xs animate-fade-in" />

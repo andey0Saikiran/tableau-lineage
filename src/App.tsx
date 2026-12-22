@@ -241,7 +241,12 @@ export default function App() {
             <ConnectCard audit={audit} failedSections={partialSections} />
 
             <Suspense fallback={null}>
-              <AuditPanel audit={audit} toast={showToast} />
+              <AuditPanel
+                audit={audit}
+                toast={showToast}
+                failedSections={partialSections}
+                workbookHasParameters={result.parameters.length > 0}
+              />
               <StructurePanel dashboards={dashboards} provenance={provenance} />
               <FiltersPanel filters={filters} />
               <SqlPanel sql={sql} toast={showToast} />

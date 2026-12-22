@@ -1,10 +1,15 @@
 import { useState } from 'react';
 import { AlertTriangle, ChevronDown, Copy, Info, Trash2, Copy as CopyIcon, Gauge } from 'lucide-react';
 import type { AuditResult, DeadConfidence, LintSeverity } from '../lib/audit';
+import { deadWording } from '../lib/deadWording';
 
 interface Props {
   audit: AuditResult | null;
   toast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
+  /** Sections of the analysis that failed to parse (useWorkbook's partialSections). */
+  failedSections?: string[];
+  /** Whether the workbook defines any parameters: they count toward dead_weight_pct. */
+  workbookHasParameters?: boolean;
 }
 
 const CONFIDENCE_LABEL: Record<DeadConfidence, string> = {
@@ -55,11 +60,16 @@ function Expandable<T>({
   );
 }
 
-export function AuditPanel({ audit, toast }: Props) {
+export function AuditPanel({ audit, toast, failedSections = [], workbookHasParameters }: Props) {
   if (!audit) return null;
   const { dead, duplicates, lint } = audit;
   const hasFindings = dead.length > 0 || duplicates.length > 0 || lint.length > 0;
   if (!hasFindings && !audit.limited) return null;
+
+  // Same wording as the connect card directly above, so the two never disagree.
+  const { certainty, noun, hasParameters } = deadWording(dead, failedSections.length > 0);
+  // dead_weight_pct divides by every column plus every parameter in the workbook.
+  const pctOf = (workbookHasParameters ?? hasParameters) ? 'fields and parameters' : 'fields';
 
   const copyDeadList = () => {
     const text = dead
@@ -82,8 +92,10 @@ export function AuditPanel({ audit, toast }: Props) {
         </span>
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-bold text-ink">Workbook audit</span>
-          <span className="block truncate text-xs text-muted">
-            {dead.length > 0 && `${dead.length} unused (${audit.dead_weight_pct}% of fields)`}
+          {/* Wraps rather than truncates: on a phone the hedged dead-weight
+              count alone fills the line and would hide the other counts. */}
+          <span className="block text-xs text-muted">
+            {dead.length > 0 && `${dead.length} ${certainty} (${audit.dead_weight_pct}% of ${pctOf})`}
             {dead.length > 0 && (duplicates.length > 0 || lint.length > 0) && ' · '}
             {duplicates.length > 0 && `${duplicates.length} duplicate group${duplicates.length === 1 ? '' : 's'}`}
             {duplicates.length > 0 && lint.length > 0 && ' · '}
@@ -107,7 +119,7 @@ export function AuditPanel({ audit, toast }: Props) {
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-muted">
-                <Trash2 className="h-3.5 w-3.5" /> Unused fields
+                <Trash2 className="h-3.5 w-3.5" /> Unused {noun[1]}
               </h3>
               <button
                 type="button"
@@ -118,8 +130,10 @@ export function AuditPanel({ audit, toast }: Props) {
               </button>
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-muted">
-              Nothing in the workbook references these. Review before deleting: this reads the
-              workbook file only, so anything driven from outside it cannot be seen.
+              Nothing that is itself in use references these. Review before deleting: this reads
+              the workbook file only, so anything driven from outside it cannot be seen.
+              {hasParameters &&
+                ' Parameters can also be wired to dashboard actions, which this check does not read.'}
             </p>
             <div className="mt-2.5 divide-y divide-border/60">
               <Expandable
