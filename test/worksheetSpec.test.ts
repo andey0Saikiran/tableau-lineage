@@ -1,0 +1,390 @@
+import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  extractWorksheetSpecsFromTwbx,
+  extractWorksheetSpecsFromXml,
+  fieldLabel,
+  guessChart,
+} from '../src/lib/worksheetSpec';
+import type { FieldRef, WorksheetSpec } from '../src/lib/layoutTypes';
+
+const FIXTURES = path.join(__dirname, 'fixtures');
+const DEMO = path.join(__dirname, '..', 'public', 'demo.twbx');
+
+function xml(name: string): WorksheetSpec[] {
+  return extractWorksheetSpecsFromXml(fs.readFileSync(path.join(FIXTURES, name), 'utf8'), name);
+}
+function toBuffer(file: string): ArrayBuffer {
+  const b = fs.readFileSync(file);
+  return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+}
+function sheet(all: WorksheetSpec[], name: string): WorksheetSpec {
+  const s = all.find((x) => x.name === name);
+  if (!s) throw new Error(`fixture has no sheet called ${name}`);
+  return s;
+}
+function ref(over: Partial<FieldRef>): FieldRef {
+  return {
+    raw: '[d].[x]',
+    field: 'X',
+    datasource: null,
+    derivation: null,
+    pill: null,
+    role: null,
+    dataType: null,
+    source: 'field',
+    tableCalc: false,
+    ...over,
+  };
+}
+
+const charts = xml('spec-charts.twb');
+const fields = xml('spec-fields.twb');
+const sheets = xml('spec-sheets.twb');
+
+describe('fieldLabel', () => {
+  it('wraps an aggregation or date part around the caption', () => {
+    expect(fieldLabel(ref({ field: 'Sales', derivation: 'Sum' }))).toBe('SUM(Sales)');
+    expect(fieldLabel(ref({ field: 'Order Date', derivation: 'Year' }))).toBe('YEAR(Order Date)');
+  });
+  it('leaves plain dimensions and calculations as the bare name', () => {
+    expect(fieldLabel(ref({ field: 'Region', derivation: 'None' }))).toBe('Region');
+    expect(fieldLabel(ref({ field: 'Net Margin', derivation: 'User' }))).toBe('Net Margin');
+    expect(fieldLabel(ref({ field: 'Region', derivation: null }))).toBe('Region');
+  });
+});
+
+describe('marks and chart guesses', () => {
+  it('reads an explicit bar mark, its shelves and its colour field', () => {
+    const s = sheet(charts, 'Sales by Region');
+    expect(s.mark).toBe('Bar');
+    expect(s.rows.fields[0]).toMatchObject({ field: 'Sales', derivation: 'Sum', pill: 'continuous', role: 'measure', source: 'field' });
+    expect(s.cols.fields[0]).toMatchObject({ field: 'Region', derivation: 'None', pill: 'discrete', role: 'dimension' });
+    expect(s.panes[0].encodings).toHaveLength(1);
+    expect(s.chartGuess.type).toBe('bar chart');
+    expect(s.chartGuess.reason).not.toMatch(/Inferred/);
+    expect(s.notes).toEqual([]);
+  });
+
+  it('infers a single number when an Automatic sheet has no shelves and a text field', () => {
+    const s = sheet(charts, 'KPI Auto');
+    expect(s.mark).toBe('Automatic');
+    expect(s.chartGuess.type).toBe('single number (KPI)');
+    expect(s.chartGuess.reason.endsWith('Inferred, not stored in the file.')).toBe(true);
+    expect(s.notes).toContain('The mark type is Automatic, so the chart type shown here is inferred.');
+  });
+
+  it('calls an Automatic sheet with nothing on it plain text', () => {
+    expect(sheet(charts, 'Blank Auto').chartGuess.type).toBe('text');
+  });
+
+  it('infers a text table when no shelf holds a measure', () => {
+    expect(sheet(charts, 'Table Auto').chartGuess.type).toBe('text table');
+  });
+
+  it('infers a scatter plot when both shelves hold a measure', () => {
+    expect(sheet(charts, 'Scatter Auto').chartGuess.type).toBe('scatter plot');
+  });
+
+  it('infers a line chart for a measure against a date', () => {
+    const s = sheet(charts, 'Line Auto');
+    expect(s.cols.fields[0].derivation).toBe('Month-Trunc');
+    expect(s.chartGuess.type).toBe('line chart');
+  });
+
+  it('infers a bar chart for a measure against a plain dimension', () => {
+    expect(sheet(charts, 'Bar Auto').chartGuess.type).toBe('bar chart');
+  });
+
+  it('turns an explicit Circle mark into a scatter plot only when both shelves have a measure', () => {
+    expect(sheet(charts, 'Scatter Marks').chartGuess.type).toBe('scatter plot');
+    expect(sheet(charts, 'Circle Marks').chartGuess.type).toBe('circle or shape chart');
+  });
+
+  it('separates a text table from a single number by the shelves', () => {
+    expect(sheet(charts, 'Text Table').chartGuess.type).toBe('text table');
+    expect(sheet(charts, 'Heat Table').chartGuess.type).toBe('highlight table or heat map');
+  });
+
+  it('calls a sheet on generated latitude and longitude a map and names them', () => {
+    const s = sheet(charts, 'Store Map');
+    expect(s.rows.fields[0].source).toBe('generated');
+    expect(s.chartGuess.type).toBe('map');
+    expect(s.chartGuess.reason).toContain('Latitude (generated)');
+    expect(s.chartGuess.reason).toContain('Longitude (generated)');
+  });
+
+  it('names other explicit marks in lower case', () => {
+    const base = { rows: { expression: '', fields: [] }, cols: { expression: '', fields: [] }, panes: [] };
+    expect(guessChart({ ...base, mark: 'PolyLine' }).type).toBe('polyline');
+    expect(guessChart({ ...base, mark: 'Pie' }).type).toBe('pie chart');
+    expect(guessChart({ ...base, mark: 'GanttBar' }).type).toBe('Gantt chart');
+    expect(guessChart({ ...base, mark: 'Multipolygon' }).type).toBe('filled map or polygon');
+  });
+
+  it('counts a distinct count of a dimension as a measure axis', () => {
+    const countd = ref({ field: 'Customer ID', derivation: 'CountD', pill: 'continuous', role: 'dimension' });
+    const sum = ref({ field: 'Sales', derivation: 'Sum', pill: 'continuous', role: 'measure' });
+    const g = guessChart({
+      mark: 'Automatic',
+      rows: { expression: '', fields: [countd] },
+      cols: { expression: '', fields: [sum] },
+      panes: [],
+    });
+    expect(g.type).toBe('scatter plot');
+  });
+});
+
+describe('shelves and fields', () => {
+  it('keeps nested dimensions and field names that contain slash and plus', () => {
+    const s = sheet(fields, 'Nested Names');
+    expect(s.rows.fields.map((f) => f.field)).toEqual(['Region', 'Category', 'Ship/Mode + Type']);
+    expect(s.cols.fields.map((f) => fieldLabel(f))).toEqual(['SUM(Sales)', 'SUM(Rate/Margin + Tax)']);
+    expect(s.rows.expression.startsWith('((')).toBe(true);
+    expect(s.cols.expression).toContain('+');
+  });
+
+  it('marks a calculated field as a calculation and a parameter as a parameter', () => {
+    const s = sheet(fields, 'Calc And Param');
+    expect(s.rows.fields[0]).toMatchObject({ field: 'Net Margin', derivation: 'User', source: 'calculation' });
+    expect(fieldLabel(s.rows.fields[0])).toBe('Net Margin');
+    const param = s.panes[0].encodings[0].field;
+    expect(param).toMatchObject({ field: 'Target Sales', source: 'parameter', datasource: 'Parameters' });
+  });
+
+  it('reads colour, size, text, detail and tooltip encodings in order, and a bare channel as null', () => {
+    const enc = sheet(charts, 'Encodings').panes[0].encodings;
+    expect(enc.map((e) => e.channel)).toEqual(['color', 'size', 'text', 'lod', 'tooltip', 'shape']);
+    expect(enc.map((e) => e.field && fieldLabel(e.field))).toEqual([
+      'SUM(Profit)',
+      'SUM(Sales)',
+      'Category',
+      'Customer ID',
+      'Category',
+      null,
+    ]);
+  });
+
+  it('flags a table calculation and explains it once', () => {
+    const s = sheet(fields, 'Table Calc');
+    expect(s.rows.fields[0].tableCalc).toBe(true);
+    const calcNotes = s.notes.filter((n) => n.startsWith('Uses a table calculation on SUM(Sales).'));
+    expect(calcNotes).toHaveLength(1);
+    expect(calcNotes[0]).toContain('addressing and partitioning');
+  });
+
+  it('lists the measures behind Measure Names and Measure Values', () => {
+    const s = sheet(fields, 'Measure Names');
+    expect(s.cols.fields[0].source).toBe('measure-names');
+    expect(s.panes[0].encodings[0].field?.source).toBe('measure-values');
+    expect(s.measureValues).toEqual(['SUM(Sales)', 'SUM(Profit)']);
+    expect(s.notes).toContain('Uses Measure Names or Measure Values: several measures share one axis or one column.');
+  });
+
+  it('leaves measureValues empty on a sheet that does not use them', () => {
+    expect(sheet(fields, 'Nested Names').measureValues).toEqual([]);
+  });
+});
+
+describe('panes', () => {
+  it('lists every pane and says a dual axis is not determined', () => {
+    const s = sheet(charts, 'Two Panes');
+    expect(s.panes.map((p) => p.mark)).toEqual(['Automatic', 'Bar', 'Line']);
+    expect(s.mark).toBe('Automatic');
+    expect(s.dualAxis).toBeNull();
+    expect(s.notes[0]).toBe(
+      'This sheet has 3 mark panes (several measures or a dual axis). The spec lists each pane; whether two of them share one area as a dual axis is not determined.',
+    );
+    expect(s.panes[1].yAxisName).toBe('SUM(Sales)');
+    expect(s.panes[2].yAxisName).toBe('Profit axis');
+  });
+
+  it('gives a sheet with no pane one synthetic Automatic pane', () => {
+    const s = sheet(charts, 'Empty Sheet');
+    expect(s.panes).toHaveLength(1);
+    expect(s.panes[0]).toMatchObject({ mark: 'Automatic', encodings: [], referenceLines: [] });
+    expect(s.mark).toBe('Automatic');
+  });
+
+  it('never claims a dual axis', () => {
+    for (const s of [...charts, ...fields, ...sheets]) expect(s.dualAxis).toBeNull();
+  });
+});
+
+describe('sorts', () => {
+  const s = sheet(fields, 'Sorted Sheet');
+  it('reads a computed sort with its direction and the measure it follows', () => {
+    expect(s.sorts[0]).toEqual({ field: 'Region', kind: 'computed', direction: 'DESC', by: 'SUM(Sales)', manualOrder: [] });
+  });
+  it('reads a manual sort order with the quotes removed', () => {
+    expect(s.sorts[1]).toMatchObject({ field: 'Category', kind: 'manual', manualOrder: ['Tools', 'Books', 'Toys, Games'] });
+  });
+  it('reads a shelf sort as a computed sort', () => {
+    expect(s.sorts[2]).toEqual({ field: 'Category', kind: 'computed', direction: 'ASC', by: 'Profit', manualOrder: [] });
+  });
+});
+
+describe('reference lines', () => {
+  const lines = sheet(fields, 'Reference Lines').panes[0].referenceLines;
+  it('reads a constant line with its value and scope', () => {
+    expect(lines[0]).toEqual({ kind: 'line', axisField: 'SUM(Sales)', value: 'constant 500', label: 'automatic', scope: 'per-pane' });
+  });
+  it('reads a line that follows a parameter', () => {
+    expect(lines[1]).toMatchObject({ kind: 'line', value: 'constant Target Sales', label: 'Goal', scope: 'per-table' });
+  });
+  it('classifies average, band, distribution and box plot lines', () => {
+    expect(lines.map((l) => l.kind)).toEqual(['line', 'line', 'line', 'band', 'distribution', 'boxplot']);
+    expect(lines[2].value).toBe('average');
+  });
+});
+
+describe('filters', () => {
+  it('flags a filter that excludes, whichever way the file writes it', () => {
+    const byField = (name: string, field: string) => sheet(sheets, name).filters.find((f) => f.field === field);
+    expect(byField('Filter Except', 'Category')).toMatchObject({ exclude: true, members: ['Toys'] });
+    expect(byField('Filter Exclusive', 'Category')).toMatchObject({ exclude: true, members: ['Books'] });
+    expect(byField('Filter Keep', 'Category')).toMatchObject({ exclude: false, members: ['Toys'] });
+  });
+
+  it('lists the other sheets that carry the same filter', () => {
+    const f = sheet(sheets, 'Shared Sheet').filters.find((x) => x.field === 'Region');
+    expect(f?.members).toEqual(['East', 'West']);
+    expect(f?.sharedWith.sort()).toEqual(['Filter Except', 'Filter Keep']);
+  });
+
+  it('reads a context range filter with its limits', () => {
+    const f = sheet(sheets, 'Filter Exclusive').filters.find((x) => x.kind === 'quantitative');
+    expect(f).toMatchObject({ field: 'Sales', isContext: true, min: '10', max: '900', members: [] });
+  });
+});
+
+describe('title, caption, fit, data sources and dashboards', () => {
+  it('keeps tokens in a custom title and turns the run separator into a newline', () => {
+    const s = sheet(sheets, 'Titled Sheet');
+    expect(s.title).toBe('<Sheet Name> vs <[Parameters].[Parameter 1]>\nsecond line');
+    expect(s.caption).toBe('Source: shop orders');
+  });
+
+  it('returns null for a missing or empty title', () => {
+    expect(sheet(sheets, 'Empty Title').title).toBeNull();
+    expect(sheet(charts, 'Sales by Region').title).toBeNull();
+  });
+
+  it('reads the zoom type of the sheet window', () => {
+    expect(sheet(sheets, 'Fit Entire').fit).toBe('entire-view');
+    expect(sheet(sheets, 'Fit Width').fit).toBe('fit-width');
+    expect(sheet(sheets, 'Fit Height').fit).toBe('fit-height');
+    expect(sheet(sheets, 'Fit Standard').fit).toBeNull();
+    expect(sheet(charts, 'Sales by Region').fit).toBeNull();
+  });
+
+  it('names the data source by its caption', () => {
+    expect(sheet(charts, 'Sales by Region').datasources).toEqual(['Shop Orders']);
+  });
+
+  it('lists every dashboard that places a sheet, ignoring filter and legend zones', () => {
+    expect(sheet(sheets, 'Filter Keep').dashboards).toEqual(['Overview', 'Detail']);
+    expect(sheet(sheets, 'Shared Sheet').dashboards).toEqual(['Overview']);
+    expect(sheet(sheets, 'Fit Entire').dashboards).toEqual([]);
+  });
+});
+
+describe('inputs', () => {
+  it('returns sheets in file order', () => {
+    expect(charts[0].name).toBe('Sales by Region');
+    expect(charts[charts.length - 1].name).toBe('Empty Sheet');
+  });
+
+  it('reads a workbook with no worksheets as an empty list', () => {
+    expect(extractWorksheetSpecsFromXml('<workbook><datasources/></workbook>')).toEqual([]);
+  });
+
+  it('is allowed to throw only for XML that does not parse', () => {
+    expect(() => extractWorksheetSpecsFromXml('<workbook><worksheets>')).toThrow();
+  });
+
+  it('survives odd shelf text and a missing table', () => {
+    const odd = `<workbook><worksheets>
+      <worksheet name="Odd"><table><rows>[a].[b</rows><cols>(+ )</cols></table></worksheet>
+      <worksheet name="Bare"/>
+    </worksheets></workbook>`;
+    const out = extractWorksheetSpecsFromXml(odd);
+    expect(out.map((s) => s.name)).toEqual(['Odd', 'Bare']);
+    expect(out[1].panes).toHaveLength(1);
+  });
+});
+
+describe('the demo workbook', () => {
+  const demo = extractWorksheetSpecsFromTwbx(toBuffer(DEMO), 'demo.twbx');
+
+  it('has twelve sheets, all placed on the one dashboard', () => {
+    expect(demo).toHaveLength(12);
+    for (const s of demo) expect(s.dashboards).toEqual(['Dashboard']);
+  });
+
+  it('reads Total Patients as a single number built from a calculated field', () => {
+    const s = sheet(demo, 'Total Patients');
+    expect(s.mark).toBe('Text');
+    expect(s.rows.fields).toEqual([]);
+    expect(s.cols.fields).toEqual([]);
+    expect(s.panes[0].encodings[0].channel).toBe('text');
+    expect(s.panes[0].encodings[0].field).toMatchObject({ field: 'Total Patients', derivation: 'User', source: 'calculation' });
+    expect(s.chartGuess.type).toBe('single number (KPI)');
+  });
+
+  it('reads Patients by Cancer Type as a bar chart of distinct patients', () => {
+    const s = sheet(demo, 'Patients by Cancer Type');
+    expect(s.mark).toBe('Bar');
+    expect(s.rows.fields.map((f) => fieldLabel(f))).toEqual(['COUNTD(patient_id)']);
+    expect(s.cols.fields.map((f) => fieldLabel(f))).toEqual(['cancer_type']);
+    expect(s.panes[0].encodings.map((e) => e.channel)).toEqual(['color']);
+    expect(s.chartGuess.type).toBe('bar chart');
+  });
+
+  it('reads the correlation sheet as a scatter plot sized by patient count', () => {
+    const s = sheet(demo, 'Treatment Cost vs Survival Correlation');
+    expect(s.mark).toBe('Circle');
+    expect(s.rows.fields.map((f) => fieldLabel(f))).toEqual(['AVG(survival_months)']);
+    expect(s.cols.fields.map((f) => fieldLabel(f))).toEqual(['AVG(treatment_cost)']);
+    expect(s.panes[0].encodings.map((e) => e.channel)).toEqual(['color', 'size']);
+    expect(s.chartGuess.type).toBe('scatter plot');
+  });
+
+  it('reads the pie and the trend line', () => {
+    const pie = sheet(demo, 'Patient Distribution by Stage');
+    expect(pie.mark).toBe('Pie');
+    expect(pie.panes[0].encodings.map((e) => e.channel)).toEqual(['color', 'wedge-size']);
+    expect(pie.chartGuess.type).toBe('pie chart');
+    const line = sheet(demo, 'Treatment Cost Trends Over Time');
+    expect(line.mark).toBe('Line');
+    expect(line.rows.fields[0]).toMatchObject({ field: 'Selected Measure', source: 'calculation' });
+    expect(line.cols.fields[0].field).toBe('Date Period');
+    expect(line.chartGuess.type).toBe('line chart');
+  });
+
+  it('reads the demo filters from each sheet', () => {
+    const s = sheet(demo, 'Total Patients');
+    expect(s.filters.map((f) => f.field)).toContain('cancer_type');
+    expect(s.filters.find((f) => f.field === 'cancer_type')?.sharedWith.length).toBeGreaterThan(5);
+  });
+});
+
+describe('every fixture parses', () => {
+  const files = [
+    ...fs.readdirSync(FIXTURES).filter((f) => f.endsWith('.twb') || f.endsWith('.twbx')).map((f) => path.join(FIXTURES, f)),
+    DEMO,
+  ];
+  for (const file of files) {
+    it(`reads ${path.basename(file)} without throwing`, () => {
+      const specs = file.endsWith('.twbx')
+        ? extractWorksheetSpecsFromTwbx(toBuffer(file), path.basename(file))
+        : extractWorksheetSpecsFromXml(fs.readFileSync(file, 'utf8'), path.basename(file));
+      for (const s of specs) {
+        expect(s.panes.length).toBeGreaterThan(0);
+        expect(s.chartGuess.type.length).toBeGreaterThan(0);
+        expect(s.dualAxis).toBeNull();
+      }
+    });
+  }
+});

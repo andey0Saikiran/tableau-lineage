@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<workbook version="18.1" xmlns:user="http://www.tableausoftware.com/xml/user">
+  <worksheets>
+    <worksheet name="Sales A"/>
+    <worksheet name="Sales B"/>
+    <worksheet name="Never Shown"/>
+  </worksheets>
+  <dashboards>
+    <dashboard name="Plain Board">
+      <size maxheight="400" maxwidth="600" minheight="400" minwidth="600" sizing-mode="fixed" />
+      <zones>
+        <zone id="1" x="0" y="0" w="100000" h="100000" type-v2="layout-basic">
+          <zone id="2" x="0" y="0" w="100000" h="100000" name="Sales A" />
+        </zone>
+      </zones>
+    </dashboard>
+    <dashboard name="My Story" type="storyboard">
+      <size maxheight="700" maxwidth="1000" minheight="700" minwidth="1000" sizing-mode="fixed" />
+      <zones>
+        <zone id="1" x="0" y="0" w="100000" h="100000" type-v2="layout-basic">
+          <zone id="2" x="0" y="0" w="100000" h="80000" type-v2="flipboard" paired-zone-id="3">
+            <flipboard active-id="1" nav-type="caption">
+              <story-points>
+                <story-point caption="First look" captured-sheet="Sales B" id="1" />
+                <story-point caption="Second look" captured-sheet="Plain Board" id="2" />
+              </story-points>
+            </flipboard>
+          </zone>
+          <zone id="3" x="0" y="80000" w="100000" h="20000" type-v2="flipboard-nav" paired-zone-id="2" />
+        </zone>
+      </zones>
+    </dashboard>
+  </dashboards>
+</workbook>

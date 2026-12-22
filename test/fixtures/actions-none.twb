@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook version='18.1'>
+  <datasources>
+    <datasource name='federated.shop1' caption='Shop Data'><connection class='federated'/></datasource>
+  </datasources>
+  <worksheets><worksheet name='Trend'/></worksheets>
+</workbook>

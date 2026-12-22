@@ -145,10 +145,14 @@ export function extractDashboardsFromXml(
     const h = sizeEl ? attrNum(sizeEl, 'maxheight') ?? attrNum(sizeEl, 'height') : null;
 
     const deviceLayouts: string[] = [];
-    const layouts = d.getElementsByTagName('device-layout');
-    for (let l = 0; l < layouts.length; l++) {
-      const mode = layouts[l].getAttribute('device-type') || layouts[l].getAttribute('name');
-      if (mode && !deviceLayouts.includes(mode)) deviceLayouts.push(mode);
+    // Tableau writes <devicelayouts><devicelayout name="Phone">. The hyphenated
+    // spelling is kept too in case an older writer used it.
+    for (const tag of ['devicelayout', 'device-layout']) {
+      const layouts = d.getElementsByTagName(tag);
+      for (let l = 0; l < layouts.length; l++) {
+        const mode = layouts[l].getAttribute('name') || layouts[l].getAttribute('device-type');
+        if (mode && !deviceLayouts.includes(mode)) deviceLayouts.push(mode);
+      }
     }
 
     dashboards.push({

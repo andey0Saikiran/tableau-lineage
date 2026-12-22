@@ -13,6 +13,7 @@ import {
   resolveField,
   splitBracketGroups,
 } from '../src/lib/xmlHelpers';
+import { TableauExtractionError } from '../src/lib/extractor';
 
 const XML = `<?xml version='1.0' encoding='utf-8' ?>
 <workbook>
@@ -121,5 +122,44 @@ describe('xmlHelpers', () => {
     const inst = buildInstanceIndex(ws).get('federated.abc')!;
     expect(inst.get('sum:Sales:qk')).toMatchObject({ column: 'Sales', derivation: 'Sum', tableCalc: false });
     expect(inst.get('pcto:sum:Sales:qk')?.tableCalc).toBe(true);
+  });
+});
+
+describe('parseRoot', () => {
+  it('reports broken XML with the one error type every caller expects', () => {
+    expect(() => parseRoot('<workbook><dashboards></workbook>')).toThrow(TableauExtractionError);
+    expect(() => parseRoot('this is not xml')).toThrow(TableauExtractionError);
+  });
+});
+
+describe('buildFieldIndex with a physical column list', () => {
+  // Real workbooks list the physical columns (no brackets, no caption) inside
+  // <relation><columns> before the display columns. The display name must win.
+  const PHYSICAL_FIRST = `<workbook><datasources>
+    <datasource caption='Accidents' name='federated.x1'>
+      <connection class='federated'>
+        <relation name='Sheet1' table='[Sheet1$]' type='table'>
+          <columns>
+            <column datatype='string' name='Weather_Condition' ordinal='6' />
+            <column datatype='integer' name='severity' ordinal='7' />
+          </columns>
+        </relation>
+      </connection>
+      <column caption='Weather Condition' datatype='string' name='[Weather_Condition]' role='dimension' type='nominal' />
+    </datasource>
+  </datasources></workbook>`;
+
+  it('uses the caption of the display column, not the bare physical name', () => {
+    const index = buildFieldIndex(parseRoot(PHYSICAL_FIRST));
+    const resolved = resolveField(parseFieldRef('[federated.x1].[none:Weather_Condition:nk]'), index);
+    expect(resolved.field).toBe('Weather Condition');
+    expect(resolved.meta?.role).toBe('dimension');
+  });
+
+  it('still knows a column that only the physical list mentions', () => {
+    const index = buildFieldIndex(parseRoot(PHYSICAL_FIRST));
+    const resolved = resolveField(parseFieldRef('[federated.x1].[sum:severity:qk]'), index);
+    expect(resolved.field).toBe('severity');
+    expect(resolved.meta?.datatype).toBe('integer');
   });
 });

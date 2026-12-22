@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<workbook version="18.1" xmlns:user="http://www.tableausoftware.com/xml/user">
+  <worksheets>
+    <worksheet name="Sales A"/>
+    <worksheet name="Sales B"/>
+  </worksheets>
+  <dashboards>
+    <dashboard name="Pixel Dashboard">
+      <size maxheight="800" maxwidth="1000" minheight="800" minwidth="1000" sizing-mode="fixed" />
+      <zones is-pixels="true">
+        <zone id="1" x="0" y="0" w="500" h="400" name="Sales A" />
+        <zone id="2" x="500" y="0" w="500" h="800" name="Sales B" />
+        <zone id="3" x="0" y="400" w="500" h="400" type-v2="text"><formatted-text><run>Pixel text</run></formatted-text></zone>
+      </zones>
+    </dashboard>
+  </dashboards>
+</workbook>

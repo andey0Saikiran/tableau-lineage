@@ -1,0 +1,33 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook version='18.1'>
+  <datasources>
+    <datasource name='federated.shop4' caption='Prefixed Model'>
+      <connection class='federated'>
+        <named-connections>
+          <named-connection name='textscan.eee' caption='Files'><connection class='textscan'/></named-connection>
+        </named-connections>
+        <_.fcp.ObjectModelEncapsulateLegacy.false...relation type='collection'>
+          <relation connection='textscan.eee' name='Parts.csv' table='[Parts#csv]' type='table'/>
+          <relation connection='textscan.eee' name='Suppliers.csv' table='[Suppliers#csv]' type='table'/>
+        </_.fcp.ObjectModelEncapsulateLegacy.false...relation>
+      </connection>
+      <_.fcp.ObjectModelEncapsulateLegacy.true...object-graph>
+        <objects>
+          <object caption='Parts.csv' id='p1'>
+            <properties context=''><relation connection='textscan.eee' name='Parts.csv' table='[Parts#csv]' type='table'/></properties>
+          </object>
+          <object caption='Suppliers.csv' id='s1'>
+            <properties context=''><relation connection='textscan.eee' name='Suppliers.csv' table='[Suppliers#csv]' type='table'/></properties>
+          </object>
+        </objects>
+        <relationships>
+          <relationship>
+            <expression op='='><expression op='[supplier]'/><expression op='[id]'/></expression>
+            <first-end-point object-id='p1'/>
+            <second-end-point object-id='s1'/>
+          </relationship>
+        </relationships>
+      </_.fcp.ObjectModelEncapsulateLegacy.true...object-graph>
+    </datasource>
+  </datasources>
+</workbook>

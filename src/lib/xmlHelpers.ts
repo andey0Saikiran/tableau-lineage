@@ -7,7 +7,14 @@
 import { TableauExtractionError, isTopLevelDatasource } from './extractor';
 
 export function parseRoot(xmlString: string): Element {
-  const doc = new DOMParser().parseFromString(xmlString, 'application/xml');
+  let doc: Document;
+  try {
+    doc = new DOMParser().parseFromString(xmlString, 'application/xml');
+  } catch {
+    // A browser reports broken XML with a <parsererror> element. The parser
+    // used in Node throws its own error instead. Callers get one error type.
+    throw new TableauExtractionError('Could not parse the workbook XML (.twb).');
+  }
   if (doc.getElementsByTagName('parsererror').length > 0) {
     throw new TableauExtractionError('Could not parse the workbook XML (.twb).');
   }
@@ -183,6 +190,15 @@ function columnMeta(col: Element, isParameter: boolean): ColumnMeta | null {
   };
 }
 
+/** Copy what `from` knows into the blanks of `into`. Never overwrites. */
+function fillGaps(into: ColumnMeta, from: ColumnMeta): void {
+  if (into.caption === null) into.caption = from.caption;
+  if (into.role === null) into.role = from.role;
+  if (into.type === null) into.type = from.type;
+  if (into.datatype === null) into.datatype = from.datatype;
+  if (from.isCalculation) into.isCalculation = true;
+}
+
 export function buildFieldIndex(root: Element): FieldIndex {
   const datasources = new Map<string, DatasourceMeta>();
   for (const ds of descendants(root, 'datasource')) {
@@ -191,11 +207,21 @@ export function buildFieldIndex(root: Element): FieldIndex {
     if (!name) continue;
     const isParameters = name === PARAMETERS_DATASOURCE;
     const columns = new Map<string, ColumnMeta>();
-    for (const col of descendants(ds, 'column')) {
+    // The data source's own <column> children are the fields a person sees:
+    // bracketed names with captions and roles. The physical column list inside
+    // <relation><columns> repeats the same names without brackets or captions,
+    // and it comes first in the file, so it may only fill gaps.
+    const own = childElements(ds, 'column');
+    const nested = descendants(ds, 'column').filter(
       // Skip the columns of a data source nested inside this one.
-      if (hasAncestor(col, 'datasource', ds)) continue;
+      (col) => col.parentNode !== ds && !hasAncestor(col, 'datasource', ds),
+    );
+    for (const col of [...own, ...nested]) {
       const meta = columnMeta(col, isParameters);
-      if (meta && !columns.has(meta.name)) columns.set(meta.name, meta);
+      if (!meta) continue;
+      const known = columns.get(meta.name);
+      if (!known) columns.set(meta.name, meta);
+      else fillGaps(known, meta);
     }
     datasources.set(name, { name, label: attr(ds, 'caption') || name, columns });
   }

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   extractDashboardsFromTwbx,
+  extractDashboardsFromXml,
   extractProvenanceFromTwbx,
   extractProvenanceFromXml,
 } from '../src/lib/dashboardExtractor';
@@ -105,5 +106,15 @@ describe('provenance', () => {
   it('excludes the Parameters pseudo data source', () => {
     const { provenance } = load('with-params.twbx');
     expect(provenance.datasources.map((d) => d.name.toLowerCase())).not.toContain('parameters');
+  });
+});
+
+describe('device layouts', () => {
+  it('lists the phone and tablet layouts a dashboard carries (regression: element is devicelayout)', () => {
+    const xml = fs.readFileSync(path.join(FIXTURES, 'layout-main.twb'), 'utf8');
+    const result = extractDashboardsFromXml(xml, 'layout-main.twb');
+    const main = result.dashboards.find((d) => d.name === 'Main');
+    expect(main?.deviceLayouts).toEqual(['Phone']);
+    expect(result.dashboards.find((d) => d.name === 'Details')?.deviceLayouts).toEqual([]);
   });
 });

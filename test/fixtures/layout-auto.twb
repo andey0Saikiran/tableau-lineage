@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<workbook version="18.1" xmlns:user="http://www.tableausoftware.com/xml/user">
+  <worksheets>
+    <worksheet name="Sales A"/>
+    <worksheet name="Sales B"/>
+  </worksheets>
+  <dashboards>
+    <dashboard name="Zeta Automatic">
+      <size sizing-mode="automatic" />
+      <zones>
+        <zone id="1" x="0" y="0" w="100000" h="100000" type-v2="layout-basic">
+          <zone id="2" x="0" y="0" w="33333" h="100000" name="Sales A" />
+          <zone id="3" x="33333" y="0" w="66667" h="100000" name="Sales B" />
+        </zone>
+      </zones>
+    </dashboard>
+    <dashboard name="Alpha No Size">
+      <zones>
+        <zone id="1" x="0" y="0" w="100000" h="100000" type-v2="layout-basic">
+          <zone id="2" x="0" y="0" w="100000" h="100000" name="Sales A" />
+        </zone>
+      </zones>
+    </dashboard>
+    <dashboard name="Range Guess">
+      <size maxheight="900" minheight="600" minwidth="700" maxwidth="1000" />
+      <zones>
+        <zone id="1" x="0" y="0" w="100000" h="100000" type-v2="layout-basic" />
+      </zones>
+    </dashboard>
+  </dashboards>
+</workbook>

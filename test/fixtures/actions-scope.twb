@@ -1,0 +1,33 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook version='18.1'>
+  <datasources>
+    <datasource name='federated.shop1' caption='Shop Data'>
+      <connection class='federated'/>
+      <column name='[Region Code]' caption='Region' datatype='string' role='dimension' type='nominal'/>
+      <column name='[Year Code]' caption='Year' datatype='integer' role='dimension' type='nominal'/>
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='Sales'>
+      <table><view>
+        <datasource-dependencies datasource='federated.shop1'>
+          <column name='[Region Code]' caption='Region' datatype='string' role='dimension' type='nominal'/>
+        </datasource-dependencies>
+        <filter class='categorical' column='[federated.shop1].[none:Region Code:nk]'>
+          <groupfilter function='member' level='[none:Region Code:nk]' member='&quot;West&quot;'/>
+        </filter>
+        <filter class='categorical' column='[federated.shop1].[none:Year Code:ok]'>
+          <groupfilter function='member' level='[none:Year Code:ok]' member='2024'/>
+        </filter>
+      </view></table>
+    </worksheet>
+    <worksheet name='Returns'>
+      <table><view>
+        <filter class='categorical' column='[federated.shop1].[none:Region Code:nk]'>
+          <groupfilter function='member' level='[none:Region Code:nk]' member='&quot;East&quot;'/>
+        </filter>
+      </view></table>
+    </worksheet>
+    <worksheet name='Notes'><table><view/></table></worksheet>
+  </worksheets>
+</workbook>

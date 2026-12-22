@@ -1,0 +1,25 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook version='18.1'>
+  <datasources>
+    <datasource name='federated.shop1' caption='Shop Data'>
+      <connection class='federated'>
+        <named-connections>
+          <named-connection name='sqlserver.aaa' caption='warehouse-db'>
+            <connection class='sqlserver' server='example-host'/>
+          </named-connection>
+        </named-connections>
+        <relation type='join' join='inner'>
+          <clause type='join'>
+            <expression op='='>
+              <expression op='[Orders].[id]'/>
+              <expression op='[Returns].[order_id]'/>
+            </expression>
+          </clause>
+          <relation connection='sqlserver.aaa' name='Orders' table='[dbo].[orders]' type='table'/>
+          <relation connection='sqlserver.aaa' name='Returns' table='[dbo].[returns]' type='table'/>
+        </relation>
+      </connection>
+    </datasource>
+    <datasource name='Parameters' hasconnection='false'/>
+  </datasources>
+</workbook>

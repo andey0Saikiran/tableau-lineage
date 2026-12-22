@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<workbook version="18.1" xmlns:user="http://www.tableausoftware.com/xml/user">
+  <worksheets><worksheet name="Sales A"/></worksheets>
+  <thumbnails>
+    <thumbnail height="1" name="Good One" width="1">
+      iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9
+      awAAAABJRU5ErkJggg==
+    </thumbnail>
+    <thumbnail height="1" name="Not A Png" width="1">SGVsbG8gd29ybGQ=</thumbnail>
+    <thumbnail height="1" name="Bad Characters" width="1">iVBORw0KGgo***not-base64***</thumbnail>
+  </thumbnails>
+</workbook>

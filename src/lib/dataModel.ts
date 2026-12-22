@@ -1,0 +1,212 @@
+// The tables, joins, unions and relationships behind each data source, read
+// from the connection's <relation> tree and from the newer logical model
+// (object-graph). A published data source keeps its tables on the server, so
+// nothing is listed for it.
+
+import { isTopLevelDatasource, readTwbXml } from './extractor';
+import type { DataJoin, DataModel, DataRelationship, DataTable, DatasourceModel } from './layoutTypes';
+import { attr, childElements, descendants, firstChild, parseRoot, PARAMETERS_DATASOURCE } from './xmlHelpers';
+
+const MAX_ITEMS = 200;
+const MAX_TEXT = 500;
+const MAX_DEPTH = 40;
+const MAX_NOTE_NAMES = 5;
+
+function clip(s: string): string {
+  return s.length > MAX_TEXT ? s.slice(0, MAX_TEXT) : s;
+}
+
+/**
+ * Render a join or relationship condition. Leaves hold the text in "op"
+ * ("[Orders].[id]"); inner nodes hold an operator and two or more operands.
+ * Returns null when the tree is not in a form we can read.
+ */
+function renderExpression(el: Element, top: boolean, depth: number): string | null {
+  if (depth > 20) return null;
+  const op = attr(el, 'op');
+  if (op == null || op === '') return null;
+  const kids = childElements(el, 'expression');
+  if (kids.length === 0) return op;
+  const parts: string[] = [];
+  for (const k of kids) {
+    const r = renderExpression(k, false, depth + 1);
+    if (r == null) return null;
+    parts.push(r);
+  }
+  const text = parts.length === 1 ? `${op} ${parts[0]}` : parts.join(` ${op} `);
+  const isLogic = op === 'AND' || op === 'OR';
+  return !top && isLogic && parts.length > 1 ? `(${text})` : text;
+}
+
+function renderCondition(holder: Element | null): string | null {
+  if (!holder) return null;
+  const expr = firstChild(holder, 'expression');
+  if (!expr) return null;
+  const text = renderExpression(expr, true, 0);
+  return text ? clip(text) : null;
+}
+
+interface Collector {
+  tables: DataTable[];
+  joins: DataJoin[];
+  unions: string[];
+  extraTables: number;
+  extraJoins: number;
+  connections: Map<string, string>;
+}
+
+function addTable(c: Collector, t: DataTable): void {
+  if (c.tables.some((x) => x.name === t.name)) return;
+  if (c.tables.length >= MAX_ITEMS) {
+    c.extraTables++;
+    return;
+  }
+  c.tables.push(t);
+}
+
+/** Walks one <relation> and returns the table names under it. */
+function walk(rel: Element, c: Collector, depth: number): string[] {
+  if (depth > MAX_DEPTH) return [];
+  const type = attr(rel, 'type');
+  const kids = childElements(rel, 'relation');
+  if (type === 'table') {
+    const physical = attr(rel, 'table');
+    const name = clip(attr(rel, 'name') || physical || '');
+    if (!name) return [];
+    const link = attr(rel, 'connection');
+    addTable(c, {
+      name,
+      physical: physical ? clip(physical) : null,
+      connection: link ? c.connections.get(link) ?? null : null,
+      customSql: false,
+    });
+    return [name];
+  }
+  if (type === 'text') {
+    const name = clip(attr(rel, 'name') || 'Custom SQL Query');
+    const link = attr(rel, 'connection');
+    addTable(c, { name, physical: null, connection: link ? c.connections.get(link) ?? null : null, customSql: true });
+    return [name];
+  }
+  const names: string[] = [];
+  for (const k of kids) for (const n of walk(k, c, depth + 1)) if (!names.includes(n)) names.push(n);
+  if (type === 'join') {
+    if (c.joins.length >= MAX_ITEMS) c.extraJoins++;
+    else {
+      c.joins.push({ type: attr(rel, 'join'), on: renderCondition(firstChild(rel, 'clause')), tables: names });
+    }
+  } else if (type === 'union') {
+    for (const n of names) if (!c.unions.includes(n)) c.unions.push(n);
+  }
+  return names;
+}
+
+function namedConnections(conn: Element): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const block of childElements(conn, 'named-connections')) {
+    for (const nc of childElements(block, 'named-connection')) {
+      const name = attr(nc, 'name');
+      if (!name) continue;
+      const inner = firstChild(nc, 'connection');
+      const label = attr(nc, 'caption') || (inner ? attr(inner, 'class') : null);
+      if (label) out.set(name, clip(label));
+    }
+  }
+  return out;
+}
+
+function readObjectGraphs(ds: Element, c: Collector, relationships: DataRelationship[], notes: string[]): void {
+  let extraRel = 0;
+  let unknownEnds = 0;
+  for (const graph of descendants(ds, 'object-graph')) {
+    const captions = new Map<string, string>();
+    for (const obj of descendants(graph, 'object')) {
+      const id = attr(obj, 'id');
+      const props = firstChild(obj, 'properties');
+      const rel = props ? firstChild(props, 'relation') : null;
+      const caption = attr(obj, 'caption') || (rel ? attr(rel, 'name') || attr(rel, 'table') : null);
+      if (!caption) continue;
+      const name = clip(caption);
+      if (id) captions.set(id, name);
+      const link = rel ? attr(rel, 'connection') : null;
+      const physical = rel ? attr(rel, 'table') : null;
+      addTable(c, {
+        name,
+        physical: physical ? clip(physical) : null,
+        connection: link ? c.connections.get(link) ?? null : null,
+        customSql: rel ? attr(rel, 'type') === 'text' : false,
+      });
+    }
+    for (const r of descendants(graph, 'relationship')) {
+      const a = firstChild(r, 'first-end-point');
+      const b = firstChild(r, 'second-end-point');
+      const left = a ? captions.get(attr(a, 'object-id') ?? '') : undefined;
+      const right = b ? captions.get(attr(b, 'object-id') ?? '') : undefined;
+      if (!left || !right) {
+        unknownEnds++;
+        continue;
+      }
+      const on = renderCondition(r);
+      if (relationships.some((x) => x.left === left && x.right === right && x.on === on)) continue;
+      if (relationships.length >= MAX_ITEMS) extraRel++;
+      else relationships.push({ left, right, on });
+    }
+  }
+  if (extraRel > 0) notes.push(`${extraRel} more relationships were left out after the first ${MAX_ITEMS}.`);
+  if (unknownEnds > 0) {
+    notes.push(
+      unknownEnds === 1
+        ? '1 relationship names a table the file does not describe and was left out.'
+        : `${unknownEnds} relationships name tables the file does not describe and were left out.`,
+    );
+  }
+}
+
+function readDatasource(ds: Element, name: string): DatasourceModel {
+  const label = attr(ds, 'caption') || name;
+  const conn = firstChild(ds, 'connection');
+  const published = conn != null && attr(conn, 'class') === 'sqlproxy';
+  const model: DatasourceModel = { name, label, published, tables: [], joins: [], relationships: [], unions: [], notes: [] };
+  if (published) {
+    model.notes.push('Published data source: its tables and joins live on the server, not in this file.');
+    return model;
+  }
+  const c: Collector = {
+    tables: [],
+    joins: [],
+    unions: [],
+    extraTables: 0,
+    extraJoins: 0,
+    connections: conn ? namedConnections(conn) : new Map(),
+  };
+  if (conn) for (const rel of childElements(conn, 'relation')) walk(rel, c, 0);
+  readObjectGraphs(ds, c, model.relationships, model.notes);
+
+  model.tables = c.tables;
+  model.joins = c.joins;
+  model.unions = c.unions.slice(0, MAX_ITEMS);
+  if (c.unions.length > 0) {
+    const shown = c.unions.slice(0, MAX_NOTE_NAMES).join(', ');
+    const more = c.unions.length > MAX_NOTE_NAMES ? ' and more' : '';
+    model.notes.push(`A union stacks these tables: ${shown}${more}.`);
+  }
+  if (c.extraTables > 0) model.notes.push(`${c.extraTables} more tables were left out after the first ${MAX_ITEMS}.`);
+  if (c.extraJoins > 0) model.notes.push(`${c.extraJoins} more joins were left out after the first ${MAX_ITEMS}.`);
+  return model;
+}
+
+export function extractDataModelFromXml(xmlString: string): DataModel {
+  const root = parseRoot(xmlString);
+  const datasources: DatasourceModel[] = [];
+  for (const ds of descendants(root, 'datasource')) {
+    if (!isTopLevelDatasource(ds, root)) continue;
+    const name = attr(ds, 'name') || '';
+    if (!name || name === PARAMETERS_DATASOURCE) continue;
+    datasources.push(readDatasource(ds, name));
+  }
+  return { datasources };
+}
+
+export function extractDataModelFromTwbx(buffer: ArrayBuffer): DataModel {
+  return extractDataModelFromXml(readTwbXml(buffer));
+}

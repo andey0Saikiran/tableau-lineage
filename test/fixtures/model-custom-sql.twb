@@ -1,0 +1,13 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook version='18.1'>
+  <datasources>
+    <datasource name='federated.shop2' caption='Custom Query Source'>
+      <connection class='federated'>
+        <named-connections>
+          <named-connection name='postgres.bbb'><connection class='postgres'/></named-connection>
+        </named-connections>
+        <relation connection='postgres.bbb' name='Custom SQL Query' type='text'>select 1 as one</relation>
+      </connection>
+    </datasource>
+  </datasources>
+</workbook>

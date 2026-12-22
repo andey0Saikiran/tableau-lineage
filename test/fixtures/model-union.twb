@@ -1,0 +1,16 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook version='18.1'>
+  <datasources>
+    <datasource name='federated.shop5' caption='Monthly Files'>
+      <connection class='federated'>
+        <named-connections>
+          <named-connection name='textscan.fff' caption='Files'><connection class='textscan'/></named-connection>
+        </named-connections>
+        <relation name='Union' type='union'>
+          <relation connection='textscan.fff' name='Jan.csv' table='[Jan#csv]' type='table'/>
+          <relation connection='textscan.fff' name='Feb.csv' table='[Feb#csv]' type='table'/>
+        </relation>
+      </connection>
+    </datasource>
+  </datasources>
+</workbook>

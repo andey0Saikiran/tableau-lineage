@@ -1,0 +1,195 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook original-version='18.1' version='18.1' xmlns:user='http://www.tableausoftware.com/xml/user'>
+<datasources>
+<datasource name='Parameters' hasconnection='false'>
+<column caption='Target Sales' datatype='real' name='[Parameter 1]' param-domain-type='range' role='measure' type='quantitative' value='100'/>
+</datasource>
+<datasource caption='Shop Orders' inline='true' name='federated.shop01' version='18.1'>
+<connection class='federated'/>
+<column caption='Region' datatype='string' name='[Region]' role='dimension' type='nominal'></column>
+<column caption='Category' datatype='string' name='[Category]' role='dimension' type='nominal'></column>
+<column caption='Order Date' datatype='date' name='[Order Date]' role='dimension' type='ordinal'></column>
+<column caption='Sales' datatype='real' name='[Sales]' role='measure' type='quantitative'></column>
+<column caption='Profit' datatype='real' name='[Profit]' role='measure' type='quantitative'></column>
+<column caption='Qty' datatype='integer' name='[Qty]' role='measure' type='quantitative'></column>
+<column caption='Customer ID' datatype='integer' name='[Customer ID]' role='dimension' type='nominal'></column>
+<column caption='Ship/Mode + Type' datatype='string' name='[Ship/Mode + Type]' role='dimension' type='nominal'></column>
+<column caption='Rate/Margin + Tax' datatype='real' name='[Rate/Margin + Tax]' role='measure' type='quantitative'></column>
+<column caption='Net Margin' datatype='real' name='[Net Margin]' role='measure' type='quantitative'><calculation class='tableau' formula='SUM([Profit]) / SUM([Sales])'/></column>
+<column caption='Latitude (generated)' datatype='real' name='[Latitude (generated)]' role='measure' type='quantitative'></column>
+<column caption='Longitude (generated)' datatype='real' name='[Longitude (generated)]' role='measure' type='quantitative'></column>
+<column caption='Number of Records' datatype='integer' name='[Number of Records]' role='measure' type='quantitative'></column>
+</datasource>
+</datasources>
+<worksheets>
+<worksheet name="Nested Names">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Ship/Mode + Type]" role="dimension" type="nominal"/>
+<column datatype="real" name="[Rate/Margin + Tax]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Ship/Mode + Type]" derivation="None" name="[none:Ship/Mode + Type:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Rate/Margin + Tax]" derivation="Sum" name="[sum:Rate/Margin + Tax:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+</datasource-dependencies>
+
+
+</view>
+<panes>
+<pane><mark class="Bar"/></pane>
+</panes>
+<rows>(([federated.shop01].[none:Region:nk] / [federated.shop01].[none:Category:nk]) / [federated.shop01].[none:Ship/Mode + Type:nk])</rows>
+<cols>([federated.shop01].[sum:Sales:qk] + [federated.shop01].[sum:Rate/Margin + Tax:qk])</cols>
+</table>
+</worksheet>
+<worksheet name="Calc And Param">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Net Margin]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column-instance column="[Net Margin]" derivation="User" name="[usr:Net Margin:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+<datasource-dependencies datasource="Parameters"><column datatype="real" name="[Parameter 1]" role="measure" type="quantitative" value="100"/></datasource-dependencies>
+
+</view>
+<panes>
+<pane><mark class="Bar"/><encodings><color column="[Parameters].[Parameter 1]"/></encodings><reference-line axis-column="[federated.shop01].[usr:Net Margin:qk]" enable-instant-analytics="true" formula="constant" id="r1" label-type="custom" scope="per-pane" value="0.25" z-order="1"/></pane>
+</panes>
+<rows>[federated.shop01].[usr:Net Margin:qk]</rows>
+<cols>[federated.shop01].[none:Region:nk]</cols>
+</table>
+</worksheet>
+<worksheet name="Table Calc">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk:1]" pivot="key" type="quantitative"><table-calc ordering-type="Rows" type="PctTotal"/></column-instance>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+
+
+</view>
+<panes>
+<pane><mark class="Bar"/><encodings><text column="[federated.shop01].[sum:Sales:qk:1]"/></encodings></pane>
+</panes>
+<rows>[federated.shop01].[sum:Sales:qk:1]</rows>
+<cols>[federated.shop01].[none:Region:nk]</cols>
+</table>
+</worksheet>
+<worksheet name="Measure Names">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Profit]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="Sum" name="[sum:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+
+<filter class="categorical" column="[federated.shop01].[:Measure Names]">
+<groupfilter function="union" user:op="manual">
+<groupfilter function="member" level="[:Measure Names]" member="&quot;[federated.shop01].[sum:Sales:qk]&quot;"/>
+<groupfilter function="member" level="[:Measure Names]" member="&quot;[federated.shop01].[sum:Profit:qk]&quot;"/>
+</groupfilter>
+</filter>
+</view>
+<panes>
+<pane><mark class="Text"/><encodings><text column="[federated.shop01].[Multiple Values]"/></encodings></pane>
+</panes>
+<rows>[federated.shop01].[none:Region:nk]</rows>
+<cols>[federated.shop01].[:Measure Names]</cols>
+</table>
+</worksheet>
+<worksheet name="Sorted Sheet">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+
+<computed-sort column="[federated.shop01].[none:Region:nk]" direction="DESC" using="[federated.shop01].[sum:Sales:qk]"/>
+<manual-sort column="[federated.shop01].[none:Category:nk]" direction="ASC">
+<dictionary>
+<bucket>&quot;Tools&quot;</bucket>
+<bucket>&quot;Books&quot;</bucket>
+<bucket>&quot;Toys, Games&quot;</bucket>
+</dictionary>
+</manual-sort>
+<shelf-sorts>
+<shelf-sort-v2 dimension-to-sort="[federated.shop01].[none:Category:nk]" direction="ASC" is-on-innermost-dimension="true" measure-to-sort-by="[federated.shop01].[sum:Profit:qk]" shelf="columns"/>
+</shelf-sorts>
+</view>
+<panes>
+<pane><mark class="Bar"/></pane>
+</panes>
+<rows>[federated.shop01].[none:Region:nk]</rows>
+<cols>[federated.shop01].[sum:Sales:qk]</cols>
+</table>
+</worksheet>
+<worksheet name="Reference Lines">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+<datasource-dependencies datasource="Parameters"><column datatype="real" name="[Parameter 1]" role="measure" type="quantitative" value="100"/></datasource-dependencies>
+
+</view>
+<panes>
+<pane><mark class="Bar"/><reference-line axis-column="[federated.shop01].[sum:Sales:qk]" enable-instant-analytics="true" formula="constant" id="a" label-type="automatic" scope="per-pane" value="500" z-order="1"/><reference-line axis-column="[federated.shop01].[sum:Sales:qk]" enable-instant-analytics="true" formula="constant" id="b" label="Goal" label-type="custom" reference-parameter="[Parameters].[Parameter 1]" scope="per-table" value="100" z-order="2"/><reference-line axis-column="[federated.shop01].[sum:Sales:qk]" enable-instant-analytics="true" formula="average" id="c" label-type="automatic" scope="per-cell" z-order="3"/><reference-line axis-column="[federated.shop01].[sum:Sales:qk]" enable-instant-analytics="true" formula="percentile" id="d" label-type="automatic" scope="per-cell" z-order="4" paired-id="e"/><reference-line axis-column="[federated.shop01].[sum:Sales:qk]" enable-instant-analytics="true" formula="quantiles" id="f" label-type="automatic" scope="per-cell" z-order="5"/><reference-line axis-column="[federated.shop01].[sum:Sales:qk]" enable-instant-analytics="true" formula="median" id="g" label-type="automatic" scope="per-cell" z-order="6" boxplot-whisker-type="standard"/></pane>
+</panes>
+<rows>[federated.shop01].[sum:Sales:qk]</rows>
+<cols>[federated.shop01].[none:Region:nk]</cols>
+</table>
+</worksheet>
+</worksheets>
+<dashboards>
+
+</dashboards>
+<windows>
+
+</windows>
+</workbook>

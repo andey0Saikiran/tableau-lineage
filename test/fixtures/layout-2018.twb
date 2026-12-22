@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<workbook version="18.1" xmlns:user="http://www.tableausoftware.com/xml/user">
+  <worksheets>
+    <worksheet name="Sales A"/>
+    <worksheet name="Sales B"/>
+  </worksheets>
+  <dashboards>
+    <dashboard name="Old Style">
+      <size maxheight="700" maxwidth="900" minheight="700" minwidth="900" sizing-mode="fixed" />
+      <zones>
+        <zone id="1" x="0" y="0" w="100000" h="100000" type="layout-basic">
+          <zone id="2" x="0" y="0" w="50000" h="100000" name="Sales A" />
+          <zone id="3" x="50000" y="0" w="50000" h="70000" name="Sales B" />
+          <zone id="4" x="50000" y="70000" w="50000" h="30000" type="filter" name="Sales B" param="[ds.old].[Region]" mode="typeinlist" />
+        </zone>
+      </zones>
+    </dashboard>
+  </dashboards>
+</workbook>

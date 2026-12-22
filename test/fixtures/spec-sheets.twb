@@ -1,0 +1,275 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook original-version='18.1' version='18.1' xmlns:user='http://www.tableausoftware.com/xml/user'>
+<datasources>
+<datasource name='Parameters' hasconnection='false'>
+<column caption='Target Sales' datatype='real' name='[Parameter 1]' param-domain-type='range' role='measure' type='quantitative' value='100'/>
+</datasource>
+<datasource caption='Shop Orders' inline='true' name='federated.shop01' version='18.1'>
+<connection class='federated'/>
+<column caption='Region' datatype='string' name='[Region]' role='dimension' type='nominal'></column>
+<column caption='Category' datatype='string' name='[Category]' role='dimension' type='nominal'></column>
+<column caption='Order Date' datatype='date' name='[Order Date]' role='dimension' type='ordinal'></column>
+<column caption='Sales' datatype='real' name='[Sales]' role='measure' type='quantitative'></column>
+<column caption='Profit' datatype='real' name='[Profit]' role='measure' type='quantitative'></column>
+<column caption='Qty' datatype='integer' name='[Qty]' role='measure' type='quantitative'></column>
+<column caption='Customer ID' datatype='integer' name='[Customer ID]' role='dimension' type='nominal'></column>
+<column caption='Ship/Mode + Type' datatype='string' name='[Ship/Mode + Type]' role='dimension' type='nominal'></column>
+<column caption='Rate/Margin + Tax' datatype='real' name='[Rate/Margin + Tax]' role='measure' type='quantitative'></column>
+<column caption='Net Margin' datatype='real' name='[Net Margin]' role='measure' type='quantitative'><calculation class='tableau' formula='SUM([Profit]) / SUM([Sales])'/></column>
+<column caption='Latitude (generated)' datatype='real' name='[Latitude (generated)]' role='measure' type='quantitative'></column>
+<column caption='Longitude (generated)' datatype='real' name='[Longitude (generated)]' role='measure' type='quantitative'></column>
+<column caption='Number of Records' datatype='integer' name='[Number of Records]' role='measure' type='quantitative'></column>
+</datasource>
+</datasources>
+<worksheets>
+<worksheet name="Filter Keep">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+
+<filter class="categorical" column="[federated.shop01].[none:Region:nk]" filter-group="1"><groupfilter function="union"><groupfilter function="member" level="[Region]" member="&quot;East&quot;"/><groupfilter function="member" level="[Region]" member="&quot;West&quot;"/></groupfilter></filter><filter class="categorical" column="[federated.shop01].[none:Category:nk]"><groupfilter function="union"><groupfilter function="member" level="[Category]" member="&quot;Toys&quot;"/></groupfilter></filter>
+</view>
+<panes>
+<pane><mark class="Bar"/></pane>
+</panes>
+<rows>[federated.shop01].[sum:Sales:qk]</rows>
+<cols>[federated.shop01].[none:Region:nk]</cols>
+</table>
+</worksheet>
+<worksheet name="Filter Except">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+
+<filter class="categorical" column="[federated.shop01].[none:Region:nk]" filter-group="1"><groupfilter function="union"><groupfilter function="member" level="[Region]" member="&quot;East&quot;"/><groupfilter function="member" level="[Region]" member="&quot;West&quot;"/></groupfilter></filter><filter class="categorical" column="[federated.shop01].[none:Category:nk]"><groupfilter function="except"><groupfilter function="level-members" level="[Category]"/><groupfilter function="union"><groupfilter function="member" level="[Category]" member="&quot;Toys&quot;"/></groupfilter></groupfilter></filter>
+</view>
+<panes>
+<pane><mark class="Bar"/></pane>
+</panes>
+<rows>[federated.shop01].[sum:Sales:qk]</rows>
+<cols>[federated.shop01].[none:Region:nk]</cols>
+</table>
+</worksheet>
+<worksheet name="Filter Exclusive">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+
+<filter class="categorical" column="[federated.shop01].[none:Category:nk]"><groupfilter function="union" user:ui-enumeration="exclusive"><groupfilter function="member" level="[Category]" member="&quot;Books&quot;"/></groupfilter></filter><filter class="quantitative" column="[federated.shop01].[sum:Sales:qk]" context="true" included-values="in-range"><min>10</min><max>900</max></filter>
+</view>
+<panes>
+<pane><mark class="Bar"/></pane>
+</panes>
+<rows>[federated.shop01].[sum:Sales:qk]</rows>
+<cols>[federated.shop01].[none:Category:nk]</cols>
+</table>
+</worksheet>
+<worksheet name="Titled Sheet">
+<layout-options><title><formatted-text><run>&lt;Sheet Name&gt; vs &lt;[Parameters].[Parameter 1]&gt;Æ
+</run><run>second line</run></formatted-text></title><caption><formatted-text><run>Source: shop orders</run></formatted-text></caption></layout-options>
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+</datasource-dependencies>
+
+
+</view>
+<panes>
+<pane><mark class="Text"/><encodings><text column="[federated.shop01].[sum:Sales:qk]"/></encodings></pane>
+</panes>
+<rows></rows>
+<cols></cols>
+</table>
+</worksheet>
+<worksheet name="Empty Title">
+<layout-options><title><formatted-text><run></run></formatted-text></title></layout-options>
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+</datasource-dependencies>
+
+
+</view>
+<panes>
+<pane><mark class="Text"/></pane>
+</panes>
+<rows></rows>
+<cols></cols>
+</table>
+</worksheet>
+<worksheet name="Fit Entire">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+</datasource-dependencies>
+
+
+</view>
+<panes>
+<pane><mark class="Text"/></pane>
+</panes>
+<rows></rows>
+<cols></cols>
+</table>
+</worksheet>
+<worksheet name="Fit Width">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+</datasource-dependencies>
+
+
+</view>
+<panes>
+<pane><mark class="Text"/></pane>
+</panes>
+<rows></rows>
+<cols></cols>
+</table>
+</worksheet>
+<worksheet name="Fit Height">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+</datasource-dependencies>
+
+
+</view>
+<panes>
+<pane><mark class="Text"/></pane>
+</panes>
+<rows></rows>
+<cols></cols>
+</table>
+</worksheet>
+<worksheet name="Fit Standard">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+</datasource-dependencies>
+
+
+</view>
+<panes>
+<pane><mark class="Text"/></pane>
+</panes>
+<rows></rows>
+<cols></cols>
+</table>
+</worksheet>
+<worksheet name="Shared Sheet">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+
+<filter class="categorical" column="[federated.shop01].[none:Region:nk]" filter-group="1"><groupfilter function="union"><groupfilter function="member" level="[Region]" member="&quot;East&quot;"/><groupfilter function="member" level="[Region]" member="&quot;West&quot;"/></groupfilter></filter>
+</view>
+<panes>
+<pane><mark class="Bar"/></pane>
+</panes>
+<rows>[federated.shop01].[sum:Sales:qk]</rows>
+<cols>[federated.shop01].[none:Region:nk]</cols>
+</table>
+</worksheet>
+</worksheets>
+<dashboards>
+<dashboard name="Overview">
+<size sizing-mode="automatic"/>
+<zones>
+<zone id="1" type-v2="layout-basic" x="0" y="0" w="100000" h="100000">
+<zone id="2" name="Filter Keep" x="0" y="0" w="50000" h="50000"/>
+<zone id="3" name="Shared Sheet" x="50000" y="0" w="50000" h="50000"/>
+<zone id="4" name="Shared Sheet" type-v2="filter" param="[federated.shop01].[none:Region:nk]" mode="checkdropdown" x="0" y="50000" w="20000" h="20000"/>
+<zone id="5" name="Fit Entire" type-v2="color" x="0" y="70000" w="20000" h="20000"/>
+</zone>
+</zones>
+</dashboard>
+<dashboard name="Detail">
+<size sizing-mode="automatic"/>
+<zones>
+<zone id="1" type-v2="layout-basic" x="0" y="0" w="100000" h="100000">
+<zone id="2" name="Filter Keep" x="0" y="0" w="100000" h="100000"/>
+</zone>
+</zones>
+</dashboard>
+</dashboards>
+<windows>
+<window class="worksheet" name="Fit Entire"><viewpoint><zoom type="entire-view"/></viewpoint></window><window class="worksheet" name="Fit Width"><viewpoint><zoom type="fit-width"/></viewpoint></window><window class="worksheet" name="Fit Height"><viewpoint><zoom type="fit-height"/></viewpoint></window><window class="worksheet" name="Fit Standard"><cards/></window><window class="dashboard" name="Overview"><viewpoints><viewpoint name="Filter Keep"><zoom type="fit-width"/></viewpoint></viewpoints></window>
+</windows>
+</workbook>

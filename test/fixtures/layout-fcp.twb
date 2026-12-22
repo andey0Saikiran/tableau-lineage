@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<workbook version="18.1" xmlns:user="http://www.tableausoftware.com/xml/user">
+  <worksheets>
+    <worksheet name="Sales A"/>
+  </worksheets>
+  <dashboards>
+    <dashboard name="Flagged">
+      <size maxheight="500" maxwidth="500" minheight="500" minwidth="500" sizing-mode="fixed" />
+      <zones>
+        <zone id="1" x="0" y="0" w="100000" h="100000" _.fcp.SetMembershipControl.true...type-v2="layout-basic" _.fcp.SetMembershipControl.false...type="layout-basic">
+          <zone id="2" x="0" y="0" w="60000" h="100000" name="Sales A" />
+          <zone id="3" x="60000" y="0" w="40000" h="100000" _.fcp.SetMembershipControl.true...type-v2="paramctrl" param="[Parameters].[Parameter 1]" mode="type_in" />
+        </zone>
+      </zones>
+    </dashboard>
+  </dashboards>
+</workbook>

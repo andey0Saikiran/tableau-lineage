@@ -1,0 +1,381 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook original-version='18.1' version='18.1' xmlns:user='http://www.tableausoftware.com/xml/user'>
+<datasources>
+<datasource name='Parameters' hasconnection='false'>
+<column caption='Target Sales' datatype='real' name='[Parameter 1]' param-domain-type='range' role='measure' type='quantitative' value='100'/>
+</datasource>
+<datasource caption='Shop Orders' inline='true' name='federated.shop01' version='18.1'>
+<connection class='federated'/>
+<column caption='Region' datatype='string' name='[Region]' role='dimension' type='nominal'></column>
+<column caption='Category' datatype='string' name='[Category]' role='dimension' type='nominal'></column>
+<column caption='Order Date' datatype='date' name='[Order Date]' role='dimension' type='ordinal'></column>
+<column caption='Sales' datatype='real' name='[Sales]' role='measure' type='quantitative'></column>
+<column caption='Profit' datatype='real' name='[Profit]' role='measure' type='quantitative'></column>
+<column caption='Qty' datatype='integer' name='[Qty]' role='measure' type='quantitative'></column>
+<column caption='Customer ID' datatype='integer' name='[Customer ID]' role='dimension' type='nominal'></column>
+<column caption='Ship/Mode + Type' datatype='string' name='[Ship/Mode + Type]' role='dimension' type='nominal'></column>
+<column caption='Rate/Margin + Tax' datatype='real' name='[Rate/Margin + Tax]' role='measure' type='quantitative'></column>
+<column caption='Net Margin' datatype='real' name='[Net Margin]' role='measure' type='quantitative'><calculation class='tableau' formula='SUM([Profit]) / SUM([Sales])'/></column>
+<column caption='Latitude (generated)' datatype='real' name='[Latitude (generated)]' role='measure' type='quantitative'></column>
+<column caption='Longitude (generated)' datatype='real' name='[Longitude (generated)]' role='measure' type='quantitative'></column>
+<column caption='Number of Records' datatype='integer' name='[Number of Records]' role='measure' type='quantitative'></column>
+</datasource>
+</datasources>
+<worksheets>
+<worksheet name="Sales by Region">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+
+
+</view>
+<panes>
+<pane><mark class="Bar"/><encodings><color column="[federated.shop01].[none:Region:nk]"/></encodings></pane>
+</panes>
+<rows>[federated.shop01].[sum:Sales:qk]</rows>
+<cols>[federated.shop01].[none:Region:nk]</cols>
+</table>
+</worksheet>
+<worksheet name="KPI Auto">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+</datasource-dependencies>
+
+
+</view>
+<panes>
+<pane><mark class="Automatic"/><encodings><text column="[federated.shop01].[sum:Sales:qk]"/></encodings></pane>
+</panes>
+<rows></rows>
+<cols></cols>
+</table>
+</worksheet>
+<worksheet name="Blank Auto">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+
+</datasource-dependencies>
+
+
+</view>
+<panes>
+<pane><mark class="Automatic"/></pane>
+</panes>
+<rows></rows>
+<cols></cols>
+</table>
+</worksheet>
+<worksheet name="Table Auto">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+
+
+</view>
+<panes>
+<pane><mark class="Automatic"/></pane>
+</panes>
+<rows>([federated.shop01].[none:Region:nk] / [federated.shop01].[none:Category:nk])</rows>
+<cols></cols>
+</table>
+</worksheet>
+<worksheet name="Scatter Auto">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Profit]" role="measure" type="quantitative"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="Sum" name="[sum:Profit:qk]" pivot="key" type="quantitative"/>
+</datasource-dependencies>
+
+
+</view>
+<panes>
+<pane><mark class="Automatic"/></pane>
+</panes>
+<rows>[federated.shop01].[sum:Profit:qk]</rows>
+<cols>[federated.shop01].[sum:Sales:qk]</cols>
+</table>
+</worksheet>
+<worksheet name="Line Auto">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="date" name="[Order Date]" role="dimension" type="ordinal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Order Date]" derivation="Month-Trunc" name="[tmn:Order Date:qk]" pivot="key" type="quantitative"/>
+</datasource-dependencies>
+
+
+</view>
+<panes>
+<pane><mark class="Automatic"/></pane>
+</panes>
+<rows>[federated.shop01].[sum:Sales:qk]</rows>
+<cols>[federated.shop01].[tmn:Order Date:qk]</cols>
+</table>
+</worksheet>
+<worksheet name="Bar Auto">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+
+
+</view>
+<panes>
+<pane><mark class="Automatic"/></pane>
+</panes>
+<rows>[federated.shop01].[none:Region:nk]</rows>
+<cols>[federated.shop01].[sum:Sales:qk]</cols>
+</table>
+</worksheet>
+<worksheet name="Scatter Marks">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Profit]" role="measure" type="quantitative"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="Sum" name="[sum:Profit:qk]" pivot="key" type="quantitative"/>
+</datasource-dependencies>
+
+
+</view>
+<panes>
+<pane><mark class="Circle"/></pane>
+</panes>
+<rows>[federated.shop01].[sum:Profit:qk]</rows>
+<cols>[federated.shop01].[sum:Sales:qk]</cols>
+</table>
+</worksheet>
+<worksheet name="Circle Marks">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+
+
+</view>
+<panes>
+<pane><mark class="Shape"/></pane>
+</panes>
+<rows>[federated.shop01].[none:Region:nk]</rows>
+<cols>[federated.shop01].[sum:Sales:qk]</cols>
+</table>
+</worksheet>
+<worksheet name="Text Table">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+</datasource-dependencies>
+
+
+</view>
+<panes>
+<pane><mark class="Text"/><encodings><text column="[federated.shop01].[sum:Sales:qk]"/></encodings></pane>
+</panes>
+<rows>[federated.shop01].[none:Region:nk]</rows>
+<cols></cols>
+</table>
+</worksheet>
+<worksheet name="Heat Table">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+</datasource-dependencies>
+
+
+</view>
+<panes>
+<pane><mark class="Square"/><encodings><color column="[federated.shop01].[sum:Sales:qk]"/></encodings></pane>
+</panes>
+<rows>[federated.shop01].[none:Region:nk]</rows>
+<cols>[federated.shop01].[none:Category:nk]</cols>
+</table>
+</worksheet>
+<worksheet name="Store Map">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Latitude (generated)]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Longitude (generated)]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column-instance column="[Latitude (generated)]" derivation="None" name="[Latitude (generated)]" pivot="key" type="quantitative"/>
+<column-instance column="[Longitude (generated)]" derivation="None" name="[Longitude (generated)]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+
+
+</view>
+<panes>
+<pane><mark class="Circle"/><encodings><lod column="[federated.shop01].[none:Region:nk]"/></encodings></pane>
+</panes>
+<rows>[federated.shop01].[Latitude (generated)]</rows>
+<cols>[federated.shop01].[Longitude (generated)]</cols>
+</table>
+</worksheet>
+<worksheet name="Encodings">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Profit]" role="measure" type="quantitative"/>
+<column datatype="string" name="[Region]" role="dimension" type="nominal"/>
+<column datatype="string" name="[Category]" role="dimension" type="nominal"/>
+<column datatype="integer" name="[Customer ID]" role="dimension" type="nominal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="Sum" name="[sum:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Region]" derivation="None" name="[none:Region:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Category]" derivation="None" name="[none:Category:nk]" pivot="key" type="nominal"/>
+<column-instance column="[Customer ID]" derivation="None" name="[none:Customer ID:nk]" pivot="key" type="nominal"/>
+</datasource-dependencies>
+
+
+</view>
+<panes>
+<pane><mark class="Bar"/><encodings><color column="[federated.shop01].[sum:Profit:qk]"/><size column="[federated.shop01].[sum:Sales:qk]"/><text column="[federated.shop01].[none:Category:nk]"/><lod column="[federated.shop01].[none:Customer ID:nk]"/><tooltip column="[federated.shop01].[none:Category:nk]"/><shape/></encodings></pane>
+</panes>
+<rows>[federated.shop01].[sum:Sales:qk]</rows>
+<cols>[federated.shop01].[none:Region:nk]</cols>
+</table>
+</worksheet>
+<worksheet name="Two Panes">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column datatype="real" name="[Sales]" role="measure" type="quantitative"/>
+<column datatype="real" name="[Profit]" role="measure" type="quantitative"/>
+<column datatype="date" name="[Order Date]" role="dimension" type="ordinal"/>
+<column-instance column="[Sales]" derivation="Sum" name="[sum:Sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Profit]" derivation="Sum" name="[sum:Profit:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Order Date]" derivation="Year" name="[yr:Order Date:ok]" pivot="key" type="ordinal"/>
+</datasource-dependencies>
+
+
+</view>
+<panes>
+<pane id="1"><mark class="Automatic"/></pane>
+<pane id="2" y-axis-name="[federated.shop01].[sum:Sales:qk]"><mark class="Bar"/></pane>
+<pane id="3" y-axis-name="Profit axis"><mark class="Line"/></pane>
+</panes>
+<rows>([federated.shop01].[sum:Sales:qk] + [federated.shop01].[sum:Profit:qk])</rows>
+<cols>[federated.shop01].[yr:Order Date:ok]</cols>
+</table>
+</worksheet>
+<worksheet name="Empty Sheet">
+
+<table>
+<view>
+<datasources>
+<datasource caption="Shop Orders" name="federated.shop01"/>
+</datasources>
+<datasource-dependencies datasource="federated.shop01">
+
+</datasource-dependencies>
+
+
+</view>
+
+<rows></rows>
+<cols></cols>
+</table>
+</worksheet>
+</worksheets>
+<dashboards>
+
+</dashboards>
+<windows>
+
+</windows>
+</workbook>

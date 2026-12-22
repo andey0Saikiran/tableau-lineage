@@ -1,0 +1,91 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook version='18.1' xmlns:user='http://www.tableausoftware.com/xml/user'>
+  <datasources>
+    <datasource name='federated.shop1' caption='Shop Data'>
+      <connection class='federated'/>
+      <column name='[Region Code]' caption='Region' datatype='string' role='dimension' type='nominal'/>
+      <column name='[Category Code]' caption='Category' datatype='string' role='dimension' type='nominal'/>
+    </datasource>
+    <datasource name='Parameters' hasconnection='false'>
+      <column name='[Parameter 1]' caption='Top N' datatype='integer' role='measure' type='quantitative' param-domain-type='any'/>
+    </datasource>
+  </datasources>
+  <actions>
+    <action caption='Region cross-filter' name='[Action1]'>
+      <activation auto-clear='true' type='on-select'/>
+      <source dashboard='Overview' type='sheet' worksheet='Revenue by Region'/>
+      <command command='tsc:tsl-filter'>
+        <param name='exclude' value='Revenue by Region'/>
+        <param name='special-fields' value='all'/>
+        <param name='target' value='Overview'/>
+      </command>
+    </action>
+    <action caption='Comma exclude' name='[Action2]'>
+      <activation type='on-select'/>
+      <source dashboard='Overview' type='sheet' worksheet='Revenue by Region'/>
+      <command command='tsc:tsl-filter'>
+        <param name='exclude' value='Sales, Net,Trend'/>
+        <param name='special-fields' value='all'/>
+        <param name='target' value='Overview'/>
+      </command>
+    </action>
+    <action caption='Hover highlight' name='[Action3]'>
+      <activation type='on-hover'/>
+      <source dashboard='Overview' type='sheet' worksheet='Trend'/>
+      <command command='tsc:brush'>
+        <param name='field-captions' value='Region, Category'/>
+        <param name='target' value='Overview'/>
+      </command>
+    </action>
+    <action caption='Open docs' name='[Action4]'>
+      <activation type='explicit'/>
+      <source dashboard='Overview' type='sheet' worksheet='Trend'>
+        <exclude-sheet name='Sales, Net'/>
+      </source>
+      <link caption='' expression='https://example.com/region/&lt;[federated.shop1].[Region Code]&gt;'>
+        <url-action-type>browser</url-action-type>
+      </link>
+    </action>
+    <action caption='Filter on fields' name='[Action5]'>
+      <activation type='on-select'/>
+      <source datasource='federated.shop1' type='datasource'/>
+      <link caption='' expression='tsl:Overview?[federated.shop1].[Region Code]=&lt;[federated.shop1].[Region Code]&gt;&amp;[federated.shop1].[Category Code]=&lt;[federated.shop1].[Category Code]&gt;'/>
+    </action>
+    <action caption='Disabled one' enabled='false' name='[Action6]'>
+      <activation type='on-select'/>
+      <source dashboard='Overview' type='sheet' worksheet='Trend'/>
+      <command command='tsc:tsl-filter'><param name='target' value='Overview'/></command>
+    </action>
+    <action caption='Odd command' name='[Action7]'>
+      <command command='x:other'><param name='target' value='Elsewhere'/></command>
+    </action>
+    <nav-action caption='Go to detail' name='[Nav1]'>
+      <activation type='on-select'/>
+      <source dashboard='Overview' type='sheet'/>
+      <params><param name='sheet' value='Detail'/></params>
+    </nav-action>
+    <nav-action caption='Go to sheet' name='[Nav2]'>
+      <activation type='on-select'/>
+      <source dashboard='Overview' type='sheet'/>
+      <params><param name='sheet' value='Revenue by Region'/></params>
+    </nav-action>
+    <edit-parameter-action caption='Pick top n' name='[Param1]'>
+      <activation type='on-select'/>
+      <source dashboard='Overview' type='sheet' worksheet='Trend'/>
+      <agg-type type='attr'/>
+      <clear-option type='do-nothing'/>
+      <params>
+        <param name='source-field' value='[federated.shop1].[none:Region Code:nk]'/>
+        <param name='target-parameter' value='[Parameters].[Parameter 1]'/>
+      </params>
+    </edit-parameter-action>
+    <edit-group-action caption='Pick set' name='[Set1]'>
+      <activation type='on-select'/>
+      <source dashboard='Overview' type='sheet' worksheet='Trend'/>
+      <params>
+        <param name='selection-clear-set-option' value='do-nothing'/>
+        <param name='target-group' value='[federated.shop1].[Region Set]'/>
+      </params>
+    </edit-group-action>
+  </actions>
+</workbook>

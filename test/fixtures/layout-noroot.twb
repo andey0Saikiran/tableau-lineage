@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<workbook version="18.1" xmlns:user="http://www.tableausoftware.com/xml/user">
+  <worksheets>
+    <worksheet name="Sales A"/>
+    <worksheet name="Sales B"/>
+  </worksheets>
+  <dashboards>
+    <dashboard name="No Root">
+      <size maxheight="400" maxwidth="600" minheight="400" minwidth="600" sizing-mode="fixed" />
+      <zones>
+        <zone id="1" x="0" y="0" w="60000" h="100000" name="Sales A" />
+        <zone id="2" x="60000" y="0" w="40000" h="100000" name="Sales B" />
+        <zone id="2" x="0" y="0" w="10000" h="10000" type-v2="empty" />
+        <zone x="0" y="0" w="10000" h="10000" type-v2="empty" />
+      </zones>
+    </dashboard>
+  </dashboards>
+</workbook>

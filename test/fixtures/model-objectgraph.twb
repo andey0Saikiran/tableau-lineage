@@ -1,0 +1,40 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook version='18.1'>
+  <datasources>
+    <datasource name='federated.shop3' caption='Logical Model'>
+      <connection class='federated'>
+        <named-connections>
+          <named-connection name='textscan.ddd' caption='Files'><connection class='textscan'/></named-connection>
+        </named-connections>
+        <relation type='collection'>
+          <relation connection='textscan.ddd' name='Customers.csv' table='[Customers#csv]' type='table'/>
+          <relation connection='textscan.ddd' name='Orders.csv' table='[Orders#csv]' type='table'/>
+        </relation>
+      </connection>
+      <object-graph>
+        <objects>
+          <object caption='Customers.csv' id='Customers.csv_1'>
+            <properties context=''>
+              <relation connection='textscan.ddd' name='Customers.csv' table='[Customers#csv]' type='table'/>
+            </properties>
+          </object>
+          <object caption='Orders.csv' id='Orders.csv_2'>
+            <properties context=''>
+              <relation connection='textscan.ddd' name='Orders.csv' table='[Orders#csv]' type='table'/>
+            </properties>
+          </object>
+        </objects>
+        <relationships>
+          <relationship>
+            <expression op='='>
+              <expression op='[customer_id]'/>
+              <expression op='[cust_id]'/>
+            </expression>
+            <first-end-point object-id='Customers.csv_1'/>
+            <second-end-point object-id='Orders.csv_2'/>
+          </relationship>
+        </relationships>
+      </object-graph>
+    </datasource>
+  </datasources>
+</workbook>

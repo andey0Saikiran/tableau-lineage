@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<workbook version="18.1" xmlns:user="http://www.tableausoftware.com/xml/user">
+  <datasources>
+    <datasource caption="Orders Source" inline="true" name="federated.src1" version="18.1">
+      <column caption="Region" datatype="string" name="[region_code]" role="dimension" type="nominal" />
+      <column caption="Order Date" datatype="date" name="[order_dt]" role="dimension" type="ordinal" />
+      <column caption="Is Large Order" datatype="boolean" name="[Calculation_large]" role="dimension" type="nominal">
+        <calculation class="tableau" formula="[amount] &gt; 100" />
+      </column>
+    </datasource>
+    <datasource hasconnection="false" inline="true" name="Parameters" version="18.1">
+      <column caption="Top N" datatype="integer" name="[Parameter 1]" param-domain-type="range" role="measure" type="quantitative" value="10" />
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name="Revenue Chart"/>
+    <worksheet name="Order Map"/>
+    <worksheet name="Detail Table"/>
+    <worksheet name="Unused Sheet"/>
+  </worksheets>
+  <dashboards>
+    <dashboard name="Main">
+      <layout-options>
+        <title>
+          <formatted-text>
+            <run>Sales Overview</run>
+          </formatted-text>
+        </title>
+      </layout-options>
+      <size maxheight="800" maxwidth="1200" minheight="800" minwidth="1200" sizing-mode="fixed" />
+      <zones>
+        <zone id="1" x="0" y="0" w="100000" h="100000" type-v2="layout-basic">
+          <zone id="2" x="0" y="0" w="100000" h="10000" type-v2="title" />
+          <zone id="3" x="0" y="10000" w="100000" h="90000" type-v2="layout-flow" param="horz" layout-strategy-id="distribute-evenly">
+            <zone id="4" x="0" y="10000" w="25000" h="90000" type-v2="layout-flow" param="vert" is-fixed="true" fixed-size="300">
+              <zone id="5" x="0" y="10000" w="25000" h="10000" type-v2="filter" name="Revenue Chart" param="[federated.src1].[region_code]" mode="checkdropdown" values="relevant" show-apply="true">
+                <zone-style>
+                  <format attr="margin" value="4" />
+                  <format attr="background-color" value="#ffffff" />
+                </zone-style>
+              </zone>
+              <zone id="6" x="0" y="20000" w="25000" h="10000" type-v2="paramctrl" param="[Parameters].[Parameter 1]" mode="slider" />
+              <zone id="7" x="0" y="30000" w="25000" h="10000" type-v2="color" name="Revenue Chart" />
+              <zone id="8" x="0" y="40000" w="25000" h="60000" type-v2="text">
+                <formatted-text>
+                  <run>Notes&#198;
+here</run>
+                  <run> and more</run>
+                </formatted-text>
+              </zone>
+            </zone>
+            <zone id="9" x="25000" y="10000" w="75000" h="90000" type-v2="layout-flow" param="vert">
+              <zone id="10" x="25000" y="10000" w="75000" h="50000" name="Revenue Chart" show-title="false" show-caption="true" />
+              <zone id="11" x="25000" y="60000" w="37500" h="40000" name="Order Map" />
+              <zone id="12" x="62500" y="60000" w="37500" h="40000" name="Detail Table" />
+            </zone>
+          </zone>
+        </zone>
+        <zone id="20" x="70000" y="2000" w="20000" h="6000" type-v2="dashboard-object">
+          <button action="tabdoc:goto-sheet window-id=&quot;{AAAAAAAA-0000-0000-0000-000000000002}&quot;">
+            <button-visual-state>
+              <caption>Go to details</caption>
+              <tooltip-text>Open the second dashboard</tooltip-text>
+            </button-visual-state>
+          </button>
+        </zone>
+        <zone id="21" x="50000" y="2000" w="10000" h="6000" type-v2="dashboard-object">
+          <button action="" button-click-action-metadata="pdf">
+            <export-button-action>tabdoc:abstract-dashboard-button-export-wrapper dashboard-button-export-type="pdf"</export-button-action>
+            <button-visual-state>
+              <tooltip-text>Download PDF</tooltip-text>
+            </button-visual-state>
+          </button>
+        </zone>
+        <zone id="22" x="40000" y="2000" w="5000" h="6000" type-v2="dashboard-object">
+          <button action="">
+            <toggle-action>tabdoc:toggle-button-click-action window-id="{AAAAAAAA-0000-0000-0000-000000000001}" zone-id="22" zone-ids=[23, 24]</toggle-action>
+            <button-visual-state>
+              <image-path>icons/panel.png</image-path>
+            </button-visual-state>
+          </button>
+        </zone>
+        <zone id="23" x="60000" y="20000" w="30000" h="30000" type-v2="layout-flow" param="vert" hidden-by-user="true">
+          <zone id="24" x="60000" y="20000" w="30000" h="15000" type-v2="text">
+            <formatted-text>
+              <run>Hidden note</run>
+            </formatted-text>
+          </zone>
+          <zone id="25" x="60000" y="35000" w="30000" h="15000" name="Detail Table" />
+        </zone>
+        <zone id="26" x="1000" y="1000" w="2000" h="2000" type-v2="filter" name="Revenue Chart" param="[federated.src1].[Calculation_large]" mode="radiolist" />
+        <zone id="27" x="3000" y="1000" w="2000" h="2000" type-v2="filter" name="Order Map" param="[federated.src1].[region_code]" mode="checkdropdown" />
+        <zone id="28" x="5000" y="1000" w="2000" h="2000" type-v2="filter" name="Detail Table" param="[federated.src1].[region_code]" mode="checkdropdown" />
+        <zone id="29" x="7000" y="1000" w="2000" h="2000" type-v2="bitmap" param="C:\pics\logo.png" url="https://example.com/home" />
+        <zone id="30" x="9000" y="1000" w="2000" h="2000" type-v2="web" param="https://example.com/embed" />
+        <zone id="31" x="11000" y="1000" w="2000" h="2000" type-v2="empty" />
+      </zones>
+      <devicelayouts>
+        <devicelayout auto-generated="true" name="Phone">
+          <size maxheight="1400" minheight="800" sizing-mode="vscroll" />
+          <zones>
+            <zone id="1" x="0" y="0" w="100000" h="100000" type-v2="layout-basic">
+              <zone id="10" x="0" y="0" w="100000" h="50000" name="Revenue Chart" />
+              <zone id="11" x="0" y="50000" w="100000" h="50000" name="Order Map" />
+            </zone>
+          </zones>
+        </devicelayout>
+      </devicelayouts>
+      <simple-id uuid="{AAAAAAAA-0000-0000-0000-000000000001}" />
+    </dashboard>
+    <dashboard name="Details">
+      <size maxheight="600" maxwidth="800" minheight="600" minwidth="800" sizing-mode="fixed" />
+      <zones>
+        <zone id="1" x="0" y="0" w="100000" h="100000" type-v2="layout-basic">
+          <zone id="2" x="0" y="0" w="100000" h="100000" name="Detail Table" />
+        </zone>
+        <zone id="3" x="80000" y="0" w="20000" h="10000" type-v2="text">
+          <formatted-text><run>Only if large</run></formatted-text>
+        </zone>
+      </zones>
+    </dashboard>
+  </dashboards>
+  <windows>
+    <window class="dashboard" name="Main">
+      <viewpoints>
+        <viewpoint name="Revenue Chart"><zoom type="entire-view" /></viewpoint>
+        <viewpoint name="Order Map"><zoom type="fit-width" /></viewpoint>
+      </viewpoints>
+      <simple-id uuid="{AAAAAAAA-0000-0000-0000-000000000001}" />
+    </window>
+    <window class="dashboard" name="Details">
+      <simple-id uuid="{AAAAAAAA-0000-0000-0000-000000000002}" />
+    </window>
+    <window class="worksheet" name="Revenue Chart" />
+  </windows>
+  <datagraph>
+    <graph>
+      <nodes>
+        <single-value-field-node fieldname="[federated.src1].[Calculation_large]" node-guid="n1" value-output-guid="out-1" fieldname-input-guid="in-0" />
+        <dashboard-zone-visibility-node node-guid="n2" visibility-input-guid="vis-1" dashboard-identifier="{AAAAAAAA-0000-0000-0000-000000000002}" zone-id="3" />
+        <dashboard-zone-visibility-node node-guid="n3" visibility-input-guid="vis-2" dashboard-identifier="{AAAAAAAA-0000-0000-0000-000000000001}" zone-id="9" />
+      </nodes>
+      <edges>
+        <edge from="out-1" to="vis-1" />
+      </edges>
+    </graph>
+  </datagraph>
+</workbook>

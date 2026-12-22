@@ -1,0 +1,10 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook version='18.1'>
+  <datasources>
+    <datasource name='sqlproxy.ccc' caption='Shared Sales'>
+      <connection class='sqlproxy' dbname='Shared Sales' server='example.invalid'>
+        <relation name='sqlproxy' table='[sqlproxy]' type='table'/>
+      </connection>
+    </datasource>
+  </datasources>
+</workbook>
