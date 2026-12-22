@@ -10,6 +10,7 @@
 
 import { readTwbXml } from './extractor';
 import { extractFiltersFromXml, type WorkbookFilter } from './filterExtractor';
+import { filterExcludes, readSheetFilters } from './sheetFilters';
 import {
   attr,
   buildFieldIndex,
@@ -35,7 +36,6 @@ import type {
   ReferenceLineSpec,
   ShelfSpec,
   SortSpec,
-  WorksheetFilterSpec,
   WorksheetSpec,
 } from './layoutTypes';
 
@@ -361,62 +361,7 @@ function readSorts(view: Element | null, ctx: RefContext): SortSpec[] {
   return out;
 }
 
-// ── Filters ──────────────────────────────────────────────────────────────────
-
-// Our reading of real files, not a documented rule: a filter excludes its
-// members when its top groupfilter is "except", or when any groupfilter in it
-// carries user:ui-enumeration="exclusive".
-function filterExcludes(f: Element): boolean {
-  const top = firstChild(f, 'groupfilter');
-  if (top && attr(top, 'function') === 'except') return true;
-  return descendants(f, 'groupfilter').some((g) => attr(g, 'user:ui-enumeration') === 'exclusive');
-}
-
-function ownFilterMembers(f: Element): string[] {
-  const out: string[] = [];
-  for (const g of descendants(f, 'groupfilter')) {
-    const m = attr(g, 'member');
-    if (m == null || out.length >= MAX_MEMBERS) continue;
-    const clean = m.replace(/^"|"$/g, '');
-    if (!out.includes(clean)) out.push(clean);
-  }
-  return out;
-}
-
-function readFilters(
-  ws: Element,
-  sheetName: string,
-  all: WorkbookFilter[],
-  worksheetNames: Set<string>,
-  ctx: RefContext,
-): WorksheetFilterSpec[] {
-  const own = descendants(ws, 'filter').map((el) => ({
-    el,
-    field: makeRef((attr(el, 'column') || '').trim(), ctx).field,
-    kind: attr(el, 'class') || 'unknown',
-  }));
-  const out: WorksheetFilterSpec[] = [];
-  for (const wf of all) {
-    if (!wf.worksheets.includes(sheetName)) continue;
-    const mine = own.find((o) => o.kind === wf.kind && (o.field === wf.field || o.field.toLowerCase() === wf.field.toLowerCase()));
-    // The workbook-level filter merges every sheet that shows this field, so
-    // the members and range are read again from this sheet's own element.
-    const ownMembers = mine ? ownFilterMembers(mine.el) : [];
-    const minEl = mine ? descendants(mine.el, 'min')[0] : undefined;
-    const maxEl = mine ? descendants(mine.el, 'max')[0] : undefined;
-    out.push({
-      field: clip(wf.field),
-      kind: wf.kind,
-      isContext: mine ? attr(mine.el, 'context') === 'true' : wf.is_context,
-      members: (mine ? ownMembers : wf.members).slice(0, MAX_MEMBERS).map((m) => clip(m)),
-      exclude: mine ? filterExcludes(mine.el) : false,
-      min: mine ? (minEl?.textContent ?? '').trim() || null : wf.range?.min ?? null,
-      max: mine ? (maxEl?.textContent ?? '').trim() || null : wf.range?.max ?? null,
-      sharedWith: wf.worksheets.filter((w) => w !== sheetName && worksheetNames.has(w)),
-    });
-  }
-  return out;
-}
+// ── Measure Values (the sheet's filters themselves are read in sheetFilters.ts) ──
 
 /** Measures behind Measure Values, from the sheet's own filter on Measure Names. */
 function readMeasureValues(ws: Element, ctx: RefContext, notes: string[]): string[] {
@@ -655,7 +600,7 @@ function readWorksheet(
     panes,
     mark,
     chartGuess: guessChart({ mark, rows, cols, panes }),
-    filters: readFilters(ws, name, filters, worksheetNames, ctx),
+    filters: readSheetFilters(ws, name, filters, worksheetNames, (raw) => makeRef(raw, ctx).field),
     sorts: readSorts(view, ctx).slice(0, MAX_SORTS),
     measureValues,
     // The file's marker for a true dual axis is not verified, so this stays unknown.
