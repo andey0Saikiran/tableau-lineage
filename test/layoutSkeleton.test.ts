@@ -638,7 +638,11 @@ env:
     expect(r.files[2].code).toBe('streamlit\nplotly\npandas\ndatabricks-sql-connector\ndatabricks-sdk\n');
     const app = r.files[0].code;
     expect(app).toMatch(/^import os\nimport streamlit as st$/m);
-    expect(app).toContain('from databricks import sql\nfrom databricks.sdk.core import Config\n\ncfg = Config()  # reads the app\'s own credentials from the environment\n\n\ndef run_query(query: str):');
+    expect(app).toContain('from databricks import sql\nfrom databricks.sdk.core import Config\n\ncfg = Config()  # reads the app\'s own credentials from the environment\n');
+    // The SQL connector wants a bare host name, and cfg.host is a URL.
+    expect(app).toContain('SERVER_HOSTNAME = (cfg.host or "").removeprefix("https://").removeprefix("http://").rstrip("/")\n\n\ndef run_query(query: str):');
+    expect(app).toContain('server_hostname=SERVER_HOSTNAME,');
+    expect(app).not.toContain('server_hostname=cfg.host');
     expect(app).toContain('http_path=f"/sql/1.0/warehouses/{os.getenv(\'DATABRICKS_WAREHOUSE_ID\')}",');
     expect(app).toContain('return cursor.fetchall_arrow().to_pandas()');
     expect(app.indexOf('import streamlit as st')).toBeLessThan(app.indexOf('def run_query'));

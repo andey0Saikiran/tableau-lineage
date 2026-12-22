@@ -92,7 +92,9 @@ export function renderWireframeText(variant: LayoutVariant, opts?: { title?: str
       const chars = Array.from(fit(text, inner - pad));
       chars.forEach((ch, i) => put(r, c0 + 1 + pad + i, ch));
     };
-    if (inner > 0 && rowsInside >= 1) write(r0 + 1, oneLine(o.label));
+    // A box too short to have a row inside (a 48 px control on an 800 px
+    // canvas) still shows its name: the label is written into the top edge.
+    if (inner > 0) write(rowsInside >= 1 ? r0 + 1 : r0, oneLine(o.label));
     if (inner > 0 && rowsInside >= 2) write(r0 + 2, sizeText(o) ? `${o.kind} ${sizeText(o)}` : o.kind);
   }
 

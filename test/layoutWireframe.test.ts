@@ -53,6 +53,18 @@ describe('renderWireframeText', () => {
     expect(out).toContain('| filter 1000x800');
   });
 
+  it('writes the label into the top edge of a box too short to have a row inside', () => {
+    // 48 px on an 800 px canvas is two text rows: a top and a bottom edge and nothing between.
+    const v = makeVariant(canvas, [
+      box('Select Measure', 0, 0, 500, 48, { kind: 'parameter' }),
+      box('Trend', 0, 48, 1000, 752),
+    ]);
+    const lines = renderWireframeText(v).split('\n');
+    expect(lines[2]).toMatch(/^\+-Select Measure-+\+$/);
+    expect(lines[3]).toMatch(/^\+-+\+$/);
+    expect(lines.slice(2, 42).join('\n')).toContain('| Trend');
+  });
+
   it('draws floating objects with = and : and paints them on top of tiled ones', () => {
     const v = makeVariant(canvas, [
       box('Float', 100, 100, 400, 300, { floating: true }),
