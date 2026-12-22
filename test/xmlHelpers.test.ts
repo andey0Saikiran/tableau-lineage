@@ -1,0 +1,125 @@
+import { describe, expect, it } from 'vitest';
+import {
+  attr,
+  attrBool,
+  attrNum,
+  buildFieldIndex,
+  buildInstanceIndex,
+  childElements,
+  descendants,
+  localName,
+  parseFieldRef,
+  parseRoot,
+  resolveField,
+  splitBracketGroups,
+} from '../src/lib/xmlHelpers';
+
+const XML = `<?xml version='1.0' encoding='utf-8' ?>
+<workbook>
+  <datasources>
+    <datasource name='Parameters'>
+      <column caption='Top N' datatype='integer' name='[Parameter 1]' role='measure' type='quantitative' value='10' />
+    </datasource>
+    <datasource caption='Orders' name='federated.abc'>
+      <column caption='Region Name' datatype='string' name='[region]' role='dimension' type='nominal' />
+      <column datatype='real' name='[Sales]' role='measure' type='quantitative' />
+      <column caption='Profit Ratio' datatype='real' name='[Calculation_1]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='SUM([Profit])/SUM([Sales])' />
+      </column>
+      <column caption='Ratio: A to B' datatype='real' name='[a:b]' role='measure' type='quantitative' />
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='Sheet 1'>
+      <table>
+        <view>
+          <datasources><datasource caption='Orders' name='federated.abc' /></datasources>
+          <datasource-dependencies datasource='federated.abc'>
+            <column caption='Only In Sheet' datatype='string' name='[stub]' role='dimension' type='nominal' />
+            <column-instance column='[Sales]' derivation='Sum' name='[sum:Sales:qk]' pivot='key' type='quantitative' />
+            <column-instance column='[Sales]' derivation='Sum' name='[pcto:sum:Sales:qk]' pivot='key' type='quantitative'>
+              <table-calc ordering-type='Rows' type='PctTotal' />
+            </column-instance>
+          </datasource-dependencies>
+        </view>
+        <_.fcp.SomeFlag.true...rows>[federated.abc].[none:region:nk]</_.fcp.SomeFlag.true...rows>
+      </table>
+    </worksheet>
+  </worksheets>
+</workbook>`;
+
+describe('xmlHelpers', () => {
+  const root = parseRoot(XML);
+
+  it('reads attributes without confusing absent and empty', () => {
+    const ds = descendants(root, 'datasource')[1];
+    expect(attr(ds, 'caption')).toBe('Orders');
+    expect(attr(ds, 'nope')).toBeNull();
+    expect(attrNum(descendants(root, 'column')[0], 'value')).toBe(10);
+    expect(attrNum(ds, 'caption')).toBeNull();
+    expect(attrBool(ds, 'nope')).toBeNull();
+  });
+
+  it('matches elements written behind a feature-flag prefix', () => {
+    const table = descendants(root, 'table')[0];
+    const rows = childElements(table, 'rows');
+    expect(rows).toHaveLength(1);
+    expect(localName(rows[0])).toBe('rows');
+  });
+
+  it('finds attributes written behind a feature-flag prefix, preferring the newer form', () => {
+    const zone = parseRoot(
+      `<zone _.fcp.SetMembershipControl.false...type='filter' _.fcp.SetMembershipControl.true...type-v2='filter' ` +
+        `_.fcp.X.false...mode='old' _.fcp.X.true...mode='new' id='4' />`,
+    );
+    expect(attr(zone, 'type-v2')).toBe('filter');
+    expect(attr(zone, 'type')).toBe('filter');
+    expect(attr(zone, 'mode')).toBe('new');
+    expect(attr(zone, 'id')).toBe('4');
+    expect(attr(zone, 'name')).toBeNull();
+  });
+
+  it('splits bracket groups and unescapes a doubled closing bracket', () => {
+    expect(splitBracketGroups('[federated.abc].[none:region:nk]')).toEqual(['federated.abc', 'none:region:nk']);
+    expect(splitBracketGroups('[a]]b]')).toEqual(['a]b']);
+    expect(splitBracketGroups('([ds].[x] / [ds].[y])')).toEqual(['ds', 'x', 'ds', 'y']);
+  });
+
+  it('parses an instance token on the first and last colon', () => {
+    expect(parseFieldRef('[federated.abc].[none:region:nk]')).toMatchObject({
+      datasource: 'federated.abc',
+      column: 'region',
+      prefix: 'none',
+      suffix: 'nk',
+    });
+    expect(parseFieldRef('[federated.abc].[sum:a:b:qk]')).toMatchObject({ column: 'a:b', prefix: 'sum', suffix: 'qk' });
+    // A plain column whose name contains a colon is not an instance.
+    expect(parseFieldRef('[Ratio: A to B]')).toMatchObject({ column: 'Ratio: A to B', prefix: null, suffix: null });
+  });
+
+  it('resolves captions from the named data source, with fallbacks', () => {
+    const index = buildFieldIndex(root);
+    expect(resolveField(parseFieldRef('[federated.abc].[none:region:nk]'), index)).toMatchObject({
+      field: 'Region Name',
+      datasourceLabel: 'Orders',
+    });
+    // No caption: the internal name is the field name.
+    expect(resolveField(parseFieldRef('[federated.abc].[sum:Sales:qk]'), index).field).toBe('Sales');
+    expect(resolveField(parseFieldRef('[federated.abc].[usr:Calculation_1:qk]'), index).meta?.isCalculation).toBe(true);
+    expect(resolveField(parseFieldRef('[Parameters].[Parameter 1]'), index)).toMatchObject({ field: 'Top N' });
+    expect(resolveField(parseFieldRef('[Parameters].[Parameter 1]'), index).meta?.isParameter).toBe(true);
+    // Only declared on a worksheet stub: found by the document-wide sweep.
+    expect(resolveField(parseFieldRef('[federated.abc].[none:stub:nk]'), index).field).toBe('Only In Sheet');
+    // A nested table-calculation derivation is peeled off.
+    expect(resolveField(parseFieldRef('[federated.abc].[pcto:sum:Sales:qk]'), index).field).toBe('Sales');
+    expect(resolveField(parseFieldRef('[federated.abc].[:Measure Names]'), index).field).toBe('Measure Names');
+    expect(resolveField(parseFieldRef('[federated.abc].[none:unknown_col:nk]'), index).field).toBe('unknown_col');
+  });
+
+  it('indexes column instances per data source', () => {
+    const ws = descendants(root, 'worksheet')[0];
+    const inst = buildInstanceIndex(ws).get('federated.abc')!;
+    expect(inst.get('sum:Sales:qk')).toMatchObject({ column: 'Sales', derivation: 'Sum', tableCalc: false });
+    expect(inst.get('pcto:sum:Sales:qk')?.tableCalc).toBe(true);
+  });
+});

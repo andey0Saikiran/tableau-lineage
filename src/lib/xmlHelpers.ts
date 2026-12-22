@@ -1,0 +1,371 @@
+// Small XML helpers shared by the layout, worksheet-spec and interaction
+// extractors. They exist for two reasons. @xmldom/xmldom (the parser used in
+// Node, for tests and the MCP server) has no closest(), querySelector(),
+// children or firstElementChild. And three extractors need the same rules for
+// turning a Tableau field reference into the caption a person would recognise.
+
+import { TableauExtractionError, isTopLevelDatasource } from './extractor';
+
+export function parseRoot(xmlString: string): Element {
+  const doc = new DOMParser().parseFromString(xmlString, 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length > 0) {
+    throw new TableauExtractionError('Could not parse the workbook XML (.twb).');
+  }
+  const root = doc.documentElement;
+  if (!root) throw new TableauExtractionError('Empty or invalid workbook XML.');
+  return root;
+}
+
+// Newer Tableau versions write some elements behind a feature-flag prefix, for
+// example "_.fcp.ObjectModelEncapsulateLegacy.true...relation". The part after
+// the three dots is the real element name.
+const FCP_PREFIX = /^_\.fcp\.[^.]+\.(?:true|false)\.\.\./;
+
+/** Element name with any feature-flag prefix removed. */
+export function localName(el: Element): string {
+  return (el.nodeName || '').replace(FCP_PREFIX, '');
+}
+
+/** Direct child elements, optionally only those named `tag`. */
+export function childElements(el: Element, tag?: string): Element[] {
+  const out: Element[] = [];
+  const kids = el.childNodes;
+  if (!kids) return out;
+  for (let i = 0; i < kids.length; i++) {
+    const k = kids[i] as Element;
+    if (k.nodeType !== 1) continue;
+    if (tag && localName(k) !== tag) continue;
+    out.push(k);
+  }
+  return out;
+}
+
+export function firstChild(el: Element, tag: string): Element | null {
+  return childElements(el, tag)[0] ?? null;
+}
+
+/** Every descendant element named `tag`, in document order. */
+export function descendants(el: Element, tag: string): Element[] {
+  const out: Element[] = [];
+  const walk = (node: Element) => {
+    const kids = node.childNodes;
+    if (!kids) return;
+    for (let i = 0; i < kids.length; i++) {
+      const k = kids[i] as Element;
+      if (k.nodeType !== 1) continue;
+      if (localName(k) === tag) out.push(k);
+      walk(k);
+    }
+  };
+  walk(el);
+  return out;
+}
+
+const FCP_ATTR = /^_\.fcp\.[^.]+\.(true|false)\.\.\.(.+)$/;
+
+/** "true" or "false" for an element written behind a feature-flag prefix, else null. */
+export function fcpVariant(el: Element): 'true' | 'false' | null {
+  const m = /^_\.fcp\.[^.]+\.(true|false)\.\.\./.exec(el.nodeName || '');
+  return m ? (m[1] as 'true' | 'false') : null;
+}
+
+/**
+ * Attribute value, or null when the attribute is absent (xmldom versions
+ * disagree on what an absent attribute returns, so presence is checked first).
+ *
+ * Attributes can also sit behind a feature-flag prefix, for example
+ * "_.fcp.SetMembershipControl.true...type-v2". Asking for "type-v2" finds it.
+ * When both a .true and a .false form of the same name exist, the .true form
+ * (the newer schema) wins.
+ */
+export function attr(el: Element, name: string): string | null {
+  if (typeof el.hasAttribute !== 'function') return null;
+  if (el.hasAttribute(name)) {
+    const v = el.getAttribute(name);
+    return v == null ? null : v;
+  }
+  const attrs = el.attributes;
+  if (!attrs) return null;
+  let legacy: string | null = null;
+  for (let i = 0; i < attrs.length; i++) {
+    const a = attrs[i] ?? attrs.item(i);
+    if (!a) continue;
+    const m = FCP_ATTR.exec(a.name);
+    if (!m || m[2] !== name) continue;
+    if (m[1] === 'true') return a.value;
+    legacy = a.value;
+  }
+  return legacy;
+}
+
+export function attrNum(el: Element, name: string): number | null {
+  const v = attr(el, name);
+  if (v == null || v.trim() === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** "true" / "false" become booleans; anything else, or a missing attribute, is null. */
+export function attrBool(el: Element, name: string): boolean | null {
+  const v = attr(el, name);
+  if (v === 'true') return true;
+  if (v === 'false') return false;
+  return null;
+}
+
+/** True when `el` has an ancestor named `tag` below `stopAt` (or anywhere, when stopAt is omitted). */
+export function hasAncestor(el: Element, tag: string, stopAt?: Element | null): boolean {
+  for (let p = el.parentNode as Element | null; p && p !== stopAt; p = p.parentNode as Element | null) {
+    if (p.nodeType === 1 && localName(p) === tag) return true;
+  }
+  return false;
+}
+
+/** Text content with runs of whitespace collapsed and the ends trimmed. */
+export function plainText(el: Element | null): string {
+  if (!el) return '';
+  return (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+}
+
+// ── Field references ─────────────────────────────────────────────────────────
+
+export interface ColumnMeta {
+  /** Internal column name without brackets. */
+  name: string;
+  caption: string | null;
+  role: 'dimension' | 'measure' | null;
+  /** nominal, ordinal or quantitative, as written. */
+  type: string | null;
+  datatype: string | null;
+  isCalculation: boolean;
+  /** True for a column of the Parameters data source. */
+  isParameter: boolean;
+}
+
+export interface DatasourceMeta {
+  /** Internal name, e.g. "federated.0abc123". */
+  name: string;
+  /** Caption when the data source has one, else the internal name. */
+  label: string;
+  /** Keyed by internal column name without brackets. */
+  columns: Map<string, ColumnMeta>;
+}
+
+export interface FieldIndex {
+  datasources: Map<string, DatasourceMeta>;
+  /**
+   * Internal column name to metadata across the whole document, first one wins.
+   * Needed for published data sources, where captions only exist on the column
+   * stubs inside each worksheet's dependencies and not on the data source.
+   */
+  global: Map<string, ColumnMeta>;
+}
+
+export const PARAMETERS_DATASOURCE = 'Parameters';
+
+export function stripBrackets(s: string): string {
+  const t = s.trim();
+  return t.startsWith('[') && t.endsWith(']') ? t.slice(1, -1).replace(/\]\]/g, ']') : t;
+}
+
+function columnMeta(col: Element, isParameter: boolean): ColumnMeta | null {
+  const rawName = attr(col, 'name');
+  if (!rawName) return null;
+  const role = attr(col, 'role');
+  return {
+    name: stripBrackets(rawName),
+    caption: attr(col, 'caption'),
+    role: role === 'dimension' || role === 'measure' ? role : null,
+    type: attr(col, 'type'),
+    datatype: attr(col, 'datatype'),
+    isCalculation: childElements(col, 'calculation').length > 0,
+    isParameter,
+  };
+}
+
+export function buildFieldIndex(root: Element): FieldIndex {
+  const datasources = new Map<string, DatasourceMeta>();
+  for (const ds of descendants(root, 'datasource')) {
+    if (!isTopLevelDatasource(ds, root)) continue;
+    const name = attr(ds, 'name') || '';
+    if (!name) continue;
+    const isParameters = name === PARAMETERS_DATASOURCE;
+    const columns = new Map<string, ColumnMeta>();
+    for (const col of descendants(ds, 'column')) {
+      // Skip the columns of a data source nested inside this one.
+      if (hasAncestor(col, 'datasource', ds)) continue;
+      const meta = columnMeta(col, isParameters);
+      if (meta && !columns.has(meta.name)) columns.set(meta.name, meta);
+    }
+    datasources.set(name, { name, label: attr(ds, 'caption') || name, columns });
+  }
+
+  const global = new Map<string, ColumnMeta>();
+  for (const col of descendants(root, 'column')) {
+    const meta = columnMeta(col, false);
+    if (!meta || !meta.caption) continue;
+    if (!global.has(meta.name)) global.set(meta.name, meta);
+  }
+  return { datasources, global };
+}
+
+/**
+ * "[a].[b]" becomes ["a", "b"]. A closing bracket inside a name is written
+ * doubled ("]]") and is unescaped here. Text outside brackets is ignored.
+ */
+export function splitBracketGroups(ref: string): string[] {
+  const out: string[] = [];
+  let i = 0;
+  while (i < ref.length) {
+    if (ref[i] !== '[') {
+      i++;
+      continue;
+    }
+    let j = i + 1;
+    let buf = '';
+    while (j < ref.length) {
+      if (ref[j] === ']') {
+        if (ref[j + 1] === ']') {
+          buf += ']';
+          j += 2;
+          continue;
+        }
+        break;
+      }
+      buf += ref[j];
+      j++;
+    }
+    out.push(buf);
+    i = j + 1;
+  }
+  return out;
+}
+
+export interface ParsedFieldRef {
+  raw: string;
+  /** Internal data source name, when the reference names one. */
+  datasource: string | null;
+  /** The last bracket group as written, without brackets: "none:Region:nk" or "Region". */
+  token: string;
+  /** Internal column name without brackets: "Region". */
+  column: string;
+  /** Lower-case derivation prefix of an instance token ("sum", "none", "usr", "yr"); null for a plain column. */
+  prefix: string | null;
+  /** Instance suffix ("nk", "ok", "qk"); null for a plain column. */
+  suffix: string | null;
+}
+
+// An instance token looks like "sum:Sales:qk": a lower-case derivation, the
+// column, then a two-letter kind. The column itself may contain colons, so the
+// split is on the first and the last colon. Some table calculations append an
+// index ("...:qk:1"); it is dropped.
+const INSTANCE_TOKEN = /^([a-z][a-z0-9-]*):(.+):([a-z]{2})(?::\d+)?$/;
+
+export function parseFieldRef(raw: string): ParsedFieldRef {
+  const groups = splitBracketGroups(raw);
+  const token = groups.length ? groups[groups.length - 1] : raw.trim();
+  const datasource = groups.length >= 2 ? groups[groups.length - 2] : null;
+  const m = INSTANCE_TOKEN.exec(token);
+  if (m) return { raw, datasource, token, column: m[2], prefix: m[1], suffix: m[3] };
+  return { raw, datasource, token, column: token, prefix: null, suffix: null };
+}
+
+export interface ResolvedField {
+  /** Caption a person would recognise; falls back to the internal name. */
+  field: string;
+  /** Caption of the data source, when the reference names one that exists. */
+  datasourceLabel: string | null;
+  meta: ColumnMeta | null;
+}
+
+const PSEUDO_FIELDS: Record<string, string> = {
+  ':Measure Names': 'Measure Names',
+  'Multiple Values': 'Measure Values',
+};
+
+/** Measure Names / Measure Values placeholder, or null for a real field. */
+export function pseudoFieldLabel(column: string): string | null {
+  return PSEUDO_FIELDS[column] ?? null;
+}
+
+/**
+ * Caption for a parsed reference. Looks in the named data source first, then
+ * in every data source, then in the document-wide sweep, and finally falls
+ * back to the internal column name.
+ */
+export function resolveField(parsed: ParsedFieldRef, index: FieldIndex): ResolvedField {
+  const ds = parsed.datasource ? index.datasources.get(parsed.datasource) ?? null : null;
+  const pseudo = pseudoFieldLabel(parsed.column);
+  if (pseudo) return { field: pseudo, datasourceLabel: ds?.label ?? null, meta: null };
+
+  // A table-calculation instance can nest a second derivation in front of the
+  // column ("pcto:sum:Sales:qk" parses to column "sum:Sales"). Try the column
+  // as written first, then with one leading "word:" removed.
+  const candidates = [parsed.column];
+  const inner = /^[a-z][a-z0-9-]*:(.+)$/.exec(parsed.column);
+  if (inner) candidates.push(inner[1]);
+
+  for (const name of candidates) {
+    let meta = ds?.columns.get(name) ?? null;
+    if (!meta && !ds) {
+      for (const other of index.datasources.values()) {
+        meta = other.columns.get(name) ?? null;
+        if (meta) break;
+      }
+    }
+    if (!meta) meta = index.global.get(name) ?? null;
+    if (meta) return { field: meta.caption || meta.name, datasourceLabel: ds?.label ?? null, meta };
+  }
+  return { field: parsed.column, datasourceLabel: ds?.label ?? null, meta: null };
+}
+
+// ── Column instances ─────────────────────────────────────────────────────────
+
+/** One <column-instance>: how a column is used on a shelf (aggregated, as a date part, and so on). */
+export interface ColumnInstance {
+  /** Instance token without brackets, e.g. "sum:Sales:qk". */
+  token: string;
+  /** Internal column name without brackets. */
+  column: string;
+  /** The derivation attribute exactly as written: Sum, Avg, None, User, Year, Month-Trunc. */
+  derivation: string | null;
+  /** nominal, ordinal or quantitative. */
+  type: string | null;
+  pivot: string | null;
+  /** True when the instance carries a <table-calc>. */
+  tableCalc: boolean;
+}
+
+/**
+ * Column instances declared under `scope` (a worksheet, a dashboard, or the
+ * whole workbook), keyed by internal data source name and then by instance
+ * token. This is the authoritative link from "[sum:Sales:qk]" to the column and
+ * the aggregation; parseFieldRef is the fallback when an instance is missing.
+ */
+export function buildInstanceIndex(scope: Element): Map<string, Map<string, ColumnInstance>> {
+  const out = new Map<string, Map<string, ColumnInstance>>();
+  for (const block of descendants(scope, 'datasource-dependencies')) {
+    const ds = attr(block, 'datasource') || '';
+    let map = out.get(ds);
+    if (!map) {
+      map = new Map();
+      out.set(ds, map);
+    }
+    for (const ci of childElements(block, 'column-instance')) {
+      const name = attr(ci, 'name');
+      const column = attr(ci, 'column');
+      if (!name || !column) continue;
+      const token = stripBrackets(name);
+      if (map.has(token)) continue;
+      map.set(token, {
+        token,
+        column: stripBrackets(column),
+        derivation: attr(ci, 'derivation'),
+        type: attr(ci, 'type'),
+        pivot: attr(ci, 'pivot'),
+        tableCalc: childElements(ci, 'table-calc').length > 0,
+      });
+    }
+  }
+  return out;
+}
