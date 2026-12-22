@@ -48,7 +48,7 @@ describe('loading a workbook', () => {
 
   it('refuses a document with more elements than the limit, with the count and the limit in the message', () => {
     const xml = '<workbook>' + '<a/>'.repeat(MAX_XML_ELEMENTS + 5) + '</workbook>';
-    expect(() => parseXmlDocument(xml)).toThrow(/1,000,006 XML elements, more than the limit of 1,000,000/);
+    expect(() => parseXmlDocument(xml)).toThrow(/500,006 XML elements, more than the limit of 500,000/);
   });
 
   it('shares one parsed document between readers of the same text', () => {

@@ -50,7 +50,7 @@ export default function App() {
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
   const t = useMemo(() => makeT(language), [language]);
-  const { showToast, ToastViewport } = useToast();
+  const { showToast, ToastViewport } = useToast(t);
   const {
     status, result, sql, filters, audit, dashboards, provenance, partialSections,
     reportHtml, error, analyze, reset, clearError,
@@ -66,10 +66,10 @@ export default function App() {
   const prevStatus = useRef(status);
   useEffect(() => {
     if (status === 'done' && prevStatus.current !== 'done') {
-      showToast(t('workbookAnalyzed'), 'success');
+      showToast({ key: 'workbookAnalyzed' }, 'success');
     }
     prevStatus.current = status;
-  }, [status, showToast, t]);
+  }, [status, showToast]);
 
   // When results appear (or we reset), put the viewport at the top so the user
   // lands on the stats, not scrolled down into the tall graph.
@@ -108,7 +108,7 @@ export default function App() {
       const blob = await res.blob();
       await analyze(new File([blob], 'Sample Workbook.twbx', { type: 'application/octet-stream' }));
     } catch {
-      showToast('Sample workbook is unavailable', 'error');
+      showToast({ key: 'sampleUnavailable' }, 'error');
     }
   };
 
@@ -192,8 +192,8 @@ export default function App() {
                     onClick={() => {
                       navigator.clipboard
                         .writeText('claude mcp add tableau-lineage -- npx -y tableau-lineage-mcp')
-                        .then(() => showToast('Install command copied', 'success'))
-                        .catch(() => showToast('Could not copy', 'error'));
+                        .then(() => showToast({ key: 'installCopied' }, 'success'))
+                        .catch(() => showToast({ key: 'couldNotCopy' }, 'error'));
                     }}
                     title="Copy the install command for Claude Code or Cursor"
                     className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-white px-2.5 py-1.5 font-mono text-xs text-ink transition-colors hover:border-brand-500 hover:text-brand-600"
@@ -217,7 +217,7 @@ export default function App() {
         ) : (
           <section className="mx-auto max-w-[96rem] space-y-5 px-4 pb-12 pt-8 sm:px-6">
             <div className="flex items-center gap-2 text-sm text-muted">
-              <span className="font-semibold text-ink">{result.fileLabel}</span>
+              <h1 className="font-semibold text-ink">{result.fileLabel}</h1>
               <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">
                 Analyzed locally
               </span>
@@ -227,11 +227,11 @@ export default function App() {
 
             <ResultActions
               t={t}
-              bundle={{ result, audit, filters, sql, dashboards, provenance }}
+              bundle={{ result, audit, filters, sql, dashboards, provenance, failedSections: partialSections }}
               reportHtml={reportHtml}
               onReset={() => {
                 reset();
-                showToast(t('readyForNew'));
+                showToast({ key: 'readyForNew' });
               }}
               toast={showToast}
             />

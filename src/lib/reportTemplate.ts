@@ -8,7 +8,7 @@
 
 import templateHtml from '../assets/report-template.html?raw';
 import visNetworkSource from '../vendor/vis-network.min.js?raw';
-import type { ExtractResult } from './types';
+import type { ExtractResult, Parameter } from './types';
 
 function htmlEscape(s: string): string {
   return s
@@ -29,6 +29,23 @@ function jsonForScript(value: unknown): string {
     .split(PS).join('\\u2029');
 }
 
+// vis-network ships a source-map comment that points at a file the report
+// does not carry, so a browser's developer tools would look for it and fail.
+const VIS_SOURCE = visNetworkSource.replace(/\n?\/\/# sourceMappingURL=[^\n]*/g, '');
+
+/**
+ * The report's data dictionary prints a parameter's allowed values and says
+ * "Any" when there are none. A range parameter has no list but does store its
+ * bounds, so those are written out in the same place instead.
+ */
+function parametersForReport(params: Parameter[]): Parameter[] {
+  return params.map((p) => {
+    if (p.allowed_values || !p.range || (p.range.min === null && p.range.max === null)) return p;
+    const step = p.range.step !== null ? `, step ${p.range.step}` : '';
+    return { ...p, allowed_values: [{ value: `range ${p.range.min ?? 'any'} to ${p.range.max ?? 'any'}${step}` }] };
+  });
+}
+
 export function buildReportHtml(result: ExtractResult): string {
   const fileLabel = result.fileLabel || 'Tableau Workbook';
 
@@ -38,10 +55,10 @@ export function buildReportHtml(result: ExtractResult): string {
   // those payloads) can never be mistaken for a later placeholder. The function
   // replacer also means `$` in the JSON / vis source is treated literally.
   const tokens: Record<string, string> = {
-    '/*__VIS_NETWORK__*/': visNetworkSource,
+    '/*__VIS_NETWORK__*/': VIS_SOURCE,
     __FILE_LABEL__: htmlEscape(fileLabel),
     __JSON_DATA__: jsonForScript(result.fields),
-    __PARAMS_JSON__: jsonForScript(result.parameters),
+    __PARAMS_JSON__: jsonForScript(parametersForReport(result.parameters)),
     __WORKSHEETS_JSON__: jsonForScript(result.worksheets ?? []),
     __DS_COUNT__: String(result.stats.datasources),
     __CALC_COUNT__: String(result.stats.calculated_fields),

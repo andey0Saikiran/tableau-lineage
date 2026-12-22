@@ -469,11 +469,13 @@ export function summarizeFilter(d: SummaryInput): string | undefined {
     return clip(`keeps members in the range ${d.rangeFrom ?? '(no start stored)'} to ${d.rangeTo ?? '(no end stored)'}`);
   }
   if (d.kind === 'quantitative') {
-    const parts: string[] = [];
-    if (d.min != null) parts.push(`min ${tidy(d.min, 100)}`);
-    if (d.max != null) parts.push(`max ${tidy(d.max, 100)}`);
-    if (d.includedValues) parts.push(`included values ${d.includedValues}`);
-    return clip(parts.length ? `quantitative range: ${parts.join(', ')}` : 'quantitative filter with no limits stored');
+    const limits: string[] = [];
+    if (d.min != null) limits.push(`min ${tidy(d.min, 100)}`);
+    if (d.max != null) limits.push(`max ${tidy(d.max, 100)}`);
+    const included = d.includedValues ? `included values ${d.includedValues}` : '';
+    // With neither limit stored, "range: included values in-range" would read as if a range were known.
+    if (limits.length === 0) return clip(`quantitative filter with no limits stored${included ? ` (${included})` : ''}`);
+    return clip(`quantitative range: ${limits.concat(included ? [included] : []).join(', ')}`);
   }
   if (d.kind === 'categorical') {
     if (d.members.length === 0) return 'no member selection stored';

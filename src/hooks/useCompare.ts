@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import type { WorkbookDiff, WorkbookSnapshot } from '../lib/diff';
+import { workbookXml } from './useWorkbook';
 
 /** One step in a version chain: what changed between two consecutive files. */
 export interface DiffStep {
@@ -31,7 +32,7 @@ export function useCompare() {
     setError(null);
     setSteps(null);
     try {
-      const [{ extractFromTwbx }, filterMod, { extractSqlFromTwbx }, dashMod, { diffWorkbooks }] =
+      const [{ extractFromXml }, filterMod, { extractSqlFromXml }, dashMod, { diffWorkbooks }] =
         await Promise.all([
           import('../lib/extractor'),
           import('../lib/filterExtractor'),
@@ -43,9 +44,12 @@ export function useCompare() {
       const snapshot = async (file: File, index: number): Promise<WorkbookSnapshot> => {
         const buffer = await file.arrayBuffer();
         const base = file.name.replace(/\.twbx?$/i, '');
-        const result = extractFromTwbx(buffer, file.name);
+        // Same rule as the single-file upload: .twb and .twbx both work.
+        const xml = workbookXml(file.name, buffer);
+        const result = extractFromXml(xml, file.name);
+        if (result.fields.length === 0) throw new Error('No calculated fields were found in this workbook.');
         try {
-          result.worksheets = filterMod.extractWorksheetsFromTwbx(buffer, file.name);
+          result.worksheets = filterMod.extractWorksheetsFromXml(xml, file.name);
         } catch {
           result.worksheets = [];
         }
@@ -61,10 +65,10 @@ export function useCompare() {
           // so the position disambiguates them in the output.
           label: `${index + 1}. ${base}`,
           result,
-          filters: safe(() => filterMod.extractFiltersFromTwbx(buffer, file.name)),
-          sql: safe(() => extractSqlFromTwbx(buffer, file.name)),
-          dashboards: safe(() => dashMod.extractDashboardsFromTwbx(buffer, file.name)),
-          provenance: safe(() => dashMod.extractProvenanceFromTwbx(buffer, file.name)),
+          filters: safe(() => filterMod.extractFiltersFromXml(xml, file.name)),
+          sql: safe(() => extractSqlFromXml(xml, file.name)),
+          dashboards: safe(() => dashMod.extractDashboardsFromXml(xml, file.name)),
+          provenance: safe(() => dashMod.extractProvenanceFromXml(xml, file.name)),
         };
       };
 

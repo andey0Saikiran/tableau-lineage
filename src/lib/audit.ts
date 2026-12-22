@@ -12,6 +12,7 @@ import type { ExtractResult } from './types';
 import type { FilterExtractResult } from './filterExtractor';
 import type { SqlExtractResult } from './sqlExtractor';
 import type { DashboardExtractResult, ProvenanceExtractResult } from './dashboardExtractor';
+import { namesFoundInSql } from './sqlNameScan';
 
 // ── Shared helpers ────────────────────────────────────────────────────────────
 
@@ -81,7 +82,11 @@ export interface AuditInput {
  * mentions it, or any reachable calculation depends on it (transitively).
  * Everything else is dead weight.
  */
-function computeReachable(input: AuditInput): { reachable: Set<string>; commentOnly: Set<string> } {
+function computeReachable(input: AuditInput): {
+  reachable: Set<string>;
+  commentOnly: Set<string>;
+  sqlScanLimited: boolean;
+} {
   const { result, filters, sql } = input;
   const reachable = new Set<string>();
   const queue: string[] = [];
@@ -103,11 +108,12 @@ function computeReachable(input: AuditInput): { reachable: Set<string>; commentO
 
   // Roots: anything named in stored SQL (custom SQL can reference columns the
   // rest of the workbook never mentions).
-  for (const q of sql?.custom_sql ?? []) {
-    for (const col of result.allColumns) {
-      if (new RegExp(`\\b${escapeRe(col.name)}\\b`, 'i').test(q.sql)) push(col.name);
-    }
-  }
+  const scan = namesFoundInSql(
+    result.allColumns.map((c) => c.name),
+    (sql?.custom_sql ?? []).map((q) => q.sql),
+  );
+  for (const name of scan.found) push(name);
+  const sqlScanLimited = scan.limited;
   for (const f of sql?.rawsql_calculations ?? []) push(f.field_name);
 
   // Walk upstream: a used calculation keeps everything it depends on alive.
@@ -137,11 +143,7 @@ function computeReachable(input: AuditInput): { reachable: Set<string>; commentO
     }
   }
 
-  return { reachable, commentOnly };
-}
-
-function escapeRe(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return { reachable, commentOnly, sqlScanLimited };
 }
 
 function findDeadWeight(input: AuditInput): {
@@ -162,7 +164,7 @@ function findDeadWeight(input: AuditInput): {
     return { dead: [], limited: true, limitations };
   }
 
-  const { reachable, commentOnly } = computeReachable(input);
+  const { reachable, commentOnly, sqlScanLimited } = computeReachable(input);
   const dead: DeadField[] = [];
 
   const calcNames = new Set(result.fields.map((f) => norm(f.field_name)));
@@ -231,7 +233,13 @@ function findDeadWeight(input: AuditInput): {
     });
   }
 
-  return { dead, limited: false, limitations };
+  // A column that only the SQL uses may have been missed, so the list is not certain.
+  if (sqlScanLimited) {
+    limitations.push(
+      'The custom SQL in this workbook is too large to search for every column name, so a column that only the SQL uses may be listed here.',
+    );
+  }
+  return { dead, limited: sqlScanLimited, limitations };
 }
 
 // ── Duplicate calculations ────────────────────────────────────────────────────

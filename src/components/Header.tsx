@@ -44,6 +44,7 @@ export function Header({ t, language, onLanguage, onFeatures, onAbout, onPrivacy
           <button
             type="button"
             onClick={onFeatures}
+            aria-label={t('featuresTitle')}
             className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-muted transition-colors hover:bg-brand-50 hover:text-brand-700"
           >
             <Sparkles className="h-4 w-4" />
@@ -59,6 +60,7 @@ export function Header({ t, language, onLanguage, onFeatures, onAbout, onPrivacy
           <button
             type="button"
             onClick={onPrivacy}
+            aria-label={t('privacyTitle')}
             className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium text-muted transition-colors hover:bg-brand-50 hover:text-brand-700"
           >
             <ShieldCheck className="h-4 w-4" />

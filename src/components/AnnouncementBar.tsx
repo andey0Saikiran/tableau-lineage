@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ShieldCheck, X } from 'lucide-react';
 
-const DISMISS_KEY = 'tl-v1-banner-dismissed';
+const DISMISS_KEY = 'tl-v1-1-banner-dismissed';
 const DOCS_URL = 'https://github.com/andey0Saikiran/tableau-lineage#features';
 
 export function AnnouncementBar() {
@@ -34,11 +34,11 @@ export function AnnouncementBar() {
         <ShieldCheck className="hidden h-3.5 w-3.5 flex-shrink-0 opacity-90 sm:block" aria-hidden />
         <p className="min-w-0">
           <span className="font-bold">New:</span>{' '}
-          <span className="sm:hidden">now finds unused fields and compares versions.</span>
+          <span className="sm:hidden">your AI assistant can now help rebuild a dashboard as an app.</span>
           <span className="hidden sm:inline">
-            it now audits your workbook
-            <span className="hidden md:inline">: unused fields, duplicate calculations, performance findings</span>
-            .<span className="hidden lg:inline"> Plus version comparison.</span>
+            your AI assistant can now read a dashboard's layout
+            <span className="hidden md:inline"> and help rebuild it as an app</span>
+            .<span className="hidden lg:inline"> The file stays on your machine.</span>
           </span>{' '}
           <a
             href={DOCS_URL}

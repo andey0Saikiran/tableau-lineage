@@ -67,14 +67,14 @@ export function FileUpload({ t, status, error, onAnalyze, onClearError, onTryDem
         <p className="mx-auto mt-2 max-w-md text-sm text-muted">{t('uploadDescription')}</p>
 
         <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-border bg-white px-5 py-2.5 text-sm font-semibold text-ink shadow-sm transition-colors hover:border-brand-500 hover:text-brand-700 focus-within:border-brand-500">
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-border bg-white px-5 py-2.5 text-sm font-semibold text-ink shadow-sm transition-colors hover:border-brand-500 hover:text-brand-700 focus-within:border-brand-500 has-[:focus-visible]:outline has-[:focus-visible]:outline-[3px] has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-sky-600">
             <FileText className="h-4 w-4" />
             {t('chooseFile')}
             <input
               ref={inputRef}
               type="file"
-              accept=".twbx"
-              aria-label="Choose a .twbx Tableau workbook file"
+              accept=".twbx,.twb"
+              aria-label="Choose a .twbx or .twb Tableau workbook file"
               className="sr-only"
               onChange={(e) => pick(e.target.files?.[0])}
             />

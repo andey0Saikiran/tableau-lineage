@@ -64,7 +64,7 @@ describe('AuditPanel dead-weight wording', () => {
 
     const text = panelText(audit, { workbookHasParameters: result.parameters.length > 0 });
     expect(text).toContain(`7 likely unused (${audit.dead_weight_pct}% of fields and parameters)`);
-    expect(text).toContain('Unused fields and parameters');
+    expect(text).toContain('Likely unused fields and parameters');
     expect(text).toContain('Nothing that is itself in use references these.');
     expect(text).toContain('Parameters can also be wired to dashboard actions');
     expect(text).not.toContain('Nothing in the workbook references these');
@@ -98,7 +98,7 @@ describe('AuditPanel dead-weight wording', () => {
 
   it('calls a parameter-only list parameters', () => {
     const text = panelText(withDead([dead({ kind: 'parameter', confidence: 'likely-unused' })]));
-    expect(text).toContain('Unused parameters');
+    expect(text).toContain('Likely unused parameters');
     expect(text).toContain('1 likely unused (10% of fields and parameters)');
   });
 });

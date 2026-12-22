@@ -28,7 +28,7 @@ export function StructurePanel({ dashboards, provenance }: Props) {
           <LayoutDashboard className="h-4 w-4" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-sm font-bold text-ink">Dashboards &amp; data sources</span>
+          <h2 className="block text-sm font-bold text-ink">Dashboards &amp; data sources</h2>
           <span className="block truncate text-xs text-muted">
             {dashCount > 0 && `${dashCount} dashboard${dashCount === 1 ? '' : 's'}`}
             {dashCount > 0 && hasProvenance && ' · '}

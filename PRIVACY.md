@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: 22 August 2026_
+_Last updated: 22 December 2026_
 
 This policy covers **tableau-lineage.com** (the web app) and **tableau-lineage-mcp** (the
 MCP server for AI assistants). Both are free and open source, and both are built by
@@ -17,10 +17,16 @@ its contents, or anything derived from it.
 ## What we collect
 
 **The MCP server (`tableau-lineage-mcp`): nothing.**
-It makes no network requests of any kind. It reads only the workbook file paths you
+It makes no network requests of any kind. It reads the workbook file paths you
 explicitly pass to it, parses them in memory, and returns the results to the MCP client
-that started it (for example Claude Desktop). It does not read your other files, your
-conversation history, or your assistant's memory. It writes nothing to disk.
+that started it (for example Claude Desktop). One tool, `check_migration`, also reads
+source files: it walks the folder you pass as `app_path` and reads `.py`, `.js`, `.jsx`,
+`.mjs`, `.cjs`, `.ts`, `.tsx`, `.html`, `.htm`, `.vue` and `.svelte` files in it. It skips
+`node_modules`, hidden folders, build output and symbolic links, and reads at most 400
+files, 1 MB each and 8 MB in total. It returns slot ids, statuses and file names with
+line numbers, and it names the files it skipped. It never returns file contents. Apart
+from that folder, it does not read your other files, your conversation history, or your
+assistant's memory. It writes nothing to disk.
 
 **The website (`tableau-lineage.com`): an anonymous page-view count.**
 Visitor counts come from Cloudflare Web Analytics, which is cookieless and does not
@@ -30,8 +36,9 @@ only, and nothing about the file you open is recorded or transmitted.
 
 ## How your data is used and stored
 
-Workbook data is held in memory for the length of the analysis and then discarded when
-you close the tab or the MCP process exits. Nothing is stored on our side, because there
+In the web app, workbook data is held in memory until you close the tab. In the MCP
+server, a few recently read workbooks are kept in memory until the process exits, so a
+repeated question does not parse the file again. Nothing is written to disk. Nothing is stored on our side, because there
 is no "our side": there is no database, no server-side logging, and no file retention.
 
 Any file you download (the HTML report, CSV, JSON or Markdown documentation) is generated

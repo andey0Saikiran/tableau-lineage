@@ -63,7 +63,7 @@ export function SqlPanel({ sql, toast }: Props) {
           <Database className="h-4 w-4" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-sm font-bold text-ink">SQL in this workbook</span>
+          <h2 className="block text-sm font-bold text-ink">SQL in this workbook</h2>
           <span className="block truncate text-xs text-muted">{chips.join(' · ')}</span>
         </span>
         <ChevronDown className="h-4 w-4 flex-shrink-0 text-brand-600 transition-transform duration-300 group-open:rotate-180" />

@@ -28,7 +28,7 @@ Two more questions come up just as often:
   Cloud.
 
 This reads the workbook file itself: it answers the first two questions and flags the likely
-causes of the third, free, with no Tableau install, no licence and no account. Because workbooks often carry sensitive data, everything runs locally: the
+causes of the third, free, with no Tableau install, no license and no account. Because workbooks often carry sensitive data, everything runs locally: the
 `.twbx` never leaves your machine, which is a property of the architecture rather than a
 promise (there is no server to send it to).
 
@@ -195,7 +195,7 @@ When a dashboard is rebuilt as a coded app (Databricks Apps with Streamlit, Dash
 example), an assistant working from a screenshot loses the layout and misses objects. Five of the
 tools exist for that job:
 
-- `list_dashboards` and `get_dashboard_layout` give the canvas size, the exact position and
+- `list_dashboards` and `get_dashboard_layout` give the canvas size, the stored position and
   size of every object, which ones float, the container nesting and a text wireframe.
 - `get_worksheet_spec` gives how each chart is built: mark type, rows and columns, encodings,
   sorts, filters and reference lines.
@@ -209,7 +209,7 @@ Streamlit app for Databricks Apps. Start with get_migration_brief, keep every sl
 check_migration until nothing is missing."
 
 Limits: it does not convert a workbook automatically. It reads the structure stored in the file,
-not rendered pixels, so colours, fonts, number formats and tooltip text are not covered. When a
+not rendered pixels, so colors, fonts, number formats and tooltip text are not covered. When a
 mark type is Automatic, the chart type is inferred and the brief says so. `check_migration`
 shows that an id is present in the code, not that the chart shows the right data. It does not run
 the app. Everything still runs on your machine.

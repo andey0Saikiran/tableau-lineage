@@ -1,0 +1,243 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook version='18.1' xmlns:user='http://www.tableausoftware.com/xml/user'>
+  <datasources>
+    <datasource name='Parameters' caption='Parameters' hasconnection='false'>
+      <column caption='Target' datatype='string' name='[Parameter 1]' param-domain-type='list' role='measure' type='nominal' value='&quot;East&quot;'>
+        <calculation class='tableau' formula='&quot;East&quot;' />
+        <members>
+          <member alias='Eastern region' value='&quot;East&quot;' />
+          <member value='&quot;West&quot;' />
+        </members>
+      </column>
+    </datasource>
+    <datasource name='federated.shop1' caption='Shop Data'>
+      <connection class='federated'>
+        <named-connections>
+          <named-connection name='sqlserver.aaa' caption='warehouse-db'>
+            <connection class='sqlserver' server='example-host'/>
+          </named-connection>
+        </named-connections>
+        <relation connection='sqlserver.aaa' name='Orders' table='[dbo].[orders]' type='table'/>
+        <metadata-records>
+          <metadata-record class='column'>
+            <remote-name>region_name</remote-name>
+            <local-name>[region_name]</local-name>
+            <parent-name>[Orders]</parent-name>
+            <local-type>string</local-type>
+          </metadata-record>
+          <metadata-record class='column'>
+            <remote-name>amount_usd</remote-name>
+            <local-name>[amount]</local-name>
+            <parent-name>[Orders]</parent-name>
+            <local-type>real</local-type>
+          </metadata-record>
+          <metadata-record class='column'>
+            <remote-name>order_dt</remote-name>
+            <local-name>[order_dt]</local-name>
+            <parent-name>[Orders]</parent-name>
+            <local-type>date</local-type>
+          </metadata-record>
+          <metadata-record class='column'>
+            <remote-name>team</remote-name>
+            <local-name>[team]</local-name>
+            <parent-name>[Orders]</parent-name>
+            <local-type>string</local-type>
+          </metadata-record>
+        </metadata-records>
+      </connection>
+      <column caption='Region' datatype='string' name='[region_name]' role='dimension' type='nominal'>
+        <aliases>
+          <alias key='&quot;E&quot;' value='East' />
+        </aliases>
+      </column>
+      <column caption='Amount' datatype='real' name='[amount]' role='measure' type='quantitative' />
+      <column caption='Order Date' datatype='date' name='[order_dt]' role='dimension' type='ordinal' />
+      <column caption='Team' datatype='string' name='[team]' role='dimension' type='nominal' />
+      <column caption='Margin' datatype='real' name='[Calculation_100]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='SUM([amount]) * 0.2' />
+      </column>
+      <column caption='Rank' datatype='integer' name='[Calculation_200]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='RANK(SUM([amount]))' />
+      </column>
+      <column datatype='integer' name='[Order Year]' role='dimension' type='ordinal'>
+        <calculation class='tableau' formula='YEAR([order_dt])' />
+      </column>
+      <column caption='Target' datatype='string' name='[Parameter 1]' param-domain-type='list' role='measure' type='nominal' value='&quot;East&quot;'>
+        <calculation class='tableau' formula='&quot;East&quot;' />
+      </column>
+    </datasource>
+  </datasources>
+  <actions>
+    <action caption='Pick region' name='[Action1]'>
+      <activation auto-clear='false' type='on-select'/>
+      <source dashboard='Overview' type='sheet' worksheet='Sales Chart'/>
+      <command command='tsc:tsl-filter'>
+        <param name='exclude' value='KPI'/>
+        <param name='special-fields' value='all'/>
+        <param name='target' value='Overview'/>
+      </command>
+    </action>
+    <action caption='From HR' name='[Action2]'>
+      <activation type='on-select'/>
+      <source dashboard='HR ' type='sheet' worksheet='Trend'/>
+      <command command='tsc:tsl-filter'>
+        <param name='special-fields' value='all'/>
+        <param name='target' value='Overview'/>
+      </command>
+    </action>
+    <action caption='Open page' name='[Action3]'>
+      <activation type='explicit'/>
+      <source dashboard='Overview' type='sheet' worksheet='Trend'/>
+      <link caption='Open in page' expression='https://example.com/r/&lt;[federated.shop1].[region_name]&gt;'>
+        <url-action-type>specific-zone</url-action-type>
+        <url-action-target>8</url-action-target>
+      </link>
+    </action>
+    <edit-parameter-action caption='Pick target' name='[Param1]'>
+      <activation type='on-select'/>
+      <source dashboard='Overview' type='sheet' worksheet='Trend'/>
+      <agg-type type='attr'/>
+      <clear-option type='do-nothing' value='West'/>
+      <params>
+        <param name='source-field' value='[federated.shop1].[none:region_name:nk]'/>
+        <param name='target-parameter' value='[Parameters].[Parameter 1]'/>
+      </params>
+    </edit-parameter-action>
+  </actions>
+  <worksheets>
+    <worksheet name='Sales Chart'>
+      <table>
+        <view>
+          <datasources><datasource caption='Shop Data' name='federated.shop1'/></datasources>
+          <datasource-dependencies datasource='federated.shop1'>
+            <column caption='Region' datatype='string' name='[region_name]' role='dimension' type='nominal'/>
+            <column caption='Amount' datatype='real' name='[amount]' role='measure' type='quantitative'/>
+            <column-instance column='[region_name]' derivation='None' name='[none:region_name:nk]' pivot='key' type='nominal'/>
+            <column-instance column='[amount]' derivation='Sum' name='[sum:amount:qk]' pivot='key' type='quantitative'/>
+          </datasource-dependencies>
+          <filter class='categorical' column='[federated.shop1].[none:region_name:nk]'><groupfilter count='3' end='top' function='end' units='records'><groupfilter direction='DESC' expression='SUM([amount])' function='order'><groupfilter function='level-members' level='[none:region_name:nk]'/></groupfilter></groupfilter></filter>
+          <filter class='categorical' column='[federated.shop1].[none:region_name:nk]'><groupfilter expression='SUM([amount]) &gt; 100' function='filter'><groupfilter function='level-members' level='[none:region_name:nk]'/></groupfilter></filter>
+          <slices>
+            <column>[federated.shop1].[usr:Calculation_200:qk]</column>
+            <column>[federated.shop1].[yr:order_dt:ok]</column>
+          </slices>
+        </view>
+        <panes><pane><mark class='Bar'/></pane></panes>
+        <rows>[federated.shop1].[sum:amount:qk]</rows>
+        <cols>[federated.shop1].[none:region_name:nk]</cols>
+      </table>
+    </worksheet>
+    <worksheet name='Trend'>
+      <table>
+        <view>
+          <datasources><datasource caption='Shop Data' name='federated.shop1'/></datasources>
+          <datasource-dependencies datasource='federated.shop1'>
+            <column caption='Order Date' datatype='date' name='[order_dt]' role='dimension' type='ordinal'/>
+            <column caption='Amount' datatype='real' name='[amount]' role='measure' type='quantitative'/>
+            <column caption='Margin' datatype='real' name='[Calculation_100]' role='measure' type='quantitative'><calculation class='tableau' formula='SUM([amount]) * 0.2'/></column>
+            <column-instance column='[order_dt]' derivation='Month' name='[mn:order_dt:ok]' pivot='key' type='ordinal'/>
+            <column-instance column='[Calculation_100]' derivation='User' name='[usr:Calculation_100:qk]' pivot='key' type='quantitative'/>
+          </datasource-dependencies>
+          <slices>
+            <column>[federated.shop1].[usr:Calculation_200:qk]</column>
+            <column>[federated.shop1].[yr:order_dt:ok]</column>
+          </slices>
+        </view>
+        <panes><pane><mark class='Line'/></pane></panes>
+        <rows>[federated.shop1].[usr:Calculation_100:qk]</rows>
+        <cols>[federated.shop1].[mn:order_dt:ok]</cols>
+      </table>
+    </worksheet>
+    <worksheet name='KPI'>
+      <table>
+        <view>
+          <datasources><datasource caption='Shop Data' name='federated.shop1'/></datasources>
+          <datasource-dependencies datasource='federated.shop1'>
+            <column caption='Amount' datatype='real' name='[amount]' role='measure' type='quantitative'/>
+            <column caption='Margin' datatype='real' name='[Calculation_100]' role='measure' type='quantitative'><calculation class='tableau' formula='SUM([amount]) * 0.2'/></column>
+            <column caption='{SUM([Margin])}' datatype='real' name='[Calculation_900]' role='measure' type='quantitative' user:unnamed='KPI'><calculation class='tableau' formula='{SUM([Calculation_100])}'/></column>
+            <column-instance column='[Calculation_900]' derivation='Sum' name='[sum:Calculation_900:qk]' pivot='key' type='quantitative'/>
+          </datasource-dependencies>
+          <slices>
+            <column>[federated.shop1].[usr:Calculation_200:qk]</column>
+            <column>[federated.shop1].[yr:order_dt:ok]</column>
+          </slices>
+        </view>
+        <panes><pane><mark class='Text'/><encodings><text column='[federated.shop1].[sum:Calculation_900:qk]'/></encodings></pane></panes>
+      </table>
+    </worksheet>
+    <worksheet name='Table'>
+      <table>
+        <view>
+          <datasources><datasource caption='Shop Data' name='federated.shop1'/></datasources>
+          <datasource-dependencies datasource='federated.shop1'>
+            <column caption='Team' datatype='string' name='[team]' role='dimension' type='nominal'/>
+            <column caption='Order Date' datatype='date' name='[order_dt]' role='dimension' type='ordinal'/>
+            <column caption='Amount' datatype='real' name='[amount]' role='measure' type='quantitative'/>
+            <column-instance column='[team]' derivation='None' name='[none:team:nk]' pivot='key' type='nominal'/>
+            <column-instance column='[order_dt]' derivation='Month-Trunc' name='[tmn:order_dt:qk]' pivot='key' type='quantitative'/>
+            <column-instance column='[amount]' derivation='Sum' name='[sum:amount:qk]' pivot='key' type='quantitative'/>
+          </datasource-dependencies>
+          <slices>
+            <column>[federated.shop1].[usr:Calculation_200:qk]</column>
+            <column>[federated.shop1].[yr:order_dt:ok]</column>
+          </slices>
+        </view>
+        <panes><pane><mark class='Bar'/></pane></panes>
+        <rows>[federated.shop1].[none:team:nk]</rows>
+        <cols>[federated.shop1].[tmn:order_dt:qk]</cols>
+      </table>
+    </worksheet>
+  </worksheets>
+  <shared-views>
+    <shared-view name='federated.shop1'>
+      <datasources><datasource caption='Shop Data' name='federated.shop1'/></datasources>
+      <datasource-dependencies datasource='federated.shop1'>
+        <column caption='Rank' datatype='integer' name='[Calculation_200]' role='measure' type='quantitative'><calculation class='tableau' formula='RANK(SUM([amount]))'/></column>
+        <column-instance column='[Calculation_200]' derivation='User' name='[usr:Calculation_200:qk]' pivot='key' type='quantitative'/>
+        <column-instance column='[order_dt]' derivation='Year' name='[yr:order_dt:ok]' pivot='key' type='ordinal'/>
+      </datasource-dependencies>
+      <filter class='quantitative' column='[federated.shop1].[usr:Calculation_200:qk]' included-values='in-range'><min>1</min><max>5</max></filter>
+      <filter class='categorical' column='[federated.shop1].[yr:order_dt:ok]'><groupfilter function='member' level='[yr:order_dt:ok]' member='2015'/></filter>
+    </shared-view>
+  </shared-views>
+  <dashboards>
+    <dashboard name='Overview'>
+      <size sizing-mode='fixed' minwidth='1000' maxwidth='1000' minheight='800' maxheight='800'/>
+      <zones>
+        <zone id='1' type-v2='layout-basic' x='0' y='0' w='100000' h='100000'>
+          <zone id='2' name='Sales Chart' x='0' y='0' w='50000' h='40000'/>
+          <zone id='3' name='Trend' x='50000' y='0' w='50000' h='40000'/>
+          <zone id='4' name='KPI' x='0' y='40000' w='25000' h='20000'/>
+          <zone id='5' name='Table' x='25000' y='40000' w='75000' h='20000'/>
+          <zone id='6' type-v2='filter' name='Sales Chart' param='[federated.shop1].[region_name]' mode='checkdropdown' x='0' y='60000' w='25000' h='10000'/>
+          <zone id='7' type-v2='filter' name='Sales Chart' param='[federated.shop1].[Calculation_200]' mode='slider' x='25000' y='60000' w='25000' h='10000'/>
+          <zone id='13' type-v2='filter' name='Sales Chart' param='[federated.shop1].[team]' mode='checkdropdown' x='50000' y='60000' w='25000' h='10000'/>
+          <zone id='8' type-v2='web' param='https://example.com/embed' x='75000' y='60000' w='25000' h='10000'/>
+          <zone id='9' type-v2='dashboard-object' x='0' y='70000' w='10000' h='10000'>
+            <button action=''>
+              <toggle-action>tabdoc:toggle-button-click-action window-id="{AAAAAAAA-0000-0000-0000-000000000001}" zone-id="9" zone-ids=[10, 77]</toggle-action>
+            </button>
+          </zone>
+          <zone id='10' type-v2='layout-flow' param='vert' x='10000' y='70000' w='40000' h='30000' hidden-by-user='true'>
+            <zone id='11' type-v2='text' x='10000' y='70000' w='40000' h='30000'>
+              <formatted-text><run>Region: &lt;[federated.shop1].[region_name]&gt;</run></formatted-text>
+            </zone>
+          </zone>
+          <zone id='14' type-v2='text' x='75000' y='70000' w='25000' h='10000'>
+            <formatted-text><run>Total for &lt;[federated.shop1].[region_name]&gt;</run></formatted-text>
+          </zone>
+          <zone id='12' type-v2='paramctrl' param='[Parameters].[Parameter 1]' mode='compact' x='50000' y='70000' w='25000' h='10000'/>
+        </zone>
+      </zones>
+    </dashboard>
+    <dashboard name='HR '>
+      <size sizing-mode='automatic'/>
+      <zones>
+        <zone id='1' type-v2='layout-basic' x='0' y='0' w='100000' h='100000'>
+          <zone id='2' name='Trend' x='0' y='0' w='100000' h='100000'/>
+        </zone>
+      </zones>
+    </dashboard>
+  </dashboards>
+</workbook>

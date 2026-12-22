@@ -44,8 +44,27 @@ const INITIAL: WorkbookState = {
   partialSections: [],
 };
 
+/** The workbook XML of an uploaded file: a .twb is the XML itself, a .twbx is a zip around it. */
+export function workbookXml(fileName: string, buffer: ArrayBuffer): string {
+  return /\.twb$/i.test(fileName)
+    ? new TextDecoder('utf-8').decode(new Uint8Array(buffer))
+    : readTwbXml(buffer);
+}
+
 /**
- * Parses a .twbx entirely in the browser. The ArrayBuffer is read locally and
+ * Which message a failed read shows. The extractor names a root that is not
+ * <workbook>; say that, not a generic failure, so a person knows the file
+ * itself is the problem.
+ */
+export function errorKeyFor(err: unknown): 'noCalcFields' | 'notAWorkbook' | 'processingError' {
+  if (!(err instanceof TableauExtractionError)) return 'processingError';
+  if (/no calculated fields/i.test(err.message)) return 'noCalcFields';
+  if (err.message.startsWith('This file is not a Tableau workbook')) return 'notAWorkbook';
+  return 'processingError';
+}
+
+/**
+ * Parses a .twbx or .twb entirely in the browser. The ArrayBuffer is read locally and
  * never sent anywhere — this hook makes no network requests.
  */
 export function useWorkbook() {
@@ -76,9 +95,7 @@ export function useWorkbook() {
       // Unzip and parse ONCE, then share the parsed document with every
       // extractor. Previously each extractor re-unzipped and re-parsed the same
       // XML (4 unzips, 5 parses) which dominated the cost on large workbooks.
-      const xml = /\.twb$/i.test(file.name)
-        ? new TextDecoder('utf-8').decode(new Uint8Array(buffer))
-        : readTwbXml(buffer);
+      const xml = workbookXml(file.name, buffer);
 
       const result = extractFromXml(xml, label);
 
@@ -150,11 +167,7 @@ export function useWorkbook() {
         partialSections: partial,
       });
     } catch (err) {
-      const message =
-        err instanceof TableauExtractionError && /no calculated fields/i.test(err.message)
-          ? 'noCalcFields'
-          : 'processingError';
-      setState({ ...INITIAL, status: 'error', error: message, fileName: file.name });
+      setState({ ...INITIAL, status: 'error', error: errorKeyFor(err), fileName: file.name });
     }
   }, []);
 

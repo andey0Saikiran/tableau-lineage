@@ -25,6 +25,10 @@ five for rebuilding a dashboard elsewhere (`list_dashboards`, `get_dashboard_lay
 a skill, `tableau-dashboard-migration`, that walks an assistant through a rebuild. It does not
 convert a workbook automatically, and it reads stored structure, not rendered pixels.
 
+Use the five rebuild tools when someone asks to rebuild, migrate or re-create a dashboard.
+Start with `list_dashboards`, then `get_migration_brief`, and run `check_migration` on the
+new app's folder when it is built. Use the other eleven for questions about the workbook itself.
+
 ## Privacy
 
 The workbook is parsed on your machine by a local stdio server

@@ -18,7 +18,7 @@ Built by Sai Kiran Andey (https://www.linkedin.com/in/andeysaikiran/).
 - Extracts stored SQL: Custom SQL, Initial SQL, stored procedures and RAWSQL_* calculations.
   Runtime VizQL queries are not in the file, so only authored SQL is reported.
 - Compares up to 5 versions of a workbook, with rename detection and downstream blast radius.
-- Gives AI assistants the exact dashboard layout, chart specs and a migration brief for rebuilding a
+- Gives AI assistants the stored position and size of every dashboard object, chart specs and a migration brief for rebuilding a
   dashboard as a coded app (for example Databricks Apps). It does not convert a workbook, and it reads
   stored structure, not rendered pixels.
 - Exports an interactive HTML report, CSV, JSON, and a Markdown handover document.
@@ -28,7 +28,7 @@ Built by Sai Kiran Andey (https://www.linkedin.com/in/andeysaikiran/).
 Tableau's Workbook Optimizer flags unused fields, but only from inside Tableau: the Server menu or
 publishing dialog in Desktop, or the publishing menu or publishing dialog in web authoring. Tableau
 Catalog, which maps lineage, requires Data Management. This works on the workbook file alone, with
-no Tableau install, licence or account, and costs nothing.
+no Tableau install, license or account, and costs nothing.
 
 ## Use it
 
@@ -47,7 +47,7 @@ Install the MCP server with: npx -y tableau-lineage-mcp
 It exposes audit_workbook, diff_workbooks, analyze_workbook, list_calculated_fields, get_field,
 trace_dependencies, list_parameters, get_lineage_graph, list_sql_queries, list_filters and
 list_worksheets, plus list_dashboards, get_dashboard_layout, get_worksheet_spec,
-get_migration_brief and check_migration. The last five give exact dashboard layout, chart specs and a
+get_migration_brief and check_migration. The last five give the stored position and size of every dashboard object, chart specs and a
 migration brief for rebuilding a dashboard as a coded app (for example Databricks Apps). They read the
 structure stored in the file, not rendered pixels, and do not convert a workbook. Every tool takes a path to a local .twbx or .twb, except diff_workbooks, which takes
 two: before and after. All tools are read-only and make

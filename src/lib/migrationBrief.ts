@@ -4,12 +4,12 @@
 // Workbook text is untrusted: it only reaches the document through
 // markdownSafe, and it is never turned into a RegExp.
 
-import { TableauExtractionError } from './extractor';
 import { buildFlow, buildGrid } from './layoutGeometry';
 import { slugify } from './layoutCore';
 import { renderSkeleton } from './layoutSkeleton';
 import { renderWireframeText } from './layoutWireframe';
 import { mdCell, mdCode, mdFence, mdText } from './markdownSafe';
+import { stripInvisible } from './textSafety';
 import { fieldLabel } from './worksheetSpec';
 import type { SqlExtractResult } from './sqlExtractor';
 import type { CalculatedField, ExtractResult, Parameter } from './types';
@@ -17,6 +17,7 @@ import type {
   BriefFramework,
   BriefPlatform,
   DashboardLayout,
+  DataColumn,
   DataModel,
   DatasourceModel,
   DeviceLayout,
@@ -52,15 +53,32 @@ const FORMULA_CLIP = 2000;
 const SQL_CLIP = 3000;
 const MAX_PARAM_VALUES = 30;
 const MAX_COLUMNS = 80;
+/** Ceilings on workbook text that reaches the document: a name, a longer text, and a list of names. */
+const NAME_CLIP = 200;
+const TEXT_CLIP = 1000;
+const MAX_TARGETS = 500;
+const MAX_ADHOC = 60;
+const MAX_ALIAS_COLUMNS = 10;
+const MAX_ALIASES = 10;
+const MAX_SLOT_MEMBERS = 50;
+const SHOWN_TEXT_CLIP = 500;
 const DATABRICKS_DOCS = 'https://docs.databricks.com/aws/en/dev-tools/databricks-apps/';
 
 // ── Small helpers ────────────────────────────────────────────────────────────
 
 /** A name for an error message: one line, clipped. */
 function plainName(name: string): string {
-  const one = name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim();
+  const one = stripInvisible(name).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').replace(/\s+/g, ' ').trim();
   const chars = Array.from(one);
   return chars.length > 80 ? chars.slice(0, 80).join('') + '...' : one;
+}
+
+/** Cut to a number of characters, with a mark. Workbook names can be any length. */
+function clipChars(text: string, max: number): string {
+  const s = String(text);
+  if (s.length <= max) return s;
+  const chars = Array.from(s.length > max * 2 ? s.slice(0, max * 2) : s);
+  return chars.length > max ? chars.slice(0, max).join('') + '...' : s;
 }
 
 function listNames(names: string[]): string {
@@ -69,28 +87,46 @@ function listNames(names: string[]): string {
   return shown.join(', ') + (more > 0 ? `, and ${more} more` : '');
 }
 
-/** Pick one dashboard: exact name, then case-insensitive, then the only one when no name is given. */
+/** Thrown when the caller has to choose a dashboard and has not, or has chosen one the workbook does not have. The workbook itself is fine. */
+export class DashboardChoiceError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DashboardChoiceError';
+    Object.setPrototypeOf(this, DashboardChoiceError.prototype);
+  }
+}
+
+/**
+ * Pick one dashboard: the name as given, then trimmed against trimmed, then
+ * trimmed and case-insensitive, then the only one when no name is given.
+ */
 export function resolveDashboard(layout: WorkbookLayout, name?: string | null): DashboardLayout {
   const all = layout.dashboards;
-  if (all.length === 0) {
-    throw new TableauExtractionError('The workbook has no dashboards, so there is nothing to build a migration brief from.');
-  }
-  const wanted = (name ?? '').trim();
+  if (all.length === 0) throw new DashboardChoiceError('The workbook has no dashboards.');
+  const given = name ?? '';
+  const wanted = given.trim();
   if (wanted === '') {
     if (all.length === 1) return all[0];
-    throw new TableauExtractionError(`The workbook has ${all.length} dashboards; name one of them: ${listNames(all.map((d) => d.name))}.`);
+    throw new DashboardChoiceError(`The workbook has ${all.length} dashboards; name one of them: ${listNames(all.map((d) => d.name))}.`);
   }
-  const exact = all.find((d) => d.name === wanted);
+  const exact = all.find((d) => d.name === given);
   if (exact) return exact;
-  const lower = wanted.toLowerCase();
-  const loose = all.filter((d) => d.name.toLowerCase() === lower);
-  if (loose.length === 1) return loose[0];
-  if (loose.length > 1) {
-    throw new TableauExtractionError(
-      `More than one dashboard matches "${plainName(wanted)}" when case is ignored: ${listNames(loose.map((d) => d.name))}. Give the exact name.`,
+  const trimmed = all.filter((d) => d.name.trim() === wanted);
+  if (trimmed.length === 1) return trimmed[0];
+  if (trimmed.length > 1) {
+    throw new DashboardChoiceError(
+      `More than one dashboard matches "${plainName(wanted)}" when spaces at the ends are ignored: ${listNames(trimmed.map((d) => d.name))}. Give the name with its spaces.`,
     );
   }
-  throw new TableauExtractionError(`No dashboard is named "${plainName(wanted)}". The dashboards are: ${listNames(all.map((d) => d.name))}.`);
+  const lower = wanted.toLowerCase();
+  const loose = all.filter((d) => d.name.trim().toLowerCase() === lower);
+  if (loose.length === 1) return loose[0];
+  if (loose.length > 1) {
+    throw new DashboardChoiceError(
+      `More than one dashboard matches "${plainName(wanted)}" when case is ignored: ${listNames(loose.map((d) => d.name))}. Give the name as stored.`,
+    );
+  }
+  throw new DashboardChoiceError(`No dashboard is named "${plainName(wanted)}". The dashboards are: ${listNames(all.map((d) => d.name))}.`);
 }
 
 function uniqueId(base: string, used: Set<string>): string {
@@ -127,6 +163,10 @@ interface CalcEntry {
   field: CalculatedField;
   id: string;
   direct: boolean;
+  /** A calculation typed on a shelf: the file stores its formula on the worksheet and the readers do not return it. */
+  adhoc?: boolean;
+  /** Where the entry came from when it is not in the workbook's calculation list. */
+  note?: string;
 }
 interface ActionEntry {
   action: WorkbookAction;
@@ -142,7 +182,10 @@ interface Plan {
   dash: DashboardLayout;
   items: ManifestItem[];
   calcs: CalcEntry[];
+  /** Actions that start on this dashboard: the checklist items. */
   actions: ActionEntry[];
+  /** Actions of other dashboards that act on this one. Not checklist items. */
+  arriving: WorkbookAction[];
   data: DataEntry[];
   specs: Map<string, WorksheetSpec>;
   /** Worksheets on the dashboard that have no spec. */
@@ -177,12 +220,29 @@ function innerName(label: string): string | null {
   return label.slice(open + 1, -1);
 }
 
+/** Names written as [Name] inside text, such as the caption of a calculation typed on a shelf. Bounded, no pattern matching. */
+function bracketNames(text: string, max = 50): string[] {
+  const out: string[] = [];
+  let at = text.indexOf('[');
+  while (at >= 0 && out.length < max) {
+    const end = text.indexOf(']', at + 1);
+    if (end < 0) break;
+    const name = text.slice(at + 1, end);
+    if (name !== '' && name.length <= 200) out.push(name);
+    at = text.indexOf('[', end + 1);
+  }
+  return out;
+}
+
+const PSEUDO_NAMES = new Set(['Measure Names', 'Measure Values', ':Measure Names', ':Measure Values']);
+
 function specFieldRefs(spec: WorksheetSpec): FieldRef[] {
   const refs: FieldRef[] = [...spec.rows.fields, ...spec.cols.fields];
   for (const pane of spec.panes) for (const e of pane.encodings) if (e.field) refs.push(e.field);
   return refs;
 }
 
+/** Names the sheet uses without a field reference: filters, sorts, reference lines and Measure Values members. */
 function specPlainNames(spec: WorksheetSpec): string[] {
   const names: string[] = [];
   for (const f of spec.filters) names.push(f.field);
@@ -194,10 +254,29 @@ function specPlainNames(spec: WorksheetSpec): string[] {
     for (const r of pane.referenceLines) {
       if (r.axisField) names.push(r.axisField);
       if (r.value) names.push(r.value);
+      if (r.computedFrom) names.push(r.computedFrom);
     }
   }
   names.push(...spec.measureValues);
   return names;
+}
+
+/**
+ * Whether the file lets this dashboard own an action. An action starts on a
+ * dashboard when its source element names it. When the file names no source
+ * dashboard the action fires from its source sheets, or from every sheet of its
+ * data source, wherever they appear.
+ */
+function startsHere(a: WorkbookAction, dash: DashboardLayout, sheetSet: Set<string>): boolean {
+  if (a.sourceDashboard != null) return a.sourceDashboard === dash.name;
+  if (a.sourceDashboardsInferred && a.sourceDashboardsInferred.length > 0) return a.sourceDashboardsInferred.includes(dash.name);
+  if (a.sourceScope === 'datasource') return true;
+  if (a.sourceWorksheets.length > 0) return a.sourceWorksheets.some((w) => sheetSet.has(w));
+  return true;
+}
+
+function reachesHere(a: WorkbookAction, dash: DashboardLayout, sheetSet: Set<string>): boolean {
+  return a.targetDashboard === dash.name || a.targetWorksheets.some((w) => sheetSet.has(w));
 }
 
 function makePlan(input: BriefInput, dashboardName: string): Plan {
@@ -239,20 +318,83 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
   // Calculations: direct uses first, then everything they are built from.
   const index = indexCalcs(input.workbook);
   const direct = new Set<CalculatedField>();
-  const addName = (name: string, datasource: string | null): void => {
-    for (const f of lookupCalc(index, name, datasource)) direct.add(f);
-    const inner = innerName(name);
-    if (inner) for (const f of lookupCalc(index, inner, datasource)) direct.add(f);
-  };
-  if (index.size > 0) {
-    for (const w of dash.worksheets) {
-      const spec = specs.get(w);
-      if (!spec) continue;
-      for (const ref of specFieldRefs(spec)) if (ref.source === 'calculation') addName(ref.field, ref.datasource);
-      for (const n of specPlainNames(spec)) addName(n, null);
+  const extra: CalcEntry[] = [];
+  const extraKey = new Set<string>();
+  const addName = (name: string, datasource: string | null): boolean => {
+    let found = false;
+    for (const f of lookupCalc(index, name, datasource)) {
+      direct.add(f);
+      found = true;
     }
-    for (const o of dash.objects) if (o.kind === 'filter') addName(o.field ?? o.label, null);
+    const inner = innerName(name);
+    if (inner) {
+      for (const f of lookupCalc(index, inner, datasource)) {
+        direct.add(f);
+        found = true;
+      }
+    }
+    return found;
+  };
+  // A calculation typed on a shelf has no column in the data source list. Follow the names inside its caption.
+  const addAdhoc = (name: string, datasource: string | null, sheet: string): void => {
+    const key = `${datasource ?? ''}\u0000${name}`;
+    if (extraKey.has(key) || extra.length >= MAX_ADHOC) return;
+    extraKey.add(key);
+    for (const n of bracketNames(name)) addName(n, datasource);
+    extra.push({
+      field: {
+        datasource: datasource ?? '',
+        field_name: name,
+        formula: '',
+        ingredients: bracketNames(name),
+        parameter_dependencies: [],
+        field_type: 'calculated',
+        is_table_calc: false,
+        lod_type: null,
+      },
+      id: '',
+      direct: true,
+      adhoc: true,
+      note: `used by the sheet ${sheet}`,
+    });
+  };
+  // A calculation behind a filter that the workbook's calculation list does not hold: use the formula the filter carries.
+  const addFilterCalc = (f: WorksheetFilterSpec, datasource: string | null): void => {
+    const c = f.calculation;
+    if (!c) return;
+    if (addName(c.name, datasource ?? f.scopeDatasource ?? null)) return;
+    const key = `${datasource ?? ''}\u0000${c.name}`;
+    if (extraKey.has(key) || extra.length >= MAX_ADHOC) return;
+    extraKey.add(key);
+    for (const n of bracketNames(c.formula)) addName(n, datasource);
+    extra.push({
+      field: {
+        datasource: f.scopeDatasource ?? datasource ?? '',
+        field_name: c.name,
+        formula: c.formula,
+        ingredients: bracketNames(c.formula),
+        parameter_dependencies: [],
+        field_type: 'calculated',
+        is_table_calc: false,
+        lod_type: null,
+      },
+      id: '',
+      direct: true,
+      note: 'behind a filter; not in the workbook calculation list',
+    });
+  };
+  for (const w of dash.worksheets) {
+    const spec = specs.get(w);
+    if (!spec) continue;
+    const ds = spec.datasources.find((d) => d.toLowerCase() !== 'parameters') ?? null;
+    for (const ref of specFieldRefs(spec)) {
+      if (ref.source !== 'calculation') continue;
+      if (!addName(ref.field, ref.datasource)) addAdhoc(ref.field, ref.datasource ?? ds, w);
+    }
+    for (const n of specPlainNames(spec)) addName(n, null);
+    for (const f of spec.filters) addFilterCalc(f, ds);
   }
+  for (const o of dash.objects) if (o.kind === 'filter') addName(o.field ?? o.label, null);
   const reached = new Set<CalculatedField>(direct);
   const queue = [...direct];
   while (queue.length > 0) {
@@ -267,11 +409,9 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
     }
   }
   const calcs: CalcEntry[] = [];
-  for (const f of input.workbook?.fields ?? []) {
-    if (!reached.has(f)) continue;
+  const addCalc = (f: CalculatedField, isDirect: boolean, rest: Pick<CalcEntry, 'adhoc' | 'note'>): void => {
     const id = uniqueId('calc-' + (slugify(f.field_name) || 'field'), used);
-    const isDirect = direct.has(f);
-    calcs.push({ field: f, id, direct: isDirect });
+    calcs.push({ field: f, id, direct: isDirect, ...rest });
     items.push({
       id,
       kind: 'calculation',
@@ -280,19 +420,22 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
       required: isDirect,
       detail: isDirect ? 'used directly by a sheet or filter on this dashboard' : 'only reached through another calculation',
     });
+  };
+  for (const f of input.workbook?.fields ?? []) {
+    if (reached.has(f)) addCalc(f, direct.has(f), {});
   }
+  for (const e of extra) addCalc(e.field, true, { adhoc: e.adhoc, note: e.note });
 
-  // Actions that touch this dashboard.
+  // Actions that touch this dashboard. Only the ones that start here are checklist items.
   const sheetSet = new Set(dash.worksheets);
-  const touches = (a: WorkbookAction): boolean =>
-    a.sourceDashboard === dash.name ||
-    a.targetDashboard === dash.name ||
-    a.sourceScope === 'datasource' ||
-    a.sourceWorksheets.some((w) => sheetSet.has(w)) ||
-    a.targetWorksheets.some((w) => sheetSet.has(w));
   const actions: ActionEntry[] = [];
+  const arriving: WorkbookAction[] = [];
   for (const a of input.interactions.actions) {
-    if (!touches(a)) continue;
+    const here = startsHere(a, dash, sheetSet);
+    if (!here) {
+      if (reachesHere(a, dash, sheetSet)) arriving.push(a);
+      continue;
+    }
     const caption = a.caption || a.name;
     const id = uniqueId('action-' + (slugify(caption) || 'action'), used);
     actions.push({ action: a, id });
@@ -329,18 +472,22 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
     }
   }
 
-  return { dash, items, calcs, actions, data, specs, missingSpecs, objectsInOrder };
+  return { dash, items, calcs, actions, arriving, data, specs, missingSpecs, objectsInOrder };
 }
 
 export function buildManifest(input: BriefInput, dashboardName: string): MigrationManifest {
   const plan = makePlan(input, dashboardName);
-  return { workbook: input.fileLabel, dashboard: plan.dash.name, items: plan.items };
+  return { workbook: input.fileLabel, dashboard: clipChars(plan.dash.name, NAME_CLIP), items: plan.items };
 }
 
 // ── Markdown building blocks ─────────────────────────────────────────────────
 
-const code = (s: string): string => mdCode(s);
-const cellCode = (s: string): string => mdCode(s, { table: true });
+// One argument each, so they are safe to pass to map. The Max forms take a longer ceiling.
+const txtMax = (s: string, max: number): string => mdText(clipChars(s, max));
+const txt = (s: string): string => txtMax(s, NAME_CLIP);
+const codeMax = (s: string, max: number): string => mdCode(clipChars(s, max));
+const code = (s: string): string => codeMax(s, NAME_CLIP);
+const cellCode = (s: string): string => mdCode(clipChars(s, NAME_CLIP), { table: true });
 
 function table(head: string[], rows: string[][]): string[] {
   if (rows.length === 0) return [];
@@ -405,7 +552,9 @@ function sectionHowTo(framework: BriefFramework): string[] {
     '## How to use this brief',
     '',
     '1. Build the app from this document.',
-    '2. Every object has a stable id, its slot. Keep each id on the element that implements it, the way the starter code does.',
+    framework === 'none'
+      ? '2. Every object has a stable id, its slot. Keep each id on the element that implements it.'
+      : '2. Every object has a stable id, its slot. Keep each id on the element that implements it, the way the starter code does.',
   ];
   if (framework !== 'none') {
     lines.push(
@@ -449,24 +598,47 @@ function sectionCanvas(dash: DashboardLayout): string[] {
   return lines;
 }
 
+/** The text of text and title objects, which the table above only names. */
+function sectionTexts(plan: Plan): string[] {
+  const texts = plan.objectsInOrder.filter((o) => isShown(o) && (o.kind === 'text' || o.kind === 'title') && o.text != null && o.text.trim() !== '');
+  if (texts.length === 0) return [];
+  const lines = ['Text and title objects. A name in angle brackets, such as `<Region>`, is a field or parameter value that Tableau fills in:', ''];
+  for (const o of texts.slice(0, MAX_LISTED_NAMES * 2)) {
+    const text = o.text as string;
+    const chars = Array.from(text);
+    const total = o.textLength ?? chars.length;
+    const notes: string[] = [];
+    if (o.textInserts && o.textInserts.length > 0) notes.push(`inserts ${limited(o.textInserts.map(code), 10)}`);
+    if (chars.length > SHOWN_TEXT_CLIP) notes.push(`shown: the first ${SHOWN_TEXT_CLIP} of ${total} characters`);
+    else if (o.textCutAt != null) notes.push(`cut at ${o.textCutAt} of ${total} characters`);
+    lines.push(`${code(o.slot)} (${o.kind})${notes.length > 0 ? `, ${notes.join('; ')}` : ''}:`, '', mdFence(chars.length > SHOWN_TEXT_CLIP ? chars.slice(0, SHOWN_TEXT_CLIP).join('') : text, 'text'), '');
+  }
+  if (texts.length > MAX_LISTED_NAMES * 2) lines.push(`And ${texts.length - MAX_LISTED_NAMES * 2} more text objects, not listed.`, '');
+  return lines;
+}
+
 function sectionLayout(plan: Plan, framework: BriefFramework): string[] {
   const { dash } = plan;
   const lines = ['## Layout', ''];
   if (dash.isStory) {
     lines.push('This is a Tableau story. Its story points:');
-    for (const sp of dash.storyPoints) lines.push(`- ${mdText(sp.caption)}${sp.sheet ? ` (shows ${mdText(sp.sheet)})` : ''}`);
+    for (const sp of dash.storyPoints) lines.push(`- ${txt(sp.caption)}${sp.sheet ? ` (shows ${txt(sp.sheet)})` : ''}`);
     if (dash.storyPoints.length === 0) lines.push('- none stored');
     lines.push('');
   }
   // The wireframe's own object list repeats the table below, so it is cut off here.
   const visible = dash.objects.filter((o) => !o.hidden);
   const hiddenCount = dash.objects.filter((o) => o.hidden).length;
-  const wire = renderWireframeText(dash, { title: dash.name }).split('\n');
+  const wire = renderWireframeText(dash, { title: clipChars(dash.name, NAME_CLIP) }).split('\n');
   const drop = visible.length + (hiddenCount > 0 ? 1 : 0) + 1;
   lines.push(mdFence(wire.slice(0, Math.max(2, wire.length - drop)).join('\n')), '');
 
   const shown = plan.objectsInOrder.filter(isShown);
   lines.push(...table(['#', 'id', 'kind', 'label', 'position', 'size', 'notes'], layoutRows(shown, true)));
+  if (shown.length < plan.objectsInOrder.filter((o) => o.kind !== 'blank').length) {
+    lines.push('The # column counts every object in reading order. Hidden objects and objects with zero size are not in this table; they are listed below.', '');
+  }
+  lines.push(...sectionTexts(plan));
 
   const flow = buildFlow(dash);
   if (framework === 'none') {
@@ -479,7 +651,7 @@ function sectionLayout(plan: Plan, framework: BriefFramework): string[] {
       '',
     );
     if (flow.approximate) lines.push('Some boxes overlap in the file; they were split at the middle of the overlap, so this outline is approximate.', '');
-    for (const n of flow.notes) lines.push(`- ${mdText(n)}`);
+    for (const n of flow.notes) lines.push(`- ${txt(n)}`);
     if (flow.notes.length > 0) lines.push('');
     const grid = buildGrid(dash);
     const useRows = grid.cols.every((t) => t.px != null) && grid.rows.every((t) => t.px != null) && dash.canvas.sizing === 'fixed';
@@ -510,7 +682,7 @@ function sectionLayout(plan: Plan, framework: BriefFramework): string[] {
   }
 
   const labelOf = new Map(dash.objects.map((o) => [o.slot, o.label]));
-  const nameOf = (slot: string): string => `${code(slot)} (${mdText(labelOf.get(slot) ?? '')})`;
+  const nameOf = (slot: string): string => `${code(slot)} (${txt(labelOf.get(slot) ?? '')})`;
   if (flow.floating.length > 0) {
     lines.push('Floating objects (drawn on top of the tiled layout):');
     for (const f of flow.floating) lines.push(`- ${nameOf(f.slot)} sits ${f.over ? `over ${nameOf(f.over)}` : 'over empty space'}`);
@@ -536,7 +708,7 @@ function sectionLayout(plan: Plan, framework: BriefFramework): string[] {
   const warnings = dash.diagnostics.warnings;
   if (warnings.length > 0) {
     lines.push('Layout warnings from the reader:');
-    for (const w of warnings) lines.push(`- ${mdText(w)}`);
+    for (const w of warnings) lines.push(`- ${txt(w)}`);
     lines.push('');
   }
   return lines;
@@ -567,7 +739,7 @@ function refText(ref: FieldRef, find: (name: string, ds: string | null) => CalcE
   switch (ref.source) {
     case 'calculation': {
       const hit = find(ref.field, ref.datasource);
-      bits.push(hit ? `calculation ${code(hit.id)}` : 'calculation');
+      bits.push(hit ? `calculation ${code(hit.id)}` : 'calculation, not listed below');
       break;
     }
     case 'parameter':
@@ -597,6 +769,38 @@ function limited(items: string[], max: number): string {
   return items.length > max ? `${shown}, and ${items.length - max} more` : shown;
 }
 
+/** Date parts (YEAR, MONTH, ...) and truncations (YEAR-TRUNC, ...), as the file spells the derivation. */
+const DATE_PART_DERIVATIONS = new Set(['Year', 'Quarter', 'Month', 'Week', 'Day', 'Hour', 'Weekday', 'MY', 'MDY']);
+const isDatePart = (d: string | null): boolean => d != null && DATE_PART_DERIVATIONS.has(d);
+const isTruncation = (d: string | null): boolean => d != null && d.endsWith('-Trunc');
+
+/** The Detail shelf is stored as "lod"; that word reads like a level-of-detail expression. */
+const channelName = (c: string): string => (c === 'lod' ? 'detail' : c);
+
+/** A filter's saved facts, on one line. The reader's own sentence comes first; the old fields fill in when it has none. */
+function filterText(f: WorksheetFilterSpec): string {
+  const bits = f.summary && f.summary.startsWith(f.kind) ? [] : [txt(f.kind)];
+  if (f.isContext) bits.push('context filter');
+  if (f.summary) bits.push(txtMax(f.summary, 400));
+  else {
+    if (f.members.length > 0) bits.push(`${f.exclude ? 'excludes' : 'keeps'} ${limited(f.members.map(code), 10)}`);
+    if (f.min != null || f.max != null) bits.push(`range ${f.min != null ? code(f.min) : 'open'} to ${f.max != null ? code(f.max) : 'open'}`);
+  }
+  if (f.scope === 'datasource') bits.push(`stored once for every sheet that uses ${f.scopeDatasource ? txt(f.scopeDatasource) : 'its data source'}`);
+  return bits.join('; ');
+}
+
+const filterSubject = (f: WorksheetFilterSpec): string =>
+  code(f.field) + (f.derivation != null && f.derivation !== '' && f.derivation !== 'None' && f.derivation !== 'User' ? ` (${txt(f.derivation)})` : '');
+
+function marksLine(spec: WorksheetSpec): string | null {
+  if (spec.vizExtension != null || spec.markGrain === undefined) return null;
+  if (spec.aggregated === false) return '- Marks: one per row of the data (the view is stored as not aggregated).';
+  const grain = spec.markGrain;
+  if (grain.length === 0) return `- Marks: ${spec.panes.length > 1 ? `one per pane (${spec.panes.length} panes)` : 'one mark'}`;
+  return `- Marks: one per ${grain.length > 1 ? 'combination of ' : ''}${limited(grain.map(code), 12)}`;
+}
+
 function sectionCharts(plan: Plan): string[] {
   const lines = ['## Charts', ''];
   const find = calcLookup(plan);
@@ -606,11 +810,23 @@ function sectionCharts(plan: Plan): string[] {
     return lines;
   }
   lines.push(
-    'Tableau stores a mark type, not a chart type. The chart type given for each sheet is worked out from the mark and the shelves, and the confidence says how much of that is stored and how much is inferred.',
+    'Tableau stores a mark type, not a chart type. The chart type given for each sheet is worked out from the mark and the shelves, and the confidence says how much of that is stored and how much is inferred. The Marks line (how many marks the chart draws) is worked out from the shelves in the same way.',
     '',
   );
+  const usesDateGrouping = sheets.some((w) => {
+    const sp = plan.specs.get(w);
+    return sp != null && specFieldRefs(sp).some((r) => isDatePart(r.derivation) || isTruncation(r.derivation));
+  });
+  if (usesDateGrouping) {
+    lines.push(
+      'A date part such as `MONTH(date)` gives 1 to 12 whatever the year, so the same month of two years is one group.',
+      'A truncation such as `MONTH-TRUNC(date)` keeps the year, so each month of each year is its own group.',
+      '',
+    );
+  }
   // A filter that several worksheets carry identically is described once, not once per sheet.
-  const filterKey = (f: WorksheetFilterSpec): string => JSON.stringify([f.field, f.kind, f.isContext, f.exclude, f.members, f.min, f.max]);
+  const filterKey = (f: WorksheetFilterSpec): string =>
+    JSON.stringify([f.field, f.kind, f.derivation ?? null, f.isContext, f.exclude, f.members, f.min, f.max, f.scope ?? null, f.summary ?? null]);
   const carriers = new Map<string, { filter: WorksheetFilterSpec; sheets: string[] }>();
   for (const name of sheets) {
     for (const f of plan.specs.get(name)?.filters ?? []) {
@@ -620,38 +836,41 @@ function sectionCharts(plan: Plan): string[] {
     }
   }
   const shared = [...carriers.values()].filter((c) => c.sheets.length > 1);
-  const filterText = (f: WorksheetFilterSpec): string => {
-    const bits = [mdText(f.kind)];
-    if (f.isContext) bits.push('context filter');
-    if (f.members.length > 0) bits.push(`${f.exclude ? 'excludes' : 'keeps'} ${limited(f.members.map(code), 10)}`);
-    if (f.min != null || f.max != null) bits.push(`range ${f.min != null ? code(f.min) : 'open'} to ${f.max != null ? code(f.max) : 'open'}`);
-    return bits.join('; ');
-  };
+  const sharedKeys = new Set(shared.map((c) => filterKey(c.filter)));
   if (shared.length > 0) {
     lines.push('Filters carried identically by several worksheets:');
     for (const c of shared) {
-      const where = c.sheets.length === sheets.length ? `all ${sheets.length} worksheets` : limited(c.sheets.map(mdText), 12);
-      lines.push(`- Filter on ${code(c.filter.field)}: ${filterText(c.filter)}. On ${where}.`);
+      const where = c.sheets.length === sheets.length ? `all ${sheets.length} worksheets` : limited(c.sheets.map(txt), 12);
+      lines.push(`- Filter on ${filterSubject(c.filter)}: ${filterText(c.filter)}. On ${where}.`);
     }
     lines.push('');
   }
   for (const name of sheets) {
     const placed = plan.objectsInOrder.filter((o) => o.kind === 'sheet' && o.sheet === name);
     const head = placed.length > 0 ? ` (${code(placed[0].slot)})` : '';
-    lines.push(`### ${mdText(name)}${head}`, '');
+    lines.push(`### ${txt(name)}${head}`, '');
     const spec = plan.specs.get(name);
     if (!spec) {
       lines.push('No chart spec was read for this worksheet, so its marks and fields are unknown.', '');
       continue;
     }
     if (placed.length > 1) lines.push(`- Also placed as ${placed.slice(1).map((o) => code(o.slot)).join(', ')}.`);
-    lines.push(`- Chart type: ${mdText(spec.chartGuess.type)}, ${spec.chartGuess.confidence} confidence. ${mdText(spec.chartGuess.reason)}`);
+    lines.push(`- Chart type: ${txt(spec.chartGuess.type)}, ${spec.chartGuess.confidence} confidence. ${txtMax(spec.chartGuess.reason, 400)}`);
+    if (spec.vizExtension != null) {
+      const v = spec.vizExtension;
+      const bits = [v.id ? `id ${code(v.id)}` : 'no id stored', v.url ? `loaded from ${codeMax(v.url, 500)}` : null, v.version ? `version ${code(v.version)}` : null].filter((b): b is string => b != null);
+      lines.push(`- Viz extension: ${bits.join(', ')}. The extension draws this chart; its own settings are not read, and what one mark is depends on it.`);
+    }
     const marks = [...new Set(spec.panes.map((p) => p.mark))];
     const markList = marks.length > 0 ? marks : [spec.mark];
     const automatic = markList.includes('Automatic');
     lines.push(
       `- Mark: ${markList.map(code).join(', ')}${automatic ? ' (Automatic: the file names no mark, so Tableau chose it from the shelves)' : ''}${spec.dualAxis === true ? '; dual axis' : ''}`,
     );
+    const grain = marksLine(spec);
+    if (grain) lines.push(grain);
+    if (spec.labelsShown === true) lines.push('- Mark labels: shown');
+    else if (spec.labelsShown === false) lines.push('- Mark labels: not shown');
     const shelf = (label: string, fields: FieldRef[], expression: string): void => {
       if (fields.length === 0) lines.push(`- ${label}: ${expression ? `${code(expression)} (no field resolved)` : 'empty'}`);
       else lines.push(`- ${label}: ${limited(fields.map((f) => refText(f, find)), 30)}`);
@@ -659,37 +878,42 @@ function sectionCharts(plan: Plan): string[] {
     shelf('Rows', spec.rows.fields, spec.rows.expression);
     shelf('Columns', spec.cols.fields, spec.cols.expression);
     spec.panes.forEach((pane, i) => {
-      const enc = pane.encodings.filter((e) => e.field).map((e) => `${mdText(e.channel)}: ${refText(e.field as FieldRef, find)}`);
+      const enc = pane.encodings
+        .filter((e) => e.field)
+        .map((e) => `${txt(channelName(e.channel))}${e.customType ? ` (role ${code(e.customType)})` : ''}: ${refText(e.field as FieldRef, find)}`);
       const where = spec.panes.length > 1 ? `Pane ${i + 1} (${code(pane.mark)}) encodings` : 'Encodings';
       if (enc.length > 0) lines.push(`- ${where}: ${limited(enc, 30)}`);
     });
     if (spec.measureValues.length > 0) lines.push(`- Measure Values: ${limited(spec.measureValues.map(code), 30)}`);
     for (const s of spec.sorts) {
-      const bits = [mdText(s.kind)];
+      const bits = [txt(s.kind)];
       if (s.direction) bits.push(s.direction);
       if (s.by) bits.push(`by ${code(s.by)}`);
       if (s.manualOrder.length > 0) bits.push(`order ${limited(s.manualOrder.map(code), 10)}`);
       lines.push(`- Sort on ${code(s.field)}: ${bits.join(', ')}`);
     }
     for (const f of spec.filters) {
-      if (shared.some((c) => c.filter === f || filterKey(c.filter) === filterKey(f))) continue;
+      if (sharedKeys.has(filterKey(f))) continue;
       const more = f.sharedWith.length > 0 ? `; the workbook also has it on ${f.sharedWith.length} other worksheet${f.sharedWith.length === 1 ? '' : 's'}` : '';
-      lines.push(`- Filter on ${code(f.field)}: ${filterText(f)}${more}`);
+      lines.push(`- Filter on ${filterSubject(f)}: ${filterText(f)}${more}`);
     }
     spec.panes.forEach((pane) => {
       for (const r of pane.referenceLines) {
-        const bits: string[] = [r.kind ?? 'reference line'].map(mdText);
+        const bits: string[] = [txt(r.kind ?? 'reference line')];
         if (r.axisField) bits.push(`on ${code(r.axisField)}`);
         if (r.value) bits.push(`value ${code(r.value)}`);
+        if (r.computedFrom) bits.push(`computed from ${code(r.computedFrom)}`);
+        else if (r.computedFrom === null) bits.push('not computed from a field');
         if (r.label) bits.push(`label ${code(r.label)}`);
-        if (r.scope) bits.push(`scope ${mdText(r.scope)}`);
+        bits.push(r.scope ? `scope ${txt(r.scope)}` : 'scope not stored');
         lines.push(`- Reference line: ${bits.join(', ')}`);
       }
     });
-    if (spec.title) lines.push(`- Title: ${mdText(spec.title)}`);
-    if (spec.caption) lines.push(`- Caption: ${mdText(spec.caption)}`);
-    if (spec.fit) lines.push(`- Fit: ${mdText(spec.fit)}`);
-    for (const n of spec.notes) lines.push(`- Note: ${mdText(n)}`);
+    if (spec.title) lines.push(`- Title: ${txtMax(spec.title, TEXT_CLIP)}`);
+    if (spec.caption) lines.push(`- Caption: ${txtMax(spec.caption, TEXT_CLIP)}`);
+    if (spec.titleInserts && spec.titleInserts.length > 0) lines.push(`- Title and caption inserts, filled in by Tableau: ${limited(spec.titleInserts.map(code), 10)}`);
+    if (spec.fit) lines.push(`- Fit: ${txt(spec.fit)}`);
+    for (const n of spec.notes) lines.push(`- Note: ${txtMax(n, 400)}`);
     lines.push('');
   }
   return lines;
@@ -704,7 +928,7 @@ function findParameter(workbook: ExtractResult | null, o: LayoutObject): Paramet
 /** What a parameter without a list of values accepts, from its range or its domain type. */
 /** A plain number is written as is; anything else goes through the Markdown escaping. */
 function num(v: string): string {
-  return /^-?\d+(\.\d+)?$/.test(v) ? v : mdText(v);
+  return /^-?\d+(\.\d+)?$/.test(v) ? v : txt(v);
 }
 
 function rangeText(p: Parameter): string {
@@ -719,9 +943,25 @@ function rangeText(p: Parameter): string {
   return 'No list of allowed values or range in the file.';
 }
 
-function appliesText(sheets: string[], total: number): string {
-  if (sheets.length === 0) return 'none: no worksheet in the file has a filter on this field';
+/** The filters the dashboard's worksheets store on one field, the card's own sheet first. */
+function filtersOnField(plan: Plan, field: string, owner: string | null): WorksheetFilterSpec[] {
+  const names = owner != null && plan.dash.worksheets.includes(owner) ? [owner, ...plan.dash.worksheets.filter((w) => w !== owner)] : plan.dash.worksheets;
+  const out: WorksheetFilterSpec[] = [];
+  for (const w of names) for (const f of plan.specs.get(w)?.filters ?? []) if (f.field === field) out.push(f);
+  return out;
+}
+
+function sheetListText(sheets: string[], total: number): string {
   return sheets.length === total ? `all ${total} worksheets` : sheets.join(', ');
+}
+
+/** Where a filter card's filter takes effect, from the filters the file stores. */
+function appliesText(sheets: string[], total: number, dataSource: string | null): string {
+  if (sheets.length === 0) {
+    return 'none found: no worksheet, shared view or data source filter in the file is on this field. The card may still be live in Tableau; the file does not say what it controls';
+  }
+  if (dataSource != null) return `all sheets using ${dataSource}; on this dashboard: ${sheetListText(sheets, total)}`;
+  return sheetListText(sheets, total);
 }
 
 function sectionControls(plan: Plan, input: BriefInput): string[] {
@@ -736,18 +976,28 @@ function sectionControls(plan: Plan, input: BriefInput): string[] {
   if (filters.length > 0) {
     const rows = filters.map((o) => {
       const s = scopes.find((x) => x.slot === o.slot);
-      const control = o.controlLabel ?? o.control ?? 'not named in the file';
+      const field = o.field ?? o.label;
+      const stored = filtersOnField(plan, field, s?.ownerSheet ?? o.sheet);
+      // The reader's list and the sheets' own filters are two views of the same file; either can name a sheet.
+      const applied = new Set<string>(s?.appliesTo ?? []);
+      for (const w of plan.dash.worksheets) if ((plan.specs.get(w)?.filters ?? []).some((f) => f.field === field)) applied.add(w);
+      const sheets = plan.dash.worksheets.filter((w) => applied.has(w));
+      const dsFilter = stored.find((f) => f.scope === 'datasource');
+      const first = stored[0];
+      let control = o.controlLabel ?? o.control ?? 'not named in the file';
+      if (first?.kind === 'quantitative' && /slider/.test(control)) control = `range slider (quantitative filter; stored mode ${o.control ?? control})`;
       const opts = Object.entries(o.options).map(([k, v]) => `${k}=${v}`).join(' ');
       return [
         cellCode(o.slot),
-        mdCell(o.field ?? o.label),
-        mdCell(opts ? `${control} (${opts})` : control),
-        s ? mdCell(appliesText(s.appliesTo, plan.dash.worksheets.length), 200) : 'not computed',
+        mdCell(field),
+        mdCell(opts ? `${control} (${opts})` : control, 300),
+        s || stored.length > 0 ? mdCell(appliesText(sheets, plan.dash.worksheets.length, dsFilter ? dsFilter.scopeDatasource ?? 'its data source' : null), 400) : 'not computed',
+        first ? mdCell(first.summary ?? first.kind, 300) : 'none stored',
         s?.ownerSheet ? mdCell(s.ownerSheet) : '-',
       ];
     });
-    lines.push(...table(['id', 'field', 'control', 'applies to', 'card from sheet'], rows));
-    lines.push('Applies to is matched by field name: a worksheet is listed when it carries a filter on a field with the same name. Check it against the workbook where it matters.');
+    lines.push(...table(['id', 'field', 'control', 'applies to', 'saved selection', 'card from sheet'], rows));
+    lines.push('Applies to and saved selection are read from the filters the file stores: a worksheet is listed when it has a filter on a field with the same name, or when the filter is stored for the whole data source. Check them against the workbook where it matters.');
     lines.push('Card from sheet is the worksheet whose filter card the dashboard shows.', '');
   }
   if (params.length > 0) {
@@ -756,12 +1006,12 @@ function sectionControls(plan: Plan, input: BriefInput): string[] {
       const p = findParameter(input.workbook, o);
       const control = o.controlLabel ?? o.control ?? 'control type not named in the file';
       if (!p) {
-        lines.push(`- ${code(o.slot)}: ${mdText(o.field ?? o.label)}, ${mdText(control)}. No parameter details were available for it.`);
+        lines.push(`- ${code(o.slot)}: ${txt(o.field ?? o.label)}, ${txt(control)}. No parameter details were available for it.`);
         continue;
       }
       const values = p.allowed_values
         ? 'Allowed: ' + limited(
-            p.allowed_values.slice(0, MAX_PARAM_VALUES).map((v) => code(v.value) + (v.alias ? ` (${mdText(v.alias)})` : '')),
+            p.allowed_values.slice(0, MAX_PARAM_VALUES).map((v) => code(v.value) + (v.alias ? ` (${txt(v.alias)})` : '')),
             MAX_PARAM_VALUES,
           ) + (p.allowed_values.length > MAX_PARAM_VALUES ? `, and ${p.allowed_values.length - MAX_PARAM_VALUES} more (${p.allowed_values.length} in all)` : '') + '.'
         : rangeText(p);
@@ -772,20 +1022,73 @@ function sectionControls(plan: Plan, input: BriefInput): string[] {
         dependants.length === 0
           ? 'No calculation reads it.'
           : `Read by ${ids.length > 0 ? ids.join(', ') : 'no calculation on this dashboard'}${rest > 0 ? `${ids.length > 0 ? ' and ' : '; '}${rest} other calculation${rest === 1 ? '' : 's'} in the workbook` : ''}.`;
-      lines.push(`- ${code(o.slot)}: ${mdText(p.name)}, type ${mdText(p.datatype)}, ${mdText(control)}. Current value ${code(p.value)}. ${values} ${dep}`);
+      lines.push(`- ${code(o.slot)}: ${txt(p.name)}, type ${txt(p.datatype)}, ${txt(control)}. Current value ${code(p.value)}. ${values} ${dep}`);
     }
     lines.push('');
   }
   return lines;
 }
 
-function endpoint(dashboard: string | null, sheets: string[], excluded: string[]): string {
+/** A list of sheet names. Never cut by length; a ceiling on the count says how many were left out. */
+function nameList(names: string[]): string {
+  const shown = names.slice(0, MAX_TARGETS).map((n) => clipChars(n, NAME_CLIP));
+  return shown.join(', ') + (names.length > shown.length ? `, and ${names.length - shown.length} more` : '');
+}
+
+/**
+ * One end of an action. With the dashboard's own sheet list at hand, "all sheets
+ * on D except A, B" is written when that is shorter than naming every sheet.
+ */
+function endpoint(dashboardName: string | null, sheets: string[], excluded: string[], onDashboard: string[] | null): string {
+  const dashboard = dashboardName == null ? null : clipChars(dashboardName, NAME_CLIP);
+  if (dashboard && onDashboard && sheets.length > 0 && sheets.every((w) => onDashboard.includes(w))) {
+    const set = new Set(sheets);
+    const left = onDashboard.filter((w) => !set.has(w));
+    if (left.length === 0) return `${dashboard}: every sheet`;
+    if (left.length < sheets.length) return `${dashboard}: all sheets on ${dashboard} except ${nameList(left)}`;
+  }
   const bits: string[] = [];
   if (dashboard) bits.push(dashboard);
-  if (sheets.length > 0) bits.push(sheets.join(', '));
+  if (sheets.length > 0) bits.push(nameList(sheets));
   else if (dashboard) bits.push('every sheet');
-  if (excluded.length > 0) bits.push(`except ${excluded.join(', ')}`);
+  if (excluded.length > 0) bits.push(`except ${nameList(excluded)}`);
   return bits.join(': ');
+}
+
+function actionTarget(a: WorkbookAction, input: BriefInput): string {
+  if (a.kind === 'parameter' && a.parameter) return `parameter ${a.parameter}`;
+  if (a.kind === 'set' && a.set) return `set ${a.set}`;
+  if (a.kind === 'url') {
+    if (a.urlTargetSlot) return `loads into the web page object ${a.urlTargetSlot}`;
+    if (a.urlTargetNote) return `opens a URL; ${a.urlTargetNote}`;
+    if (a.urlActionType) return `opens a URL (stored type ${a.urlActionType})`;
+    return 'opens a URL';
+  }
+  const onDash = a.targetDashboard ? input.layout.dashboards.find((d) => d.name === a.targetDashboard)?.worksheets ?? null : null;
+  return endpoint(a.targetDashboard, a.targetWorksheets, a.excludedTargetWorksheets, onDash);
+}
+
+function actionSource(a: WorkbookAction, input: BriefInput): string {
+  if (a.sourceScope === 'datasource') return 'every sheet on the data source';
+  const onDash = a.sourceDashboard ? input.layout.dashboards.find((d) => d.name === a.sourceDashboard)?.worksheets ?? null : null;
+  const text = endpoint(a.sourceDashboard, a.sourceWorksheets, a.excludedSourceWorksheets, onDash);
+  if (a.sourceDashboard == null && a.sourceDashboardsInferred && a.sourceDashboardsInferred.length > 0) {
+    return `${text ? text + '; ' : ''}source dashboard not stored; inferred from the source sheets: ${nameList(a.sourceDashboardsInferred)}`;
+  }
+  if (a.sourceDashboard == null && text === '') return 'the file names no source dashboard or sheet';
+  return text;
+}
+
+/** Facts the file stores about an action that have no column of their own. */
+function actionExtras(a: WorkbookAction): string {
+  const bits: string[] = [];
+  if (a.autoClear != null) bits.push(`auto-clear ${a.autoClear ? 'true' : 'false'}`);
+  if (a.kind === 'parameter') {
+    if (a.aggregation) bits.push(`aggregation ${a.aggregation}`);
+  }
+  if (a.kind === 'set' && a.addOrRemove) bits.push(`add or remove marks: ${a.addOrRemove}`);
+  if (a.kind === 'url' && a.linkCaption) bits.push(`link caption ${a.linkCaption}`);
+  return bits.join('; ');
 }
 
 function sectionInteractions(plan: Plan, input: BriefInput): string[] {
@@ -796,20 +1099,34 @@ function sectionInteractions(plan: Plan, input: BriefInput): string[] {
     lines.push('No actions are stored for this dashboard.', '');
   } else {
     const rows = plan.actions.map(({ action: a, id }) => {
-      const source = a.sourceScope === 'datasource' ? 'every sheet on the data source' : endpoint(a.sourceDashboard, a.sourceWorksheets, a.excludedSourceWorksheets);
-      let target = endpoint(a.targetDashboard, a.targetWorksheets, a.excludedTargetWorksheets);
-      if (a.kind === 'parameter' && a.parameter) target = `parameter ${a.parameter}`;
-      if (a.kind === 'set' && a.set) target = `set ${a.set}`;
-      if (a.kind === 'url') target = 'opens a URL';
-      const fields = a.kind === 'url' || a.kind === 'parameter' ? '' : a.fields.length > 0 ? a.fields.join(', ') : 'all fields';
-      return [cellCode(id), a.kind, mdCell(a.trigger ?? ''), mdCell(source, 200), mdCell(target, 200), mdCell(fields, 200), mdCell(a.onClear ?? '')];
+      let fields = a.kind === 'url' || a.kind === 'set' ? '' : a.fields.length > 0 ? a.fields.join(', ') : 'all fields';
+      if (a.kind === 'parameter') fields = a.sourceField ?? (a.fields.length > 0 ? a.fields.join(', ') : '');
+      const onClear = [a.onClear ?? '', a.onClearValue != null ? `assigns ${a.onClearValue}` : ''].filter((x) => x !== '').join('; ');
+      return [
+        cellCode(id),
+        a.kind,
+        mdCell(a.trigger ?? ''),
+        mdCell(actionSource(a, input), 20000),
+        mdCell(actionTarget(a, input), 20000),
+        mdCell(fields, 300),
+        mdCell(onClear, 200),
+        mdCell(actionExtras(a), 300),
+      ];
     });
-    lines.push(...table(['id', 'kind', 'trigger', 'source', 'target', 'fields', 'on clear'], rows));
-    lines.push('A dash means the file records nothing for that cell.', '');
+    lines.push(...table(['id', 'kind', 'trigger', 'source', 'target', 'fields', 'on clear', 'other stored facts'], rows));
+    lines.push('A dash means the file records nothing for that cell. On clear and the other facts are the stored words, not Tableau menu names.', '');
     for (const { action: a, id } of plan.actions) {
-      if (a.kind === 'url' && a.url) lines.push(`- ${code(id)} URL: ${code(a.url)}`);
+      if (a.kind === 'url' && a.url) lines.push(`- ${code(id)} URL: ${codeMax(a.url, 500)}`);
     }
     if (plan.actions.some(({ action: a }) => a.kind === 'url' && a.url)) lines.push('');
+  }
+  if (plan.arriving.length > 0) {
+    lines.push('Actions of other dashboards that act on this one. They start elsewhere, so they are not in the checklist:');
+    for (const a of plan.arriving.slice(0, MAX_LISTED_NAMES)) {
+      lines.push(`- ${txt(a.caption || a.name)} (${a.kind}), starts on ${a.sourceDashboard ? txt(a.sourceDashboard) : 'a dashboard the file does not name'}; target ${txtMax(actionTarget(a, input), 600)}`);
+    }
+    if (plan.arriving.length > MAX_LISTED_NAMES) lines.push(`- and ${plan.arriving.length - MAX_LISTED_NAMES} more`);
+    lines.push('');
   }
   if (buttons.length > 0) {
     const slotOf = new Map<string, string>();
@@ -818,13 +1135,19 @@ function sectionInteractions(plan: Plan, input: BriefInput): string[] {
     for (const o of buttons) {
       const b = o.button;
       let what = 'action not stated in the file';
-      if (b?.action === 'navigate') what = b.target ? `navigates to ${mdText(b.target)}` : 'navigates to another sheet or dashboard';
-      else if (b?.action === 'export') what = b.target ? `exports the dashboard as ${mdText(b.target)}` : 'exports the dashboard';
+      if (b?.action === 'navigate') what = b.target ? `navigates to ${txt(b.target)}` : 'navigates to another sheet or dashboard';
+      else if (b?.action === 'export') what = b.target ? `exports the dashboard as ${txt(b.target)}` : 'exports the dashboard';
       else if (b?.action === 'toggle') {
-        const names = b.toggles.map((z) => (slotOf.has(z) ? code(slotOf.get(z) as string) : `zone ${mdText(z)}`));
-        what = `shows or hides ${names.length > 0 ? names.join(', ') : 'zones not named in the file'}`;
+        const names = b.toggles.map((z, i) => {
+          const t = b.toggleTargets?.[i];
+          if (t && !t.found) return `zone ${txt(z)}, which is no longer in the file`;
+          if (t && t.slots.length > 0) return t.slots.map(code).join(' and ') + (t.slotsCut ? ' and more' : '');
+          if (t) return `zone ${txt(z)}, which holds no object`;
+          return slotOf.has(z) ? code(slotOf.get(z) as string) : `zone ${txt(z)}`;
+        });
+        what = `shows or hides ${names.length > 0 ? names.join('; ') : 'zones not named in the file'}`;
       }
-      lines.push(`- ${code(o.slot)} ${mdText(o.label)}: ${what}`);
+      lines.push(`- ${code(o.slot)} ${txt(o.label)}: ${what}`);
     }
     lines.push('');
   }
@@ -835,7 +1158,7 @@ function sectionInteractions(plan: Plan, input: BriefInput): string[] {
   }
   if (input.interactions.notes.length > 0) {
     lines.push('Notes from the reader:');
-    for (const n of input.interactions.notes) lines.push(`- ${mdText(n)}`);
+    for (const n of input.interactions.notes) lines.push(`- ${txtMax(n, 400)}`);
     lines.push('');
   }
   return lines;
@@ -857,12 +1180,12 @@ function sectionCalcs(plan: Plan, input: BriefInput): string[] {
   }
   if (plan.calcs.length === 0) {
     lines.push('No calculation is used by the worksheets on this dashboard.');
-    if (plan.missingSpecs.length > 0) lines.push(`Worksheets without a spec could not be checked: ${limited(plan.missingSpecs.map(mdText), 20)}.`);
+    if (plan.missingSpecs.length > 0) lines.push(`Worksheets without a spec could not be checked: ${limited(plan.missingSpecs.map(txt), 20)}.`);
     lines.push('');
     return lines;
   }
   if (plan.missingSpecs.length > 0) {
-    lines.push(`Worksheets without a spec could not be checked, so this list may be incomplete: ${limited(plan.missingSpecs.map(mdText), 20)}.`, '');
+    lines.push(`Worksheets without a spec could not be checked, so this list may be incomplete: ${limited(plan.missingSpecs.map(txt), 20)}.`, '');
   }
   if (plan.calcs.some((c) => c.field.lod_type === 'FIXED')) {
     lines.push('A FIXED LOD is computed at the listed dimensions whatever the view shows.', '');
@@ -885,9 +1208,14 @@ function sectionCalcs(plan: Plan, input: BriefInput): string[] {
   const shown = plan.calcs.slice(0, MAX_FORMULAS);
   for (const c of shown) {
     const f = c.field;
-    lines.push(`### ${code(c.id)}: ${mdText(f.field_name)}`, '');
-    lines.push(`- Kind: ${calcKind(f)}. Data source: ${mdText(f.datasource)}.`);
-    lines.push(`- ${c.direct ? 'Used directly by a sheet or filter on this dashboard.' : 'Only reached through another calculation.'}`);
+    lines.push(`### ${code(c.id)}: ${txt(f.field_name)}`, '');
+    if (c.adhoc) {
+      lines.push(`- Kind: a calculation that is not in the workbook's list of calculated fields (typed on a shelf, or from a published data source)${f.datasource ? `. Data source: ${txt(f.datasource)}` : ''}.`);
+      lines.push(`- Found because ${c.note ?? 'a sheet uses it'}.`);
+    } else {
+      lines.push(`- Kind: ${calcKind(f)}. Data source: ${txt(f.datasource)}.`);
+      lines.push(`- ${c.direct ? 'Used directly by a sheet or filter on this dashboard.' : 'Only reached through another calculation.'}${c.note ? ` Found ${txt(c.note)}.` : ''}`);
+    }
     const deps = f.ingredients.map((n) => {
       const hit = byName(n, f.datasource);
       return code(n) + (hit ? ` (${code(hit.id)})` : '');
@@ -899,6 +1227,10 @@ function sectionCalcs(plan: Plan, input: BriefInput): string[] {
     });
     if (reads.length > 0) lines.push(`- Reads parameters: ${limited(reads, 20)}`);
     lines.push('');
+    if (c.adhoc) {
+      lines.push('The reader returns no formula for it. The name above is the caption the file stores; read the formula in Tableau or in the workbook XML.', '');
+      continue;
+    }
     const chars = Array.from(f.formula);
     lines.push(mdFence(chars.length > FORMULA_CLIP ? chars.slice(0, FORMULA_CLIP).join('') : f.formula, 'text'));
     if (chars.length > FORMULA_CLIP) lines.push('', `Formula clipped: the first ${FORMULA_CLIP} of ${chars.length} characters are shown.`);
@@ -910,71 +1242,156 @@ function sectionCalcs(plan: Plan, input: BriefInput): string[] {
       `${left.length} more calculation${left.length === 1 ? ' is' : 's are'} used by this dashboard; their formulas are left out to keep this brief short. The \`get_field\` and \`list_calculated_fields\` tools return them.`,
       '',
     );
-    for (const c of left) lines.push(`- ${code(c.id)}: ${mdText(c.field.field_name)}, ${calcKind(c.field)}`);
+    for (const c of left) lines.push(`- ${code(c.id)}: ${txt(c.field.field_name)}, ${calcKind(c.field)}`);
     lines.push('');
   }
   return lines;
 }
 
 interface ColumnUse {
+  /** Caption shown in Tableau, when the column has one. */
+  caption: string | null;
+  /** Name inside the workbook, without brackets. */
   name: string;
-  type: string;
-  role: string;
+  /** Name in the database or file, from the data source's metadata. Null when the file stores none. */
+  remoteName: string | null;
+  table: string | null;
+  type: string | null;
+  role: string | null;
+  aliases: { member: string; alias: string }[];
 }
 
-/** The plain columns the dashboard reads, per data source caption, in order of first use. */
+/** The columns of one data source: the data model's list when it has one, else the workbook's own column list. */
+function sourceColumns(entry: DataEntry, input: BriefInput): DataColumn[] {
+  const m = entry.model;
+  if (m?.columns) return m.columns;
+  const all = input.workbook?.allColumns ?? [];
+  return all
+    .filter((c) => c.datasource === entry.caption || (m != null && (c.datasource === m.name || c.datasource === m.label)))
+    .map((c) => ({
+      name: c.name,
+      caption: null,
+      remoteName: null,
+      table: null,
+      datatype: c.datatype || null,
+      role: c.role === 'dimension' || c.role === 'measure' ? c.role : null,
+      type: null,
+      isCalculation: c.is_calculated,
+      isParameter: false,
+      hidden: c.hidden,
+    }));
+}
+
+/**
+ * The columns the dashboard reads, per data source caption, in order of first
+ * use. A column counts when a sheet on the dashboard uses it on a shelf, on the
+ * marks card, in a filter (also one stored for the whole data source), in a
+ * sort, a reference line or Measure Values, or when a calculation the dashboard
+ * uses is built from it. Calculations and parameters are listed elsewhere.
+ */
 function columnsRead(plan: Plan, input: BriefInput): Map<string, ColumnUse[]> {
   const out = new Map<string, Map<string, ColumnUse>>();
-  const all = input.workbook?.allColumns ?? null;
-  const known = (caption: string): boolean => plan.data.some((d) => d.caption === caption);
-  const captionOf = (ds: string | null): string | null => {
-    if (ds == null) return null;
-    const hit = plan.data.find((d) => d.caption === ds || d.model?.name === ds || d.model?.label === ds);
-    return hit ? hit.caption : null;
+  const lookups = plan.data.map((entry) => {
+    const byCaption = new Map<string, DataColumn[]>();
+    const byName = new Map<string, DataColumn[]>();
+    const notPlain = new Set<string>();
+    for (const c of sourceColumns(entry, input)) {
+      if (c.isCalculation || c.isParameter) {
+        notPlain.add(c.name);
+        if (c.caption) notPlain.add(c.caption);
+        continue;
+      }
+      const put = (map: Map<string, DataColumn[]>, key: string): void => {
+        const list = map.get(key);
+        if (list) list.push(c);
+        else map.set(key, [c]);
+      };
+      if (c.caption) put(byCaption, c.caption);
+      put(byName, c.name);
+    }
+    return { entry, byCaption, byName, notPlain };
+  });
+  const entryFor = (caption: string | null): (typeof lookups)[number] | null => {
+    if (caption == null) return null;
+    return lookups.find((l) => l.entry.caption === caption || l.entry.model?.name === caption || l.entry.model?.label === caption) ?? null;
   };
-  const add = (caption: string, name: string, type: string, role: string): void => {
-    const per = out.get(caption) ?? new Map<string, ColumnUse>();
-    out.set(caption, per);
-    const prev = per.get(name);
-    if (!prev) per.set(name, { name, type, role });
+  const put = (entry: DataEntry, use: ColumnUse): void => {
+    const per = out.get(entry.caption) ?? new Map<string, ColumnUse>();
+    out.set(entry.caption, per);
+    const key = `${use.table ?? ''}\u0000${use.name}`;
+    const prev = per.get(key);
+    if (!prev) per.set(key, use);
     else {
-      if (!prev.type) prev.type = type;
-      if (!prev.role) prev.role = role;
+      // The data source's column list wins; a sheet's own reference fills what it leaves blank.
+      if (prev.type == null) prev.type = use.type;
+      if (prev.role == null) prev.role = use.role;
     }
   };
-  // A name seen without a field reference: only the workbook's column list can place it.
-  const addByName = (name: string, datasource: string | null): void => {
-    if (!all) return;
-    const hits = all.filter((c) => c.name === name && !c.is_calculated);
-    const want = captionOf(datasource);
-    for (const c of hits) {
-      const caption = captionOf(c.datasource);
-      if (caption == null || (want != null && caption !== want)) continue;
-      add(caption, c.name, c.datatype, c.role);
+  const fromColumn = (c: DataColumn): ColumnUse => ({
+    caption: c.caption,
+    name: c.name,
+    remoteName: c.remoteName,
+    table: c.table,
+    type: c.datatype,
+    role: c.role,
+    aliases: c.aliases ?? [],
+  });
+  const addName = (name: string, from: typeof lookups, ref?: FieldRef): boolean => {
+    if (PSEUDO_NAMES.has(name)) return true;
+    let hit = false;
+    for (const l of from) {
+      for (const c of l.byCaption.get(name) ?? l.byName.get(name) ?? []) {
+        const use = fromColumn(c);
+        if (ref) {
+          use.type = use.type ?? ref.dataType;
+          use.role = use.role ?? ref.role;
+        }
+        put(l.entry, use);
+        hit = true;
+      }
     }
+    return hit;
   };
-  const addRef = (ref: FieldRef, fallback: string | null): void => {
-    if (ref.source !== 'field') return;
-    const caption = captionOf(ref.datasource) ?? fallback;
-    if (caption == null || !known(caption)) return;
-    const col = all?.find((c) => c.name === ref.field && captionOf(c.datasource) === caption);
-    if (col?.is_calculated) return;
-    // The workbook's own column list wins; the shelf reference fills a role it leaves blank.
-    add(caption, ref.field, col ? col.datatype : ref.dataType ?? '', col ? col.role || ref.role || '' : ref.role ?? '');
-  };
+  const sheetEntries = (spec: WorksheetSpec): typeof lookups => spec.datasources.map(entryFor).filter((l): l is (typeof lookups)[number] => l != null);
   for (const w of plan.dash.worksheets) {
     const spec = plan.specs.get(w);
     if (!spec) continue;
-    const fallback = spec.datasources.map(captionOf).find((c): c is string => c != null) ?? null;
-    for (const ref of specFieldRefs(spec)) addRef(ref, fallback);
-    for (const n of specPlainNames(spec)) addByName(n, fallback);
+    const here = sheetEntries(spec);
+    for (const ref of specFieldRefs(spec)) {
+      if (ref.source !== 'field' || PSEUDO_NAMES.has(ref.field)) continue;
+      const own = entryFor(ref.datasource);
+      const from = own ? [own] : here;
+      if (addName(ref.field, from, ref) || from.length === 0 || from.some((l) => l.notPlain.has(ref.field))) continue;
+      // The data source does not list it: keep what the shelf says, and say the rest is not stored.
+      put(from[0].entry, { caption: null, name: ref.field, remoteName: null, table: null, type: ref.dataType, role: ref.role, aliases: [] });
+    }
+    for (const f of spec.filters) {
+      const scoped = f.scopeDatasource ? entryFor(f.scopeDatasource) : null;
+      addName(f.field, scoped ? [scoped] : here);
+    }
+    for (const n of specPlainNames(spec)) {
+      addName(n, here);
+      const inner = innerName(n);
+      if (inner) addName(inner, here);
+    }
   }
-  for (const o of plan.objectsInOrder) if (o.kind === 'filter') addByName(o.field ?? o.label, null);
-  for (const c of plan.calcs) for (const ing of c.field.ingredients) addByName(ing, c.field.datasource);
+  for (const o of plan.objectsInOrder) {
+    if (o.kind !== 'filter') continue;
+    const owner = o.sheet ? plan.specs.get(o.sheet) : undefined;
+    addName(o.field ?? o.label, owner ? sheetEntries(owner) : lookups);
+  }
+  for (const c of plan.calcs) {
+    const own = entryFor(c.field.datasource);
+    const from = own ? [own] : lookups;
+    for (const ing of c.field.ingredients) addName(ing, from);
+  }
   const result = new Map<string, ColumnUse[]>();
   for (const [caption, per] of out) result.set(caption, [...per.values()]);
   return result;
 }
+
+/** A physical table name without its brackets, to compare with the display name. */
+const bareTable = (t: string): string => t.split('[').join('').split(']').join('');
 
 function sectionData(plan: Plan, input: BriefInput): string[] {
   const lines = ['## Data', ''];
@@ -984,7 +1401,7 @@ function sectionData(plan: Plan, input: BriefInput): string[] {
   }
   const columns = columnsRead(plan, input);
   for (const d of plan.data) {
-    lines.push(`### ${code(d.id)}: ${mdText(d.caption)}`, '');
+    lines.push(`### ${code(d.id)}: ${txt(d.caption)}`, '');
     const m = d.model;
     const queries = (input.sql?.custom_sql ?? []).filter((q) => q.datasource === d.caption || (m != null && (q.datasource === m.name || q.datasource === m.label)));
     if (!m) {
@@ -996,22 +1413,40 @@ function sectionData(plan: Plan, input: BriefInput): string[] {
         `- Published data source: ${m.published ? 'yes. Its tables and fields live on Tableau Server or Cloud and are not in the file.' : 'no'}`,
       );
       if (m.tables.length > 0) {
-        const tables = m.tables.map((t) => code(t.name) + (t.physical && t.physical !== t.name ? ` = ${code(t.physical)}` : '') + (t.customSql ? ' (custom SQL)' : ''));
+        const tables = m.tables.map((t) => code(t.name) + (t.physical && bareTable(t.physical) !== t.name ? ` = ${code(t.physical)}` : '') + (t.customSql ? ' (custom SQL)' : ''));
         lines.push(`- Tables: ${limited(tables, 40)}`);
       }
       for (const j of m.joins) {
-        lines.push(`- Join${j.type ? ` ${mdText(j.type)}` : ''}: ${j.tables.map(code).join(', ')}${j.on ? ` on ${code(j.on)}` : ''}`);
+        lines.push(`- Join${j.type ? ` ${txt(j.type)}` : ''}: ${j.tables.map(code).join(', ')}${j.on ? ` on ${code(j.on)}` : ''}`);
       }
       for (const r of m.relationships) lines.push(`- Relationship: ${code(r.left)} to ${code(r.right)}${r.on ? ` on ${code(r.on)}` : ''}`);
       for (const u of m.unions) lines.push(`- Union: ${code(u)}`);
-      for (const n of m.notes) lines.push(`- Note: ${mdText(n)}`);
+      for (const n of m.notes) lines.push(`- Note: ${txtMax(n, 400)}`);
     }
     lines.push('');
     const cols = columns.get(d.caption) ?? [];
     if (cols.length > 0) {
       lines.push('Columns this dashboard reads:', '');
-      lines.push(...table(['column', 'type', 'role'], cols.slice(0, MAX_COLUMNS).map((c) => [cellCode(c.name), mdCell(c.type || 'not stated'), mdCell(c.role || 'not stated')])));
+      const rows = cols.slice(0, MAX_COLUMNS).map((c) => [
+        cellCode(c.caption ?? c.name),
+        c.remoteName ? cellCode(c.remoteName) : `${cellCode(c.name)} (local)`,
+        c.table ? mdCell(c.table) : '-',
+        mdCell(c.type || 'not stored'),
+        mdCell(c.role || 'not stored'),
+      ]);
+      lines.push(...table(['caption', 'name in the data', 'table', 'type', 'role'], rows));
       if (cols.length > MAX_COLUMNS) lines.push(`And ${cols.length - MAX_COLUMNS} more columns, not listed.`, '');
+      lines.push('Caption is the name Tableau shows. "(local)" means the file stores no remote name for the column, so the name given is the one Tableau uses inside the workbook; the database name may differ.', '');
+      const aliased = cols.filter((c) => c.aliases.length > 0).slice(0, MAX_ALIAS_COLUMNS);
+      if (aliased.length > 0) {
+        lines.push('Member aliases stored on these columns (a value is shown under another name):');
+        for (const c of aliased) {
+          const shown = c.aliases.slice(0, MAX_ALIASES).map((a) => `${code(unquote(a.member))} as ${code(a.alias)}`);
+          const more = c.aliases.length - shown.length;
+          lines.push(`- ${code(c.caption ?? c.name)}: ${shown.join(', ')}${more > 0 ? `, and ${more} more (${c.aliases.length} in all)` : ''}`);
+        }
+        lines.push('');
+      }
     }
     for (const q of queries) {
       const chars = Array.from(q.sql);
@@ -1022,25 +1457,46 @@ function sectionData(plan: Plan, input: BriefInput): string[] {
   return lines;
 }
 
-function sectionDatabricks(): string[] {
-  return [
+/** What the starter code writes for Databricks Apps differs by framework, so this section does too. */
+function sectionDatabricks(framework: BriefFramework): string[] {
+  const python = framework === 'streamlit' || framework === 'dash';
+  const lines = [
     '## Target: Databricks Apps',
     '',
     `As of December 2026, checked against the Databricks documentation: ${DATABRICKS_DOCS}`,
     '',
-    '- An app is a folder of source files. `app.yaml` sets the start command and environment variables. An env entry has `name` plus either `value` or `valueFrom`; `valueFrom` names a resource key. For example:',
-    '',
-    mdFence(
-      ["command: ['streamlit', 'run', 'app.py']", 'env:', "  - name: 'DATABRICKS_WAREHOUSE_ID'", "    valueFrom: 'sql-warehouse'"].join('\n'),
-      'yaml',
-    ),
-    '',
+    '- An app is a folder of source files. `app.yaml` sets the start command and environment variables. An env entry has `name` plus either `value` or `valueFrom`; `valueFrom` names a resource key.',
+  ];
+  if (python) {
+    const command = framework === 'streamlit' ? "command: ['streamlit', 'run', 'app.py']" : "command: ['python', 'app.py']";
+    lines.push(
+      `- The starter's \`app.yaml\` for ${framework === 'streamlit' ? 'Streamlit' : 'Dash'}:`,
+      '',
+      mdFence([command, 'env:', "  - name: 'DATABRICKS_WAREHOUSE_ID'", "    valueFrom: 'sql-warehouse'"].join('\n'), 'yaml'),
+      '',
+    );
+  } else if (framework === 'none') {
+    lines.push('- No starter code was requested, so no `app.yaml`, server or data access is generated. Write them for the framework you pick.');
+  } else {
+    lines.push(
+      `- The ${framework === 'react' ? 'React' : 'HTML'} starter generates no server, no \`app.yaml\` and no data access. Databricks Apps needs a server process to serve it${framework === 'react' ? ': it runs a Node app with `npm run start`' : ''}. Add the server, \`app.yaml\` and data access yourself.`,
+    );
+  }
+  lines.push(
     '- A SQL warehouse is added to the app as a resource. Its default resource key is `sql-warehouse` and the permission is "Can use".',
-    '- App authorization: the app runs as its own service principal. `Config()` from `databricks.sdk.core` reads its credentials from the environment; pass `credentials_provider=lambda: cfg.authenticate` to `sql.connect`.',
-    '- User authorization: Databricks forwards the signed-in user\'s token in the `x-forwarded-access-token` request header.',
+    '- App authorization: the app runs as its own service principal. In Python, `Config()` from `databricks.sdk.core` reads its credentials from the environment; pass `credentials_provider=lambda: cfg.authenticate` to `sql.connect`.',
+    '- User authorization: Databricks forwards the signed-in user\'s token in the `x-forwarded-access-token` request header. The app has to declare scopes for it, and the default scopes do not give access to data or compute, so add the scopes the queries need when you create or edit the app.',
     '- `sql.connect`: `server_hostname` is the workspace host name without `https://`; `http_path` is `/sql/1.0/warehouses/<warehouse id>`.',
-    '- The platform sets `DATABRICKS_APP_PORT` and `DATABRICKS_HOST`. Runtime: Ubuntu 22.04, Python 3.11, Node.js 22, 2 vCPU and 6 GB of memory. A single app file can be at most 10 MB.',
-    '- Libraries preinstalled on the platform are deprecated: list every dependency in `requirements.txt` (`databricks-sdk`, `databricks-sql-connector`, `streamlit`, `pandas`, ...).',
+    '- The platform sets `DATABRICKS_APP_PORT` and `DATABRICKS_HOST`. Runtime: Ubuntu 22.04, Python 3.11, Node.js 22. By default an app can use up to 2 vCPU and 6 GB of memory. A single app file can be at most 10 MB.',
+  );
+  if (python) {
+    lines.push(
+      `- Libraries preinstalled on the platform are deprecated: list every dependency in \`requirements.txt\`. The starter lists \`${framework}\`, \`plotly\`, \`pandas\`, \`databricks-sql-connector[pyarrow]\` and \`databricks-sdk\`.`,
+    );
+  } else {
+    lines.push('- Libraries preinstalled on the platform are deprecated: list every dependency your app needs.');
+  }
+  lines.push(
     '- Commands:',
     '',
     mdFence(
@@ -1054,18 +1510,19 @@ function sectionDatabricks(): string[] {
     '',
     '`run-local` runs the app locally, `sync` uploads the folder, and `deploy` deploys it.',
     '',
-  ];
+  );
+  return lines;
 }
 
 function deviceBlock(dev: DeviceLayout): string[] {
-  const lines = [`### ${mdText(dev.name)}`, ''];
+  const lines = [`### ${txt(dev.name)}`, ''];
   const size = dev.canvas.width != null && dev.canvas.height != null ? ` Reference size ${dev.canvas.width} x ${dev.canvas.height} px.` : '';
   lines.push(`${dev.autoGenerated ? 'Automatic: Tableau generated this layout and the author never arranged it by hand.' : 'Arranged by the author.'}${size}`, '');
   if (dev.arrangement === 'stack') {
     const by = new Map(dev.objects.map((o) => [o.slot, o]));
     dev.stack.forEach((s, i) => {
       const o = by.get(s.slot);
-      lines.push(`${i + 1}. ${code(s.slot)} ${o ? mdText(o.label) : ''}: ${s.heightPx != null ? `fixed height ${s.heightPx} px` : 'sizes itself'}`);
+      lines.push(`${i + 1}. ${code(s.slot)} ${o ? txt(o.label) : ''}: ${s.heightPx != null ? `fixed height ${s.heightPx} px` : 'sizes itself'}`);
     });
     lines.push('', 'Tableau stacks these objects at the device width and stores no positions for them. The boxes in the file are the desktop boxes and are not shown here.', '');
   } else {
@@ -1093,7 +1550,7 @@ function sheetSummary(spec: WorksheetSpec): string {
   for (const pane of spec.panes) {
     for (const e of pane.encodings) {
       if (!e.field) continue;
-      const part = `${e.channel} ${fieldLabel(e.field)}`;
+      const part = `${channelName(e.channel)} ${fieldLabel(e.field)}`;
       if (!seen.has(part)) {
         seen.add(part);
         parts.push(part);
@@ -1104,17 +1561,42 @@ function sheetSummary(spec: WorksheetSpec): string {
   return parts.length > 0 ? `${head}: ${parts.join('; ')}` : head;
 }
 
+/** A saved end of a range as the starter wants it: dates without the # marks Tableau writes around them. */
+function savedEnd(v: string | null): string | undefined {
+  if (v == null) return undefined;
+  const t = v.length >= 2 && v.startsWith('#') && v.endsWith('#') ? v.slice(1, -1) : v;
+  return clipChars(t, 100);
+}
+
 function slotHints(plan: Plan, input: BriefInput): Map<string, SlotHint> {
   const hints = new Map<string, SlotHint>();
   for (const o of plan.objectsInOrder) {
     if (o.kind === 'sheet' && o.sheet != null) {
       const spec = plan.specs.get(o.sheet);
       if (spec) hints.set(o.slot, { summary: sheetSummary(spec) });
+    } else if (o.kind === 'filter') {
+      const scope = input.interactions.filterScopes.find((x) => x.dashboard === plan.dash.name && x.slot === o.slot);
+      const f = filtersOnField(plan, o.field ?? o.label, scope?.ownerSheet ?? o.sheet)[0];
+      if (!f) continue;
+      const hint: SlotHint = { filterKind: f.kind };
+      const low = savedEnd(f.min);
+      const high = savedEnd(f.max);
+      if (low !== undefined) hint.rangeLow = low;
+      if (high !== undefined) hint.rangeHigh = high;
+      if (f.members.length > 0) {
+        hint.members = f.members.slice(0, MAX_SLOT_MEMBERS).map((m) => clipChars(unquote(m), 200));
+        hint.excludeMembers = f.exclude;
+      }
+      hints.set(o.slot, hint);
     } else if (o.kind === 'parameter') {
       const p = findParameter(input.workbook, o);
       if (!p) continue;
-      const hint: SlotHint = { value: unquote(p.value), datatype: p.datatype };
-      if (p.allowed_values && p.allowed_values.length > 0) hint.options = p.allowed_values.map((v) => unquote(v.value));
+      const hint: SlotHint = { value: clipChars(unquote(p.value), NAME_CLIP), datatype: p.datatype };
+      if (p.allowed_values && p.allowed_values.length > 0) {
+        hint.options = p.allowed_values.map((v) => clipChars(unquote(v.value), NAME_CLIP));
+        const labels = p.allowed_values.map((v) => (v.alias ? clipChars(v.alias, NAME_CLIP) : clipChars(unquote(v.value), NAME_CLIP)));
+        if (labels.some((l, i) => l !== (hint.options as string[])[i])) hint.optionLabels = labels;
+      }
       if (p.range) {
         if (p.range.min != null) hint.min = p.range.min;
         if (p.range.max != null) hint.max = p.range.max;
@@ -1128,32 +1610,43 @@ function slotHints(plan: Plan, input: BriefInput): Map<string, SlotHint> {
 
 function sectionStarter(plan: Plan, input: BriefInput, framework: Exclude<BriefFramework, 'none'>, platform: BriefPlatform): string[] {
   const dash = plan.dash;
-  const result = renderSkeleton(dash.name, dash, framework, { platform, hints: slotHints(plan, input) });
+  const result = renderSkeleton(clipChars(dash.name, NAME_CLIP), dash, framework, { platform, hints: slotHints(plan, input) });
   const lines = ['## Starter code', '', `Framework: ${code(framework)}.`, ''];
+  if (framework === 'streamlit') {
+    lines.push('The Streamlit starter keeps the order, the proportions and the sheet heights, but not pixel positions.', '');
+  }
   for (const f of result.files) lines.push(`### ${code(f.path)}`, '', mdFence(f.code, f.language, { keepMarkers: true }), '');
   if (result.notes.length > 0) {
     lines.push('Notes from the generator:');
-    for (const n of result.notes) lines.push(`- ${mdText(n)}`);
+    for (const n of result.notes) lines.push(`- ${txt(n)}`);
     lines.push('');
   }
   return lines;
 }
 
-function sectionNotCovered(): string[] {
-  return [
+function sectionNotCovered(plan: Plan): string[] {
+  const specs = plan.dash.worksheets.map((w) => plan.specs.get(w)).filter((sp): sp is WorksheetSpec => sp != null);
+  const lines = [
     '## What this brief does not cover',
     '',
-    '- Colours, fonts, number formats, tooltip text, axis ranges and mark sizes.',
+    '- Colors, fonts, number formats and other formatting.',
+    '- Legends: their contents, order and placement.',
+    '- Tooltips: what a mark shows when the pointer is on it.',
+    '- Default titles and axis titles, when the file stores none.',
+    '- Axis ranges and mark sizes.',
     '- Table calculation addressing (what a table calculation computes along).',
     '- Images stored inside the workbook.',
     '- The data itself.',
     '- Hidden and collapsed objects reflect the state the file was saved in.',
-    '',
   ];
+  if (specs.some((sp) => sp.labelsShown == null)) lines.push('- Whether mark labels are shown, on the sheets where the file does not say.');
+  if (specs.some((sp) => sp.vizExtension != null)) lines.push('- The settings inside a viz extension.');
+  lines.push('');
+  return lines;
 }
 
 function sectionChecklist(items: ManifestItem[]): string[] {
-  const line = (i: ManifestItem): string => `- [ ] ${code(i.id)} (${i.kind}): ${mdText(i.label)}${!i.required && i.detail ? `, ${mdText(i.detail)}` : ''}`;
+  const line = (i: ManifestItem): string => `- [ ] ${code(i.id)} (${i.kind}): ${txt(i.label)}${!i.required && i.detail ? `, ${txt(i.detail)}` : ''}`;
   const lines = ['## Checklist', '', ...items.filter((i) => i.required).map(line), ''];
   const optional = items.filter((i) => !i.required);
   if (optional.length > 0) lines.push('### Optional', '', ...optional.map(line), '');
@@ -1161,6 +1654,21 @@ function sectionChecklist(items: ManifestItem[]): string[] {
 }
 
 // ── Entry point ──────────────────────────────────────────────────────────────
+
+/**
+ * The text of the text, title and button objects of one dashboard, up to 500
+ * characters each, for check_migration: an id inside copied workbook text must
+ * not count as placed, and the manifest labels are clipped shorter than that.
+ */
+export function briefCopiedTexts(layout: WorkbookLayout, dashboardName: string | null): string[] {
+  const dash = resolveDashboard(layout, dashboardName);
+  const out: string[] = [];
+  for (const o of dash.objects) {
+    if (o.kind !== 'text' && o.kind !== 'title' && o.kind !== 'button') continue;
+    for (const t of [o.text, o.button?.caption ?? null]) if (t != null && t !== '') out.push(Array.from(t).slice(0, SHOWN_TEXT_CLIP).join(''));
+  }
+  return out;
+}
 
 export function buildMigrationBrief(
   input: BriefInput,
@@ -1171,10 +1679,10 @@ export function buildMigrationBrief(
   const platform: BriefPlatform = opts?.platform ?? 'databricks-apps';
   const dash = resolveDashboard(input.layout, dashboardName);
   const plan = makePlan(input, dash.name);
-  const manifest: MigrationManifest = { workbook: input.fileLabel, dashboard: dash.name, items: plan.items };
+  const manifest: MigrationManifest = { workbook: input.fileLabel, dashboard: clipChars(dash.name, NAME_CLIP), items: plan.items };
 
   const lines: string[] = [
-    `# Migration brief: ${mdText(dash.name) || '(unnamed dashboard)'}`,
+    `# Migration brief: ${txtMax(dash.name, 120) || '(unnamed dashboard)'}`,
     '',
     `Source file ${code(input.fileLabel)}, read by the tableau-lineage tool.`,
     '',
@@ -1187,13 +1695,13 @@ export function buildMigrationBrief(
     ...sectionCalcs(plan, input),
     ...sectionData(plan, input),
   ];
-  if (platform === 'databricks-apps') lines.push(...sectionDatabricks());
+  if (platform === 'databricks-apps') lines.push(...sectionDatabricks(framework));
   if (dash.devices.length > 0) lines.push(...sectionDevices(plan));
   if (framework !== 'none') lines.push(...sectionStarter(plan, input, framework, platform));
-  lines.push(...sectionNotCovered(), ...sectionChecklist(plan.items));
+  lines.push(...sectionNotCovered(plan), ...sectionChecklist(plan.items));
 
   // Collapse runs of blank lines between blocks. Fenced blocks are single entries, so their content is never touched.
   const tight = lines.filter((l, i) => !(l === '' && (lines[i - 1] === '' || i === lines.length - 1)));
   const markdown = tight.join('\n') + '\n';
-  return { dashboard: dash.name, framework, platform, markdown, manifest };
+  return { dashboard: manifest.dashboard, framework, platform, markdown, manifest };
 }

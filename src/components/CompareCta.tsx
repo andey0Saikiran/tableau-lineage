@@ -17,11 +17,11 @@ export function CompareCta({ onOpen }: { onOpen: () => void }) {
           <GitCompare className="h-6 w-6" />
         </span>
         <div className="min-w-0 flex-1">
-          <h2 className="text-base font-extrabold text-ink sm:text-lg">
+          <span className="block text-base font-extrabold text-ink sm:text-lg">
             Compare versions of your dashboards
-          </h2>
+          </span>
           <p className="mt-1 text-sm leading-relaxed text-muted">
-            Drop in any versions of the same dashboard, oldest first, and see exactly what changed:
+            Drop in any versions of the same dashboard, oldest first, and see what changed:
             which calculations were edited, what those edits break downstream, and every filter,
             sheet and SQL change. Up to 5 versions at once.
           </p>

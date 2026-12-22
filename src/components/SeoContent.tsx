@@ -69,7 +69,7 @@ const FAQS = [
   },
   {
     q: 'Can it help me move a Tableau dashboard to Databricks Apps or another tool?',
-    a: 'It does not convert anything. The MCP server gives an AI assistant the exact position and size of every object on a dashboard, the chart specs, the filters, parameters and actions, and a checklist, so it can build the app and you can check what is still missing. It reads the structure stored in the workbook file, not rendered pixels, so colours, fonts, number formats and tooltip text are not covered. The chart type is inferred when the mark type is Automatic. The check only shows that an object is present in the code, not that it shows the right data. Everything runs on your machine.',
+    a: 'It does not convert anything. The MCP server gives an AI assistant the stored position and size of every object on a dashboard, the chart specs, the filters, parameters and actions, and a checklist, so it can build the app and you can check what is still missing. It reads the structure stored in the workbook file, not rendered pixels, so colors, fonts, number formats and tooltip text are not covered. The chart type is inferred when the mark type is Automatic. The check only shows that an object is present in the code, not that it shows the right data. Everything runs on your machine.',
   },
 ];
 
@@ -85,7 +85,7 @@ export function SeoContent() {
         </h2>
         <p className="mt-3 max-w-2xl text-pretty text-[15px] leading-relaxed text-muted">
           Inheriting a Tableau dashboard usually means an afternoon of double-clicking fields to work out
-          where a number comes from, and no way at all to tell what in it is dead. This tool audits any{' '}
+          where a number comes from, and Tableau's own unused-field check only runs from inside Tableau. This tool audits any{' '}
           <code className="rounded bg-slate-100 px-1.5 py-0.5 text-sm text-ink">.twbx</code> for unused
           fields, duplicate calculations and performance problems, draws its calculated-field dependencies
           as an interactive lineage graph with a searchable data dictionary, and lists its filters,

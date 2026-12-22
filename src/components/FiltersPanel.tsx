@@ -69,7 +69,7 @@ function FilterRow({ f, showWorksheets }: { f: WorkbookFilter; showWorksheets: b
       <MemberValues members={f.members} />
       {f.range && (f.range.min || f.range.max) && (
         <span className="text-xs text-muted">
-          range {f.range.min ?? '…'} to {f.range.max ?? '…'}
+          range {f.range.min ?? 'any'} to {f.range.max ?? 'any'}
         </span>
       )}
       {showWorksheets && (
@@ -116,7 +116,7 @@ export function FiltersPanel({ filters }: Props) {
           <Filter className="h-4 w-4" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-sm font-bold text-ink">Filters in this workbook</span>
+          <h2 className="block text-sm font-bold text-ink">Filters in this workbook</h2>
           <span className="block truncate text-xs text-muted">
             {filters.count} filter{filters.count === 1 ? '' : 's'} · {filters.fields_used.length} field
             {filters.fields_used.length === 1 ? '' : 's'}

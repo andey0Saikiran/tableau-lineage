@@ -1,5 +1,5 @@
-# Cloudflare static-asset headers. Security baseline + a CSP that locks outbound
-# connections to this origin and Cloudflare's anonymous analytics only — which
+# Cloudflare static-asset headers. Security baseline and a CSP that locks outbound
+# connections to this origin and Cloudflare's anonymous analytics only, which
 # is what makes the "your data never leaves your browser" promise enforceable.
 /*
   X-Content-Type-Options: nosniff

@@ -6,7 +6,7 @@ description: Use when the user wants to rebuild, migrate or recreate a Tableau d
 # Rebuilding a Tableau dashboard as a coded app
 
 These tools read the dashboard structure stored in a local workbook file and give you what
-a screenshot cannot: the exact position and size of every object, how each chart is built,
+a screenshot cannot: the stored position and size of every object, how each chart is built,
 and a checklist. Everything runs on the user's machine; no file is uploaded. Nothing is
 converted automatically. You build the app, and the tools tell you what is still missing.
 
@@ -22,13 +22,13 @@ converted automatically. You build the app, and the tools tell you what is still
    default, or `none`). Read the whole brief before writing code. Use `get_dashboard_layout`
    (with `device` for a phone or tablet layout) or `get_worksheet_spec` when you need more
    detail on one object.
-4. Build the app from the brief. Keep every slot id exactly as the brief gives it, in the
+4. Build the app from the brief. Keep every slot id as the brief gives it, character for character, in the
    code, so the check can find it.
 5. Run `check_migration` with the dashboard and the app folder as `app_path`. It reports
    objects that are placed, still marked to do, or missing, with file names and line numbers.
 6. Fix what is missing or still to do, then run `check_migration` again. Repeat until nothing
    is missing or marked to do.
-7. Tell the user what the brief does not cover: colours, fonts, number formats and tooltip
+7. Tell the user what the brief does not cover: colors, fonts, number formats and tooltip
    text are not read, the data connection and permissions need setting up by hand, and the
    result has not been compared with the original by eye.
 

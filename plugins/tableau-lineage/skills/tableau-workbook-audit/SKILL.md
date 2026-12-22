@@ -27,6 +27,7 @@ worksheets and data sources) so you can choose the right follow-up instead of gu
 | "what SQL does this run" | `list_sql_queries` |
 | "draw the lineage", "give me the graph" | `get_lineage_graph` |
 | "what parameters exist" | `list_parameters` |
+| "rebuild", "migrate" or "re-create" a dashboard, or "what is on this dashboard" | `list_dashboards`, then the `tableau-dashboard-migration` skill (`get_migration_brief`, `get_dashboard_layout`, `get_worksheet_spec`, `check_migration`) |
 
 ## Never guess a file path
 
@@ -38,8 +39,8 @@ do not retry a path that already failed with "File not found".
 
 `audit_workbook` returns unused fields with a `confidence` level and a `reason`. These are
 **candidates for review, not a safe-delete list**: a workbook file cannot prove a field is
-unreferenced everywhere, and things like sets, groups and dashboard actions are not
-visible to the parser. Always surface the confidence and the reason, and say plainly that
+unreferenced everywhere, and the unused-field audit does not look at dashboard actions.
+(`get_migration_brief` and `get_dashboard_layout` do read them.) Always surface the confidence and the reason, and say plainly that
 the user should check before deleting. Never tell someone a field is definitely safe to
 remove.
 

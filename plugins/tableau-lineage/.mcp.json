@@ -2,7 +2,7 @@
   "mcpServers": {
     "lineage": {
       "command": "npx",
-      "args": ["-y", "tableau-lineage-mcp@^1.0.0"]
+      "args": ["-y", "tableau-lineage-mcp@1.1.0"]
     }
   }
 }

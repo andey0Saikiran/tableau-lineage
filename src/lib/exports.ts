@@ -4,6 +4,7 @@
 import { SITE_URL, SITE_HOST, CREATOR } from './site';
 import type { ExtractResult } from './types';
 import type { AuditResult } from './audit';
+import { deadWording } from './deadWording';
 import type { FilterExtractResult } from './filterExtractor';
 import type { SqlExtractResult } from './sqlExtractor';
 import type { DashboardExtractResult, ProvenanceExtractResult } from './dashboardExtractor';
@@ -16,6 +17,8 @@ export interface AnalysisBundle {
   sql?: SqlExtractResult | null;
   dashboards?: DashboardExtractResult | null;
   provenance?: ProvenanceExtractResult | null;
+  /** Sections that failed to parse (useWorkbook's partialSections). */
+  failedSections?: string[];
 }
 
 function triggerDownload(blob: Blob, filename: string): void {
@@ -207,9 +210,12 @@ export function buildMarkdown(bundle: AnalysisBundle): string {
   if (audit) {
     L.push('## Audit');
     L.push('');
+    // Same wording as the screen's audit panel (deadWording), so the two agree.
+    const { certainty, noun, hasParameters } = deadWording(audit.dead, (bundle.failedSections?.length ?? 0) > 0);
+    const pctOf = result.parameters.length > 0 || hasParameters ? 'fields and parameters' : 'fields';
     L.push(
-      `${audit.dead.length} unused field${audit.dead.length === 1 ? '' : 's'} ` +
-        `(${audit.dead_weight_pct}% of the workbook), ${audit.duplicates.length} duplicate group` +
+      `${audit.dead.length} ${certainty} ${audit.dead.length === 1 ? noun[0] : noun[1]} ` +
+        `(${audit.dead_weight_pct}% of ${pctOf}), ${audit.duplicates.length} duplicate group` +
         `${audit.duplicates.length === 1 ? '' : 's'}, ${audit.lint.length} performance finding` +
         `${audit.lint.length === 1 ? '' : 's'}.`,
     );
@@ -219,7 +225,7 @@ export function buildMarkdown(bundle: AnalysisBundle): string {
       L.push('');
     }
     if (audit.dead.length) {
-      L.push(`### Unused (${audit.dead.length})`);
+      L.push(`### ${certainty === 'unused' ? 'Unused' : 'Likely unused'} (${audit.dead.length})`);
       L.push('');
       L.push('| Field | Kind | Confidence | Why |');
       L.push('| --- | --- | --- | --- |');
@@ -296,7 +302,7 @@ export function buildMarkdown(bundle: AnalysisBundle): string {
       const sel = f.members.length
         ? f.members.slice(0, 8).join(', ') + (f.members.length > 8 ? ` +${f.members.length - 8}` : '')
         : f.range?.min || f.range?.max
-          ? `${f.range?.min ?? '…'} to ${f.range?.max ?? '…'}`
+          ? `${f.range?.min ?? 'any'} to ${f.range?.max ?? 'any'}`
           : '';
       L.push(
         `| ${mdEscape(f.field)} | ${f.kind} | ${f.is_context ? 'yes' : ''} | ${mdEscape(f.worksheets.slice(0, 4).join(', '))}${f.worksheets.length > 4 ? ` +${f.worksheets.length - 4}` : ''} | ${mdEscape(sel)} |`,

@@ -136,7 +136,7 @@ function filterSignature(f: WorkbookFilter): string {
   const parts = [f.kind];
   if (f.is_context) parts.push('context');
   if (f.members.length) parts.push(`members: ${[...f.members].sort().join(', ')}`);
-  if (f.range?.min || f.range?.max) parts.push(`range ${f.range?.min ?? '…'}–${f.range?.max ?? '…'}`);
+  if (f.range?.min || f.range?.max) parts.push(`range ${f.range?.min ?? 'any'} to ${f.range?.max ?? 'any'}`);
   return parts.join(' · ');
 }
 

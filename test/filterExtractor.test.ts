@@ -161,6 +161,18 @@ describe('summaries', () => {
     const many = Array.from({ length: 9 }, (_, i) => `m${i}`);
     expect(summarizeFilter({ ...base, members: many, exclude: true })).toBe('excludes 9 members: m0, m1, m2, m3, m4, and 4 more');
   });
+
+  it('does not call a quantitative filter a range when the file stores no limits', () => {
+    const base = { kind: 'quantitative', members: [] as string[], exclude: false, min: null as string | null, max: null as string | null };
+    expect(summarizeFilter(base)).toBe('quantitative filter with no limits stored');
+    expect(summarizeFilter({ ...base, includedValues: 'in-range' })).toBe(
+      'quantitative filter with no limits stored (included values in-range)',
+    );
+    expect(summarizeFilter({ ...base, min: '1', max: '5', includedValues: 'in-range' })).toBe(
+      'quantitative range: min 1, max 5, included values in-range',
+    );
+    expect(summarizeFilter({ ...base, max: '5' })).toBe('quantitative range: max 5');
+  });
 });
 
 describe('hostile input', () => {

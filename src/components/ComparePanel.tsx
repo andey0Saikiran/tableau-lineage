@@ -59,7 +59,7 @@ function DropSlot({
         <span className="max-w-full truncate text-sm font-semibold text-ink">{file.name}</span>
       ) : (
         <span className="flex items-center gap-1.5 text-sm text-muted">
-          <FilePlus2 className="h-4 w-4" /> Drop a .twbx
+          <FilePlus2 className="h-4 w-4" /> Drop a .twbx or .twb
         </span>
       )}
       <input
@@ -110,9 +110,9 @@ function Section({
 }) {
   return (
     <div>
-      <h4 className={`flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide ${tone}`}>
+      <h3 className={`flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide ${tone}`}>
         {icon} {title}
-      </h4>
+      </h3>
       <div className="mt-1.5 space-y-1">{children}</div>
     </div>
   );
@@ -152,9 +152,9 @@ export function ComparePanel({ onCompare, steps, busy, error, onClose }: Props) 
       <div className="rounded-2xl border border-border bg-white/80 p-5 shadow-sm backdrop-blur-sm sm:p-7">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h2 className="flex items-center gap-2 text-xl font-extrabold tracking-tight text-ink">
+            <h1 className="flex items-center gap-2 text-xl font-extrabold tracking-tight text-ink">
               <GitCompare className="h-5 w-5 text-brand-600" /> Compare dashboard versions
-            </h2>
+            </h1>
             <p className="mt-1 text-sm text-muted">
               Drop in versions of the same dashboard, oldest first. Every file is read in your
               browser, and nothing is uploaded.
@@ -213,7 +213,7 @@ export function ComparePanel({ onCompare, steps, busy, error, onClose }: Props) 
 
         {steps?.map(({ diff }, stepIndex) => (
           <div key={stepIndex} className="mt-6 border-t border-border pt-5">
-            <p className="mb-3 flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-wide text-muted">
+            <h2 className="mb-3 flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-wide text-muted">
               {steps.length > 1 && (
                 <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px]">
                   Step {stepIndex + 1} of {steps.length}
@@ -222,7 +222,7 @@ export function ComparePanel({ onCompare, steps, busy, error, onClose }: Props) 
               <span className="text-ink">{diff.before}</span>
               <ArrowRight className="h-3 w-3" />
               <span className="text-ink">{diff.after}</span>
-            </p>
+            </h2>
             {diff.identical ? (
               <p className="text-sm font-semibold text-emerald-700">
                 No semantic differences. These two define the same calculations, filters, sheets and

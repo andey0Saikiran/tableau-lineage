@@ -610,8 +610,13 @@ export function extractFromXml(xmlString: string, fileLabel = 'Tableau Workbook'
 }
 
 export const MAX_TWB_BYTES = 150 * 1024 * 1024; // guardrail: DOMParser holds the whole tree in memory
-/** Most elements one workbook may hold. Real workbooks have a few thousand; a small archive can inflate to millions. */
-export const MAX_XML_ELEMENTS = 1_000_000;
+/**
+ * Most elements one workbook may hold. The largest of 283 real workbooks has
+ * 4,093. The parser used in Node needs 1 to 3 kB of memory per element, so
+ * 500,000 elements already cost 1 to 1.5 GB, and a small archive can inflate
+ * to millions.
+ */
+export const MAX_XML_ELEMENTS = 500_000;
 
 /**
  * Unzip a .twbx and return its .twb XML as a string. Shared by every extractor
@@ -696,7 +701,9 @@ function shortLabel(text: string): string {
 }
 
 // Every reader of one workbook parses the same text; the last parse is kept so
-// they share it. No reader changes the tree it is given.
+// they share it. No reader changes the tree it is given. Dropping it after each
+// request was tried and measured worse: the next tool call parses again, and
+// peak memory on a 200,000-element workbook rose from 690 MB to 1.3 GB.
 let lastParsed: { xml: string; doc: Document } | null = null;
 
 /**

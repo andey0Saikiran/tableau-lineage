@@ -8,7 +8,7 @@ import { extractInteractionsFromXml } from '../src/lib/interactions';
 import { extractDataModelFromTwbx, extractDataModelFromXml } from '../src/lib/dataModel';
 import { extractSqlFromTwbx, extractSqlFromXml } from '../src/lib/sqlExtractor';
 import { TODO_MARKER_PATTERN, renderSkeleton } from '../src/lib/layoutSkeleton';
-import { buildManifest, buildMigrationBrief, resolveDashboard } from '../src/lib/migrationBrief';
+import { DashboardChoiceError, briefCopiedTexts, buildManifest, buildMigrationBrief, resolveDashboard } from '../src/lib/migrationBrief';
 import type { BriefInput } from '../src/lib/migrationBrief';
 import { makeCanvas, makeDashboard, makeVariant, makeWorkbookLayout } from './helpers/layoutFactory';
 import type { ObjectSpec } from './helpers/layoutFactory';
@@ -17,6 +17,7 @@ import type { CalculatedField, ExtractResult, Parameter } from '../src/lib/types
 import type {
   BriefFramework,
   DataModel,
+  DataColumn,
   DatasourceModel,
   DeviceLayout,
   FieldRef,
@@ -403,7 +404,7 @@ describe('resolveDashboard', () => {
   });
 
   it('is ambiguous without a name when there are several', () => {
-    expect(() => resolveDashboard(layout)).toThrow(TableauExtractionError);
+    expect(() => resolveDashboard(layout)).toThrow(DashboardChoiceError);
     expect(() => resolveDashboard(layout, null)).toThrow(/"Overview", "Detail"/);
   });
 
@@ -413,7 +414,7 @@ describe('resolveDashboard', () => {
     try {
       resolveDashboard(many, 'nope');
     } catch (e) {
-      expect(e).toBeInstanceOf(TableauExtractionError);
+      expect(e).toBeInstanceOf(DashboardChoiceError);
       message = (e as Error).message;
     }
     expect(message).toContain('"D19"');
@@ -422,8 +423,8 @@ describe('resolveDashboard', () => {
   });
 
   it('says so when the workbook has no dashboards', () => {
-    expect(() => resolveDashboard(makeWorkbookLayout([]), 'x')).toThrow(/no dashboards/);
-    expect(() => buildMigrationBrief(inputOf([]).layout.dashboards.length ? { ...inputOf([]), layout: makeWorkbookLayout([]) } : inputOf([]), null)).toThrow(TableauExtractionError);
+    expect(() => resolveDashboard(makeWorkbookLayout([]), 'x')).toThrow('The workbook has no dashboards.');
+    expect(() => buildMigrationBrief({ ...inputOf([]), layout: makeWorkbookLayout([]) }, null)).toThrow(DashboardChoiceError);
   });
 
   it('keeps control characters out of the error text', () => {
@@ -531,7 +532,7 @@ describe('manifest rules', () => {
         actions: [
           actionOf(),
           actionOf({ name: 'A2', caption: 'Elsewhere', sourceDashboard: 'Other', targetDashboard: 'Other', sourceWorksheets: ['X'], targetWorksheets: ['Y'] }),
-          actionOf({ name: 'A3', caption: 'Open site', kind: 'url', url: 'https://example.com/?q=<Region>', sourceDashboard: 'Other', targetDashboard: null, sourceWorksheets: ['Map'], targetWorksheets: [] }),
+          actionOf({ name: 'A3', caption: 'Open site', kind: 'url', url: 'https://example.com/?q=<Region>', sourceDashboard: 'Main', targetDashboard: null, sourceWorksheets: ['Map'], targetWorksheets: [] }),
           actionOf({ name: 'A4', caption: 'Whole source', sourceScope: 'datasource', sourceDashboard: null, sourceWorksheets: [], targetDashboard: 'Other', targetWorksheets: ['Z'] }),
         ],
         filterScopes: [],
@@ -936,9 +937,9 @@ describe('demo workbook, second round', () => {
   });
 
   it('words the filter table and the card column', () => {
-    expect(md).toContain('| id | field | control | applies to | card from sheet |');
-    expect(md).toContain('none: no worksheet in the file has a filter on this field');
-    expect(md).not.toContain('no worksheet found');
+    expect(md).toContain('| id | field | control | applies to | saved selection | card from sheet |');
+    expect(md).toContain('none found: no worksheet, shared view or data source filter in the file is on this field. The card may still be live in Tableau');
+    expect(md).not.toContain('none: no worksheet in the file has a filter on this field');
     expect(md).toContain('Card from sheet is the worksheet whose filter card the dashboard shows.');
   });
 
@@ -959,8 +960,9 @@ describe('demo workbook, second round', () => {
     const at = s.outside.findIndex((l) => l === 'Columns this dashboard reads:');
     expect(at).toBeGreaterThan(0);
     const rows = s.outside.slice(at).filter((l) => l.startsWith('| `'));
-    expect(rows).toContain('| `patient_id` | integer | dimension |');
-    expect(rows).toContain('| `treatment_cost` | real | measure |');
+    expect(rows).toContain('| `patient_id` | `patient_id` | synthetic\\_data.csv | integer | dimension |');
+    expect(rows).toContain('| `treatment_cost` | `treatment_cost` | synthetic\\_data.csv | real | measure |');
+    expect(rows).toContain('| `age` | `age` | synthetic\\_data.csv | integer | measure |');
     expect(rows.some((r) => r.startsWith('| `Total Patients`'))).toBe(false);
   });
 
@@ -1041,49 +1043,486 @@ describe('hostile summary source', () => {
   }
 });
 
+const dataCol = (name: string, over: Partial<DataColumn> = {}): DataColumn => ({
+  name,
+  caption: null,
+  remoteName: null,
+  table: null,
+  datatype: 'string',
+  role: 'dimension',
+  type: null,
+  isCalculation: false,
+  isParameter: false,
+  hidden: false,
+  ...over,
+});
+
 describe('columns this dashboard reads', () => {
-  const col = (name: string, datatype: string, role: string, calc = false): ExtractResult['allColumns'][number] => ({
-    name,
-    internal_name: name,
-    datasource: 'Sales',
-    datatype,
-    role,
-    hidden: false,
-    is_calculated: calc,
-  });
-  const base = (): BriefInput => {
-    const wb = workbookOf([calcOf('Margin', 'SUM([Profit])/SUM([Sales])', { ingredients: ['Profit', 'Sales', 'Other calc'] })]);
-    wb.allColumns = [col('Region', 'string', 'dimension'), col('Profit', 'real', 'measure'), col('Sales', 'real', 'measure'), col('Margin', 'real', 'measure', true), col('Unused', 'string', 'dimension')];
-    return inputOf([box('S', 0, 0, 500, 300), box('F', 500, 0, 200, 50, { kind: 'filter', field: 'Region', control: 'list' })], {
+  const colRows = (md: string): string[] => scan(md).outside.filter((l) => l.startsWith('| `') && cells(l) === 5);
+  const base = (columns: DataColumn[], sheet: Partial<WorksheetSpec> = {}, wb: ExtractResult | null = null): BriefInput =>
+    inputOf([box('S', 0, 0, 500, 300)], {
       workbook: wb,
-      dataModel: { datasources: [modelOf('Sales')] },
-      specs: [specOf('S', { datasources: ['Sales'], rows: { expression: '', fields: [calcRef('Margin')] } })],
+      dataModel: { datasources: [modelOf('Sales', { columns })] },
+      specs: [specOf('S', { datasources: ['Sales'], ...sheet })],
     });
-  };
 
-  it('lists filter and calculation ingredient columns, not calculations or unused columns, in first-use order', () => {
-    const md = buildMigrationBrief(base(), 'Main').markdown;
-    const rows = scan(md).outside.filter((l) => l.startsWith('| `') && cells(l) === 3);
-    expect(rows).toEqual(['| `Region` | string | dimension |', '| `Profit` | real | measure |', '| `Sales` | real | measure |']);
+  it('gives the caption, the stored name, the table, the type and the role of each column', () => {
+    const input = base(
+      [
+        dataCol('region_name', { caption: 'Region', remoteName: 'region_name', table: 'Orders', role: 'dimension' }),
+        dataCol('amount', { caption: 'Amount', remoteName: 'amount_usd', table: 'Orders', datatype: 'real', role: 'measure' }),
+        dataCol('unused', { table: 'Orders' }),
+      ],
+      { rows: { expression: '', fields: [refOf('Amount', { derivation: 'Sum' })] }, cols: { expression: '', fields: [refOf('Region')] } },
+    );
+    expect(colRows(buildMigrationBrief(input, 'Main').markdown)).toEqual([
+      '| `Amount` | `amount_usd` | Orders | real | measure |',
+      '| `Region` | `region_name` | Orders | string | dimension |',
+    ]);
   });
 
-  it('takes type and role from the field reference when there is no workbook', () => {
-    const input = base();
-    input.workbook = null;
-    input.specs = [specOf('S', { datasources: ['Sales'], rows: { expression: '', fields: [refOf('Region', { dataType: 'string' })] } })];
+  it('marks a name that is not a remote name as local, and says what that means', () => {
+    const input = base([dataCol('Local Col', { table: 'T' })], { cols: { expression: '', fields: [refOf('Local Col')] } });
     const md = buildMigrationBrief(input, 'Main').markdown;
-    expect(scan(md).outside.filter((l) => l.startsWith('| `') && cells(l) === 3)).toEqual(['| `Region` | string | dimension |']);
+    expect(colRows(md)).toEqual(['| `Local Col` | `Local Col` (local) | T | string | dimension |']);
+    expect(md).toContain('"(local)" means the file stores no remote name');
+  });
+
+  it('collects columns from filters, data source filters, sorts, Measure Values and calculation ingredients, never Measure Names', () => {
+    const wb = workbookOf([calcOf('Margin', 'SUM([c])/SUM([d])', { ingredients: ['c', 'd'] })]);
+    const input = base(
+      ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((n) => dataCol(n)),
+      {
+        rows: { expression: '', fields: [calcRef('Margin'), refOf('Measure Names', { source: 'measure-names', role: null })] },
+        filters: [
+          { field: 'a', kind: 'categorical', isContext: false, members: [], exclude: false, min: null, max: null, sharedWith: [] },
+          { field: 'Measure Names', kind: 'categorical', isContext: false, members: [], exclude: false, min: null, max: null, sharedWith: [] },
+          { field: 'b', kind: 'categorical', isContext: false, members: [], exclude: false, min: null, max: null, sharedWith: [], scope: 'datasource', scopeDatasource: 'Sales' },
+        ],
+        sorts: [{ field: 'e', kind: 'computed', direction: 'DESC', by: 'SUM(f)', manualOrder: [] }],
+        measureValues: ['SUM(g)'],
+      },
+      wb,
+    );
+    const names = colRows(buildMigrationBrief(input, 'Main').markdown).map((r) => r.split(' | ')[1]);
+    expect(names).toEqual(['`a` (local)', '`b` (local)', '`e` (local)', '`f` (local)', '`g` (local)', '`c` (local)', '`d` (local)']);
+  });
+
+  it('fills a missing role and type from the shelf reference', () => {
+    const input = base([dataCol('Sales', { datatype: null, role: null })], { rows: { expression: '', fields: [refOf('Sales', { dataType: 'real', role: 'measure' })] } });
+    expect(colRows(buildMigrationBrief(input, 'Main').markdown)).toEqual(['| `Sales` | `Sales` (local) | - | real | measure |']);
+  });
+
+  it('keeps a column named constructor like any other, and skips calculations and parameters', () => {
+    const input = base(
+      [dataCol('constructor'), dataCol('__proto__'), dataCol('Calc', { isCalculation: true }), dataCol('P', { isParameter: true })],
+      { cols: { expression: '', fields: ['constructor', '__proto__', 'Calc', 'P'].map((n) => refOf(n)) } },
+    );
+    const names = colRows(buildMigrationBrief(input, 'Main').markdown).map((r) => r.split(' | ')[1]);
+    expect(names).toEqual(['`constructor` (local)', '`__proto__` (local)']);
+  });
+
+  it('takes type and role from the field reference when the data source lists no columns', () => {
+    const input = base([], { datasources: ['Sales'], cols: { expression: '', fields: [refOf('Region', { dataType: 'string', datasource: 'Sales' })] } });
+    input.dataModel = { datasources: [modelOf('Sales')] };
+    expect(colRows(buildMigrationBrief(input, 'Main').markdown)).toEqual(['| `Region` | `Region` (local) | - | string | dimension |']);
   });
 
   it('lists at most 80 and counts the rest', () => {
-    const input = base();
     const names = Array.from({ length: 85 }, (_v, i) => `c${i}`);
-    input.workbook = workbookOf([]);
-    input.workbook.allColumns = names.map((n) => col(n, 'string', 'dimension'));
-    input.specs = [specOf('S', { datasources: ['Sales'], rows: { expression: '', fields: names.map((n) => refOf(n, { datasource: 'Sales', dataType: 'string' })) } })];
+    const input = base(names.map((n) => dataCol(n)), { rows: { expression: '', fields: names.map((n) => refOf(n, { datasource: 'Sales' })) } });
     const md = buildMigrationBrief(input, 'Main').markdown;
-    const rows = scan(md).outside.filter((l) => /^\| `c\d+`/.test(l));
-    expect(rows).toHaveLength(80);
+    expect(scan(md).outside.filter((l) => /^\| `c\d+`/.test(l))).toHaveLength(80);
     expect(md).toContain('And 5 more columns, not listed.');
+  });
+
+  it('prints the member aliases of a used column, capped', () => {
+    const aliases = Array.from({ length: 12 }, (_v, i) => ({ member: `"m${i}"`, alias: `Name ${i}` }));
+    const input = base([dataCol('k', { aliases })], { cols: { expression: '', fields: [refOf('k')] } });
+    const md = buildMigrationBrief(input, 'Main').markdown;
+    expect(md).toContain('- `k`: `m0` as `Name 0`');
+    expect(md).toContain('`m9` as `Name 9`, and 2 more (12 in all)');
+    expect(md).not.toContain('`m10`');
+  });
+});
+
+// ── The fixture that holds one of each fact the readers now return ──────────
+
+function loadFixture(name: string): BriefInput {
+  const xml = fs.readFileSync(path.join(__dirname, 'fixtures', name), 'utf8');
+  const layout = extractLayoutFromXml(xml, name);
+  const wb = extractFromXml(xml, name);
+  return {
+    fileLabel: name,
+    layout,
+    specs: extractWorksheetSpecsFromXml(xml, name),
+    interactions: extractInteractionsFromXml(xml, layout),
+    dataModel: extractDataModelFromXml(xml),
+    workbook: wb.fields.length > 0 ? wb : null,
+    sql: extractSqlFromXml(xml, name),
+  };
+}
+
+describe('brief of a workbook with data source filters, ad-hoc calculations and actions from another dashboard', () => {
+  const input = loadFixture('brief-wave2.twb');
+  const brief = buildMigrationBrief(input, 'Overview');
+  const md = brief.markdown;
+  const s = scan(md);
+  const lines = s.outside;
+
+  it('is sound Markdown', () => {
+    expect(s.balanced).toBe(true);
+    expectTablesIntact(s);
+    expect(md).not.toMatch(/[\u2013\u2014]/);
+  });
+
+  it('says a filter stored for the whole data source applies to all sheets using it, with the sheets here', () => {
+    const row = lines.find((l) => l.startsWith('| `filter-rank`'));
+    expect(row).toContain('all sheets using Shop Data; on this dashboard: all 4 worksheets');
+    expect(row).toContain('quantitative range: min 1, max 5, included values in-range');
+    expect(row).toContain('range slider (quantitative filter; stored mode slider)');
+  });
+
+  it('only says no filter was found when none is stored, and says what was looked for', () => {
+    const row = lines.find((l) => l.startsWith('| `filter-team`'));
+    expect(row).toContain('none found: no worksheet, shared view or data source filter in the file is on this field. The card may still be live in Tableau');
+    expect(md).not.toContain('none: no worksheet in the file has a filter on this field');
+    expect(lines.find((l) => l.startsWith('| `filter-region`'))).not.toContain('none found');
+  });
+
+  it('keeps two filters on one field as two lines with their stored facts', () => {
+    const region = lines.filter((l) => l.startsWith('- Filter on `Region`'));
+    expect(region).toHaveLength(2);
+    expect(region[0]).toContain('keeps the top 3 by SUM(\\[Amount\\]), order DESC');
+    expect(region[1]).toContain('keeps members where SUM(\\[Amount\\]) \\> 100');
+    expect(md).toContain('- Filter on `Order Date` (Year): categorical; keeps 1 member: 2015; stored once for every sheet that uses Shop Data. On all 4 worksheets.');
+  });
+
+  it('lists calculations reached through a filter, through another calculation and typed on a shelf, and no parameter', () => {
+    const ids = brief.manifest.items.filter((i) => i.kind === 'calculation').map((i) => i.id);
+    expect(ids).toEqual(['calc-margin', 'calc-rank', 'calc-sum-margin']);
+    expect(md).toContain('RANK(SUM([Amount]))');
+    expect(md).toContain('SUM([Amount]) * 0.2');
+    expect(md).toContain('The reader returns no formula for it.');
+    expect(md).not.toContain('calc-target');
+    expect(md).toContain('calculation `calc-sum-margin`');
+    expect(md).not.toMatch(/, calculation\)/);
+  });
+
+  it('lists each used column with its stored name and table, and the aliases', () => {
+    const rows = lines.filter((l) => l.startsWith('| `') && cells(l) === 5);
+    expect(rows).toContain('| `Amount` | `amount_usd` | Orders | real | measure |');
+    expect(rows).toContain('| `Region` | `region_name` | Orders | string | dimension |');
+    expect(rows).toContain('| `Order Date` | `order_dt` | Orders | date | dimension |');
+    expect(rows.some((r) => r.includes('Measure'))).toBe(false);
+    expect(md).toContain('- `Region`: `E` as `East`');
+  });
+
+  it('keeps actions that start elsewhere out of the checklist and lists them separately', () => {
+    const ids = brief.manifest.items.filter((i) => i.kind === 'action').map((i) => i.id);
+    expect(ids).toEqual(['action-pick-region', 'action-open-page', 'action-pick-target']);
+    expect(md).not.toContain('action-from-hr');
+    expect(md).toContain('Actions of other dashboards that act on this one. They start elsewhere, so they are not in the checklist:');
+    expect(md).toContain('- From HR (filter), starts on HR; target Overview: every sheet');
+  });
+
+  it('words a long target list as all sheets except the few that are left out', () => {
+    const row = lines.find((l) => l.startsWith('| `action-pick-region`'));
+    expect(row).toContain('Overview: all sheets on Overview except KPI');
+    expect(row).toContain('auto-clear false');
+  });
+
+  it('prints the source field, aggregation and clear value of a parameter action, and the slot a URL action loads into', () => {
+    const param = lines.find((l) => l.startsWith('| `action-pick-target`'));
+    expect(param).toContain('| Region |');
+    expect(param).toContain('do-nothing; assigns West');
+    expect(param).toContain('aggregation attr');
+    const url = lines.find((l) => l.startsWith('| `action-open-page`'));
+    expect(url).toContain('loads into the web page object web-https-example-com-embed');
+    expect(url).toContain('link caption Open in page');
+  });
+
+  it('names the slots a show or hide button controls, and says when its target is gone', () => {
+    expect(md).toContain('- `button-toggle-button` toggle button: shows or hides `text-region-region`; zone 77, which is no longer in the file');
+  });
+
+  it('says how many marks each chart draws, and that this is worked out from the shelves', () => {
+    expect(md).toContain('- Marks: one per `Region`');
+    expect(md).toContain('- Marks: one mark');
+    expect(md).toContain('- Marks: one per combination of `Team`, `MONTH-TRUNC(Order Date)`');
+    expect(md).toContain('The Marks line (how many marks the chart draws) is worked out from the shelves');
+  });
+
+  it('explains a date part against a truncation once', () => {
+    expect(md.split('A date part such as `MONTH(date)`')).toHaveLength(2);
+    expect(md).toContain('A truncation such as `MONTH-TRUNC(date)` keeps the year');
+  });
+
+  it('prints the text of a text object with its inserts', () => {
+    expect(md).toContain('`text-total-for-region` (text), inserts `Region`:');
+    expect(s.blocks.some((b) => b.lang === 'text' && b.text === 'Total for <Region>')).toBe(true);
+  });
+
+  it('puts the saved range of a data source filter into the starter code', () => {
+    const python = s.blocks.filter((b) => b.lang === 'python').map((b) => b.text).join('\n');
+    expect(python).toContain('st.slider("Rank", min_value=1, max_value=5, value=(1, 5), key="filter-rank")');
+    expect(python).toContain('format_func={"East": "Eastern region", "West": "West"}.get');
+  });
+
+  it('opens a dashboard whose stored name ends in a space, by any spelling', () => {
+    for (const name of ['HR ', 'HR', 'hr', ' hr ']) expect(resolveDashboard(input.layout, name).name).toBe('HR ');
+    expect(buildMigrationBrief(input, 'HR').dashboard).toBe('HR ');
+  });
+
+  it('does not list the dashboard it does not start on as having its own action', () => {
+    const hr = buildManifest(input, 'HR ').items.filter((i) => i.kind === 'action').map((i) => i.id);
+    expect(hr).toEqual(['action-from-hr']);
+  });
+});
+
+describe('choosing a dashboard', () => {
+  const layout = makeWorkbookLayout([
+    makeDashboard('HR ', makeVariant(canvas, [box('A', 0, 0, 100, 100)])),
+    makeDashboard('Sales', makeVariant(canvas, [box('B', 0, 0, 100, 100)])),
+    makeDashboard('sales', makeVariant(canvas, [box('C', 0, 0, 100, 100)])),
+  ]);
+
+  it('matches the name as given, then trimmed against trimmed, then case-insensitive', () => {
+    expect(resolveDashboard(layout, 'HR ').name).toBe('HR ');
+    expect(resolveDashboard(layout, 'HR').name).toBe('HR ');
+    expect(resolveDashboard(layout, ' hr').name).toBe('HR ');
+    expect(resolveDashboard(layout, 'Sales').name).toBe('Sales');
+    expect(resolveDashboard(layout, 'sales').name).toBe('sales');
+  });
+
+  it('throws a choice error, not a file error, so a caller does not call the workbook unreadable', () => {
+    for (const name of ['Nope', 'SALES']) {
+      try {
+        resolveDashboard(layout, name);
+        expect.unreachable();
+      } catch (e) {
+        expect(e).toBeInstanceOf(DashboardChoiceError);
+        expect(e).not.toBeInstanceOf(TableauExtractionError);
+        expect((e as Error).name).toBe('DashboardChoiceError');
+      }
+    }
+  });
+
+  it('asks for a trimmed match to be unique', () => {
+    const twins = makeWorkbookLayout([
+      makeDashboard('HR', makeVariant(canvas, [box('A', 0, 0, 100, 100)])),
+      makeDashboard('HR  ', makeVariant(canvas, [box('B', 0, 0, 100, 100)])),
+    ]);
+    expect(resolveDashboard(twins, 'HR').objects[0].label).toBe('A');
+    expect(() => resolveDashboard(twins, ' HR')).toThrow(/More than one dashboard matches/);
+  });
+});
+
+describe('chart facts the readers return', () => {
+  const sheetSpec = (over: Partial<WorksheetSpec>): BriefInput => inputOf([box('S', 0, 0, 500, 300)], { specs: [specOf('S', { datasources: ['Sales'], ...over })] });
+  const text = (over: Partial<WorksheetSpec>): string => buildMigrationBrief(sheetSpec(over), 'Main').markdown;
+
+  it('says one mark per row of the data when the view is not aggregated, and one mark when nothing splits it', () => {
+    expect(text({ markGrain: [], aggregated: false })).toContain('- Marks: one per row of the data (the view is stored as not aggregated)');
+    expect(text({ markGrain: [] })).toContain('- Marks: one mark\n');
+    expect(text({ markGrain: ['Region'] })).toContain('- Marks: one per `Region`');
+  });
+
+  it('prints no Marks line for a viz extension and names the extension', () => {
+    const md = text({ vizExtension: { id: 'com.example.chart', url: 'https://example.com/x', version: '1.2' }, markGrain: undefined });
+    expect(md).not.toContain('- Marks:');
+    expect(md).toContain('- Viz extension: id `com.example.chart`, loaded from `https://example.com/x`, version `1.2`.');
+    expect(md).toContain('- The settings inside a viz extension.');
+  });
+
+  it('prints mark labels when the file says, and lists them as not covered when it does not', () => {
+    expect(text({ labelsShown: true })).toContain('- Mark labels: shown\n');
+    expect(text({ labelsShown: false })).toContain('- Mark labels: not shown\n');
+    expect(text({ labelsShown: false })).not.toContain('Whether mark labels are shown');
+    expect(text({ labelsShown: null })).toContain('- Whether mark labels are shown, on the sheets where the file does not say.');
+  });
+
+  it('says what a reference line is computed from and its scope', () => {
+    const pane = { id: null, mark: 'Bar', encodings: [], xAxisName: null, yAxisName: null, referenceLines: [
+      { kind: 'line', axisField: 'SUM(Sales)', value: 'average', label: null, scope: 'per-table', computedFrom: 'SUM(Sales)' },
+      { kind: 'line', axisField: 'SUM(Sales)', value: '100', label: null, scope: null, computedFrom: null },
+    ] };
+    const md = text({ panes: [pane] });
+    expect(md).toContain('- Reference line: line, on `SUM(Sales)`, value `average`, computed from `SUM(Sales)`, scope per-table');
+    expect(md).toContain('not computed from a field, scope not stored');
+  });
+
+  it('prints the role a viz extension gave an encoding, the inserts of a title and the Detail shelf as detail', () => {
+    const md = text({
+      title: 'Total <Region>',
+      titleInserts: ['Region'],
+      panes: [{ id: null, mark: 'Bar', encodings: [{ channel: 'lod', field: refOf('Region') }, { channel: 'level', field: refOf('Team'), customType: 'level' }], xAxisName: null, yAxisName: null, referenceLines: [] }],
+    });
+    expect(md).toContain('detail: `Region`');
+    expect(md).not.toContain('lod:');
+    expect(md).toContain('level (role `level`): `Team`');
+    expect(md).toContain('- Title and caption inserts, filled in by Tableau: `Region`');
+  });
+
+  it('lists what it still does not cover, and drops what it now covers', () => {
+    const md = text({ labelsShown: true });
+    for (const w of ['Legends', 'Tooltips', 'Default titles', 'Colors, fonts, number formats']) expect(md).toContain(w);
+    expect(md).not.toContain('tooltip text, axis ranges');
+  });
+});
+
+describe('the target section follows the framework', () => {
+  const input = inputOf([box('S', 0, 0, 500, 300)], { specs: [specOf('S')] });
+  const brief = (framework: BriefFramework): string => buildMigrationBrief(input, 'Main', { framework, platform: 'databricks-apps' }).markdown;
+  const section = (md: string): string => md.slice(md.indexOf('## Target: Databricks Apps'), md.indexOf('\n## ', md.indexOf('## Target: Databricks Apps') + 5));
+
+  it('shows the Streamlit command and packages for Streamlit and the Dash ones for Dash', () => {
+    const st = section(brief('streamlit'));
+    expect(st).toContain("command: ['streamlit', 'run', 'app.py']");
+    expect(st).toContain('The starter lists `streamlit`, `plotly`');
+    const dash = section(brief('dash'));
+    expect(dash).toContain("command: ['python', 'app.py']");
+    expect(dash).not.toContain('streamlit');
+    expect(dash).toContain('The starter lists `dash`, `plotly`');
+  });
+
+  it('says plainly that React and HTML get no server, app.yaml or data access', () => {
+    for (const fw of ['react', 'html'] as const) {
+      const sec = section(brief(fw));
+      expect(sec).toContain('generates no server, no `app.yaml` and no data access');
+      expect(sec).not.toContain("command: ['");
+      expect(sec).not.toContain('The starter lists');
+    }
+    expect(section(brief('react'))).toContain('`npm run start`');
+  });
+
+  it('says no files are generated when no starter code was asked for', () => {
+    const sec = section(brief('none'));
+    expect(sec).toContain('No starter code was requested, so no `app.yaml`, server or data access is generated.');
+  });
+
+  it('says by default for the compute figure and that user authorization needs scopes', () => {
+    const sec = section(brief('streamlit'));
+    expect(sec).toContain('By default an app can use up to 2 vCPU and 6 GB of memory.');
+    expect(sec).toContain('declare scopes');
+    expect(sec).toContain('the default scopes do not give access to data or compute');
+  });
+
+  it('adds the Streamlit sentence about pixel positions, and no starter wording when there is no starter', () => {
+    expect(brief('streamlit')).toContain('The Streamlit starter keeps the order, the proportions and the sheet heights, but not pixel positions.');
+    expect(brief('dash')).not.toContain('The Streamlit starter keeps');
+    const none = brief('none');
+    expect(none).toContain('2. Every object has a stable id, its slot. Keep each id on the element that implements it.\n');
+    expect(none).not.toContain('the way the starter code does');
+    expect(brief('streamlit')).toContain('the way the starter code does');
+  });
+});
+
+describe('text objects and hidden objects', () => {
+  it('says how a cut text object was cut, and how much of it is shown', () => {
+    const long = 'x'.repeat(700);
+    const input = inputOf([
+      box('Sheet', 0, 0, 500, 300),
+      box('Note', 500, 0, 300, 100, { kind: 'text', text: 'Hello <Region>', textInserts: ['Region'], textCutAt: 5000, textLength: 9000 }),
+      box('Long', 500, 100, 300, 100, { kind: 'text', text: long }),
+    ], { specs: [specOf('Sheet')] });
+    const md = buildMigrationBrief(input, 'Main').markdown;
+    expect(md).toContain('(text), inserts `Region`; cut at 5000 of 9000 characters:');
+    expect(md).toContain('(text), shown: the first 500 of 700 characters:');
+    expect(md).not.toContain('x'.repeat(501));
+  });
+
+  it('says once that hidden objects are not in the table', () => {
+    const input = inputOf([box('A', 0, 0, 500, 300), box('H', 500, 0, 300, 100, { kind: 'text', text: 't', hidden: true })], { specs: [specOf('A')] });
+    const md = buildMigrationBrief(input, 'Main').markdown;
+    expect(md.split('Hidden objects and objects with zero size are not in this table').length).toBe(2);
+    const plain = buildMigrationBrief(inputOf([box('A', 0, 0, 500, 300)], { specs: [specOf('A')] }), 'Main').markdown;
+    expect(plain).not.toContain('are not in this table');
+  });
+
+  it('returns the full text of text, title and button objects for the check', () => {
+    const input = inputOf([box('A', 0, 0, 500, 300), box('T', 500, 0, 300, 100, { kind: 'text', text: 'y'.repeat(800) })], { specs: [specOf('A')] });
+    const texts = briefCopiedTexts(input.layout, 'Main');
+    expect(texts).toHaveLength(1);
+    expect(texts[0]).toHaveLength(500);
+  });
+});
+
+describe('filter controls in the starter code', () => {
+  const filterSpec = (over: Partial<WorksheetSpec['filters'][number]>): WorksheetSpec['filters'][number] => ({
+    field: 'Region',
+    kind: 'categorical',
+    isContext: false,
+    members: [],
+    exclude: false,
+    min: null,
+    max: null,
+    sharedWith: [],
+    ...over,
+  });
+  const build = (f: WorksheetSpec['filters'][number], control: string): string => {
+    const input = inputOf([box('S', 0, 0, 500, 300), box('F', 500, 0, 200, 50, { kind: 'filter', field: f.field, control, controlLabel: control })], {
+      specs: [specOf('S', { filters: [f] })],
+    });
+    return buildMigrationBrief(input, 'Main').markdown;
+  };
+
+  it('passes the saved members, and whether they are the ones left out, to a list control', () => {
+    const keep = build(filterSpec({ members: ['"East"', '"West"'] }), 'checkdropdown');
+    expect(keep).toContain('Saved selection in the workbook: only "East", "West".');
+    const out = build(filterSpec({ members: ['"East"'], exclude: true }), 'checkdropdown');
+    expect(out).toContain('all values except "East"');
+  });
+
+  it('passes the saved range of a quantitative filter, and the dates of a date filter without their marks', () => {
+    const range = build(filterSpec({ field: 'Age', kind: 'quantitative', min: '18', max: '65' }), 'slider');
+    expect(range).toContain('Saved range of this filter in the workbook: 18 to 65.');
+    const dates = build(filterSpec({ field: 'Day', kind: 'quantitative', min: '#2020-01-01 00:00:00#', max: '#2020-12-31 00:00:00#' }), 'datetime');
+    expect(dates).toContain('Saved range in the workbook: 2020-01-01 to 2020-12-31.');
+  });
+
+  it('caps the saved members it hands over at 50', () => {
+    const members = Array.from({ length: 80 }, (_v, i) => `"m${i}"`);
+    const md = build(filterSpec({ members }), 'checkdropdown');
+    expect(md).toContain('"m49"');
+    expect(md).not.toContain('"m50"');
+  });
+});
+
+describe('workbook text that is too long or hidden', () => {
+  it('clips long names where they are printed, and keeps hidden characters out', () => {
+    const long = 'N'.repeat(100000);
+    const hidden = 'a\u202eb\u200bc\u{E0041}d\u0007e\u001bf';
+    const input = inputOf(
+      [box(long, 0, 0, 500, 300), box('F', 500, 0, 200, 50, { kind: 'filter', field: long, control: 'dropdown' })],
+      {
+        specs: [specOf(long, { datasources: [long] })],
+        dataModel: { datasources: [modelOf(long)] },
+        workbook: workbookOf([calcOf(long, 'SUM([x])', { datasource: long })]),
+        interactions: {
+          actions: [actionOf({ caption: hidden, sourceDashboard: long, targetDashboard: long, sourceWorksheets: [long], targetWorksheets: [long] })],
+          filterScopes: [],
+          notes: [],
+        },
+      },
+      long,
+    );
+    const brief = buildMigrationBrief(input, long);
+    expect(brief.markdown.length).toBeLessThan(60000);
+    expect(brief.manifest.dashboard.length).toBeLessThan(300);
+    expect(brief.dashboard.length).toBeLessThan(300);
+    expect(brief.markdown).not.toContain('N'.repeat(500));
+    expect(brief.markdown).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u200b-\u200f\u{E0000}-\u{E007F}]/u);
+    expect(brief.markdown).toContain('abcd e f');
+  });
+
+  it('prints the phone block without control characters', () => {
+    const dash = makeDashboard('Main', makeVariant(canvas, [box('A\u0007\u001b\u0000x', 0, 0, 500, 300)]));
+    const device = makeVariant(canvas, [box('A\u0007\u001b\u0000x', 0, 0, 500, 300)]);
+    const input = inputOf([box('A', 0, 0, 500, 300)], { specs: [specOf('A')] });
+    input.layout = makeWorkbookLayout([{ ...dash, devices: [{ ...device, name: 'Ph\u0007one\u202e', autoGenerated: true, arrangement: 'stack', stack: [{ slot: device.objects[0].slot, heightPx: 100 }] }] }]);
+    const md = buildMigrationBrief(input, 'Main').markdown;
+    expect(md).toContain('## Phone and tablet layouts');
+    expect(md).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e]/);
   });
 });

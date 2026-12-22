@@ -1,6 +1,6 @@
 // End-to-end smoke test: spawns the built server and speaks real MCP JSON-RPC
 // over stdio against the repo's demo workbook. Run: npm test (in mcp/).
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { zipSync } from 'fflate';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -49,11 +49,168 @@ function notify(method, params) {
 
 let failures = 0;
 function check(label, cond, detail = '') {
-  console.log(`${cond ? '  ✅' : '  ❌'} ${label}${detail ? ': ' + detail : ''}`);
+  console.log(`${cond ? '  ✅' : '  ❌'} ${label}${detail ? ': ' + String(detail).replace(/\s+/g, ' ') : ''}`);
   if (!cond) failures++;
 }
 const textOf = (res) => res.content?.[0]?.text ?? '';
 const jsonOf = (res) => JSON.parse(textOf(res));
+
+// A small hand-written workbook. Its dashboard, worksheet and device layout names end in a space, a worksheet is
+// named like an Object.prototype member, two dashboards differ only in case, and two sheets carry the same filter.
+function probeXml() {
+  return `<?xml version='1.0' encoding='utf-8' ?>
+<workbook version='18.1' xmlns:user='http://www.tableausoftware.com/xml/user'>
+  <datasources>
+    <datasource name='federated.shop1' caption='Shop Data'>
+      <connection class='federated'/>
+      <column name='[constructor]' caption='constructor' datatype='string' role='dimension' type='nominal'/>
+      <column name='[Region]' datatype='string' role='dimension' type='nominal'/>
+      <column name='[Amount]' datatype='real' role='measure' type='quantitative'/>
+      <column name='[Double]' datatype='real' role='measure' type='quantitative'><calculation class='tableau' formula='[Amount] * 2'/></column>
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='Revenue '>
+      <table>
+        <view>
+          <datasources><datasource caption='Shop Data' name='federated.shop1'/></datasources>
+          <datasource-dependencies datasource='federated.shop1'>
+            <column datatype='string' name='[Region]' role='dimension' type='nominal'/>
+            <column datatype='real' name='[Amount]' role='measure' type='quantitative'/>
+            <column-instance column='[Region]' derivation='None' name='[none:Region:nk]' pivot='key' type='nominal'/>
+            <column-instance column='[Amount]' derivation='Sum' name='[sum:Amount:qk]' pivot='key' type='quantitative'/>
+          </datasource-dependencies>
+          <filter class='categorical' column='[federated.shop1].[none:Region:nk]'><groupfilter function='member' level='[none:Region:nk]' member='&quot;West&quot;'/></filter>
+        </view>
+        <panes><pane><mark class='Bar'/></pane></panes>
+        <rows>[federated.shop1].[sum:Amount:qk]</rows>
+        <cols>[federated.shop1].[none:Region:nk]</cols>
+      </table>
+    </worksheet>
+    <worksheet name='constructor'>
+      <table>
+        <view>
+          <datasources><datasource caption='Shop Data' name='federated.shop1'/></datasources>
+          <datasource-dependencies datasource='federated.shop1'>
+            <column datatype='string' name='[Region]' role='dimension' type='nominal'/>
+            <column datatype='real' name='[Amount]' role='measure' type='quantitative'/>
+            <column-instance column='[Region]' derivation='None' name='[none:Region:nk]' pivot='key' type='nominal'/>
+            <column-instance column='[Amount]' derivation='Sum' name='[sum:Amount:qk]' pivot='key' type='quantitative'/>
+          </datasource-dependencies>
+          <filter class='categorical' column='[federated.shop1].[none:Region:nk]'><groupfilter function='member' level='[none:Region:nk]' member='&quot;West&quot;'/></filter>
+        </view>
+        <panes><pane><mark class='Line'/></pane></panes>
+        <rows>[federated.shop1].[sum:Amount:qk]</rows>
+        <cols>[federated.shop1].[none:Region:nk]</cols>
+      </table>
+    </worksheet>
+    <worksheet name='Trend'>
+      <table>
+        <view>
+          <datasources><datasource caption='Shop Data' name='federated.shop1'/></datasources>
+          <datasource-dependencies datasource='federated.shop1'>
+            <column datatype='real' name='[Amount]' role='measure' type='quantitative'/>
+            <column-instance column='[Amount]' derivation='Sum' name='[sum:Amount:qk]' pivot='key' type='quantitative'/>
+          </datasource-dependencies>
+        </view>
+        <panes><pane><mark class='Area'/></pane></panes>
+        <rows>[federated.shop1].[sum:Amount:qk]</rows>
+      </table>
+    </worksheet>
+  </worksheets>
+  <dashboards>
+    <dashboard name='Sales '>
+      <size maxheight='800' maxwidth='1000' minheight='800' minwidth='1000' sizing-mode='fixed'/>
+      <zones>
+        <zone id='1' type-v2='layout-flow' param='vert' x='0' y='0' w='100000' h='100000'>
+          <zone id='2' name='Revenue ' x='0' y='0' w='50000' h='40000'/>
+          <zone id='3' name='constructor' x='50000' y='0' w='50000' h='40000'/>
+          <zone id='4' name='Trend' x='0' y='40000' w='100000' h='30000'/>
+          <zone id='5' type-v2='text' x='0' y='70000' w='100000' h='10000'>
+            <formatted-text><run>Hello&#xE0049;&#x202E; world</run></formatted-text>
+          </zone>
+          <zone id='6' type-v2='text' x='0' y='80000' w='100000' h='10000'>
+            <formatted-text><run>${'L'.repeat(6000)}</run></formatted-text>
+          </zone>
+          <zone id='7' type-v2='text' x='0' y='90000' w='100000' h='10000'>
+            <formatted-text><run>${'N'.repeat(70)} sheet-trend ${'M'.repeat(10)}</run></formatted-text>
+          </zone>
+        </zone>
+      </zones>
+      <devicelayouts>
+        <devicelayout name='Phone '>
+          <size maxheight='1200' minheight='1200' sizing-mode='vscroll'/>
+          <zones>
+            <zone id='20' type-v2='layout-basic' x='0' y='0' w='100000' h='100000'>
+              <zone id='2' name='Revenue ' x='0' y='0' w='100000' h='50000'/>
+              <zone id='4' name='Trend' x='0' y='50000' w='100000' h='50000'/>
+            </zone>
+          </zones>
+        </devicelayout>
+      </devicelayouts>
+    </dashboard>
+    <dashboard name='Other'>
+      <size maxheight='400' maxwidth='600' minheight='400' minwidth='600' sizing-mode='fixed'/>
+      <zones>
+        <zone id='1' type-v2='layout-flow' param='vert' x='0' y='0' w='100000' h='100000'>
+          <zone id='2' name='Trend' x='0' y='0' w='100000' h='100000'/>
+        </zone>
+      </zones>
+    </dashboard>
+    <dashboard name='OTHER'>
+      <size maxheight='400' maxwidth='600' minheight='400' minwidth='600' sizing-mode='fixed'/>
+      <zones>
+        <zone id='1' type-v2='layout-flow' param='vert' x='0' y='0' w='100000' h='100000'>
+          <zone id='2' name='Trend' x='0' y='0' w='100000' h='100000'/>
+        </zone>
+      </zones>
+    </dashboard>
+  </dashboards>
+  <actions>
+    <action caption='Region filter' name='[Action1]'>
+      <activation auto-clear='true' type='on-select'/>
+      <source dashboard='Sales ' type='sheet' worksheet='Revenue '/>
+      <command command='tsc:tsl-filter'>
+        <param name='exclude' value='Trend'/>
+        <param name='special-fields' value='all'/>
+        <param name='target' value='Sales '/>
+      </command>
+    </action>
+  </actions>
+</workbook>
+`;
+}
+
+// One call on a fresh server started with extra environment variables.
+async function oneShot(env, name, args) {
+  const c = spawn(process.execPath, [serverPath], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...env } });
+  c.stderr.on('data', () => {});
+  let out = '';
+  const result = new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`timeout waiting for ${name}`)), 15000);
+    c.stdout.on('data', (chunk) => {
+      out += chunk.toString();
+      let nl;
+      while ((nl = out.indexOf('\n')) >= 0) {
+        const msg = JSON.parse(out.slice(0, nl));
+        out = out.slice(nl + 1);
+        if (msg.id === 1) {
+          c.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} }) + '\n');
+          c.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } }) + '\n');
+        } else if (msg.id === 2) {
+          clearTimeout(t);
+          resolve(msg.result);
+        }
+      }
+    });
+  });
+  c.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'smoke-test', version: '0.0.0' } } }) + '\n');
+  try {
+    return await result;
+  } finally {
+    c.kill();
+  }
+}
 
 console.log('\n=== tableau-lineage-mcp smoke test ===\n');
 try {
@@ -194,7 +351,7 @@ try {
     dl.dashboards?.length === 1 && dl.dashboards[0].worksheets?.length === 12 && dl.dashboards[0].objectCounts?.sheet === 12,
     dl.dashboards?.[0]?.name);
   check('list_dashboards names get_migration_brief and lists orphan sheets',
-    /get_migration_brief/.test(dl.hint) && Array.isArray(dl.worksheetsOnNoDashboard));
+    /get_migration_brief/.test(dl.hint) && (dl.worksheetsOnNoDashboard === undefined || Array.isArray(dl.worksheetsOnNoDashboard)));
   const dashName = dl.dashboards[0].name;
 
   const lay = await call('get_dashboard_layout', { path: demoTwbx });
@@ -248,7 +405,7 @@ try {
 
   const wsAll = jsonOf(await call('get_worksheet_spec', { path: demoTwbx }));
   check('get_worksheet_spec summary has one row per worksheet',
-    wsAll.worksheets?.length === 12 && wsAll.worksheets.every((w) => w.name && w.mark && w.inferredChartType && w.confidence && Array.isArray(w.dashboards)),
+    wsAll.worksheets?.length === 12 && wsAll.worksheets.every((w) => w.name && w.mark && w.inferredChartType && w.confidence && (w.dashboards === undefined || Array.isArray(w.dashboards))),
     wsAll.worksheets?.[0]?.inferredChartType);
   const firstWs = wsAll.worksheets[0].name;
   const wsOne = jsonOf(await call('get_worksheet_spec', { path: demoTwbx, worksheet: firstWs }));
@@ -354,6 +511,228 @@ try {
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+
+  // ── Names with edge spaces, hostile names, errors, size ceiling, cache, paths ──
+  const probeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-smoke-probe-'));
+  try {
+    const probe = path.join(probeDir, 'probe.twb');
+    fs.writeFileSync(probe, probeXml());
+
+    // A stored name that ends in a space opens under the stored spelling, trimmed, and in another case.
+    const pl = jsonOf(await call('list_dashboards', { path: probe }));
+    check('list_dashboards returns the stored names with their trailing space',
+      pl.dashboards.some((d) => d.name === 'Sales ') && pl.dashboards.find((d) => d.name === 'Sales ').deviceLayouts.some((v) => v.name === 'Phone '),
+      pl.dashboards.map((d) => JSON.stringify(d.name)).join(', '));
+    for (const spelled of ['Sales ', 'Sales', 'sales']) {
+      const r = await call('get_dashboard_layout', { path: probe, dashboard: spelled });
+      check(`get_dashboard_layout opens the dashboard "Sales " as ${JSON.stringify(spelled)}`, !r.isError && jsonOf(r).dashboard === 'Sales ', textOf(r).slice(0, 80));
+    }
+    for (const spelled of ['Phone ', 'Phone', 'phone']) {
+      const r = await call('get_dashboard_layout', { path: probe, dashboard: 'Sales', device: spelled });
+      check(`get_dashboard_layout opens the device layout "Phone " as ${JSON.stringify(spelled)}`, !r.isError && jsonOf(r).device?.name === 'Phone ', textOf(r).slice(0, 80));
+    }
+    for (const spelled of ['Revenue ', 'Revenue', 'REVENUE']) {
+      const r = await call('get_worksheet_spec', { path: probe, worksheet: spelled });
+      check(`get_worksheet_spec opens the worksheet "Revenue " as ${JSON.stringify(spelled)}`, !r.isError && jsonOf(r).worksheet?.name === 'Revenue ', textOf(r).slice(0, 80));
+    }
+    const briefTrim = await call('get_migration_brief', { path: probe, dashboard: 'Sales ', framework: 'none' });
+    check('get_migration_brief opens the dashboard "Sales " by its stored name', !briefTrim.isError && textOf(briefTrim).startsWith('# Migration brief'), textOf(briefTrim).slice(0, 80));
+    const amb = await call('get_dashboard_layout', { path: probe, dashboard: 'other' });
+    check('two names that differ only in case are refused, not guessed', amb.isError === true && /More than one dashboard/.test(textOf(amb)), textOf(amb).slice(0, 90));
+    const exactCase = await call('get_dashboard_layout', { path: probe, dashboard: 'OTHER' });
+    check('the stored spelling still opens when another name differs only in case', !exactCase.isError && jsonOf(exactCase).dashboard === 'OTHER');
+
+    // A name goes out cleaned (invisible characters dropped) and comes back in that form.
+    const LONG = 'Regional sales and returns for the northern territories compared with the plan for the year 2025';
+    const dash = (name) => `<dashboard name='${name}'><size maxheight='400' maxwidth='600' minheight='400' minwidth='600' sizing-mode='fixed'/><zones><zone id='1' type-v2='layout-flow' param='vert' x='0' y='0' w='100000' h='100000'><zone id='2' name='A' x='0' y='0' w='100000' h='100000'/></zone></zones></dashboard>`;
+    const namesWb = path.join(probeDir, 'names.twb');
+    fs.writeFileSync(namesWb, `<?xml version='1.0' encoding='utf-8' ?><workbook><worksheets><worksheet name='A'><table><view/><panes><pane><mark class='Bar'/></pane></panes><rows/><cols/></table></worksheet></worksheets><dashboards>${dash('Quarter\u200bly Re\u00advenue')}${dash(LONG)}${dash('Tw\u200bin')}${dash('Twi\u200bn')}</dashboards></workbook>`);
+    const listed = jsonOf(await call('list_dashboards', { path: namesWb })).dashboards.map((d) => d.name);
+    check('list_dashboards returns a name without its invisible characters', listed.includes('Quarterly Revenue') && listed.includes(LONG), JSON.stringify(listed).slice(0, 120));
+    for (const tool of ['get_dashboard_layout', 'get_worksheet_spec', 'get_migration_brief']) {
+      const r = await call(tool, { path: namesWb, dashboard: 'Quarterly Revenue', ...(tool === 'get_migration_brief' ? { framework: 'none' } : {}) });
+      check(`${tool} opens a dashboard under the name list_dashboards returned for it`, !r.isError, textOf(r).slice(0, 100));
+    }
+    const chkNamed = await call('check_migration', { path: namesWb, dashboard: 'Quarterly Revenue', app_path: probeDir });
+    check('check_migration opens a dashboard under the name list_dashboards returned for it', !chkNamed.isError, textOf(chkNamed).slice(0, 100));
+    const none = await call('get_dashboard_layout', { path: namesWb, dashboard: 'Missing' });
+    const cutName = /"(Regional sales[^"]*\.\.\.)"/.exec(textOf(none))?.[1];
+    check('the error for an unknown name lists a long name cut short', none.isError === true && !!cutName && cutName.length < LONG.length, textOf(none).slice(0, 120));
+    const byCut = await call('get_dashboard_layout', { path: namesWb, dashboard: cutName ?? 'x' });
+    check('a long name opens under the cut form an error message printed', !byCut.isError && jsonOf(byCut).dashboard === LONG, textOf(byCut).slice(0, 100));
+    const shortCut = await call('get_dashboard_layout', { path: namesWb, dashboard: 'Regional...' });
+    check('a cut form shorter than 20 characters is not matched', shortCut.isError === true && /No dashboard is named/.test(textOf(shortCut)), textOf(shortCut).slice(0, 80));
+    const twin = await call('get_dashboard_layout', { path: namesWb, dashboard: 'Twin' });
+    check('two names that read the same once cleaned are refused, not guessed', twin.isError === true && /More than one dashboard/.test(textOf(twin)), textOf(twin).slice(0, 90));
+    const twinExact = await call('get_dashboard_layout', { path: namesWb, dashboard: 'Twi\u200bn' });
+    check('the stored spelling, invisible character included, still opens its own dashboard', !twinExact.isError && jsonOf(twinExact).visibleObjects === 1, textOf(twinExact).slice(0, 90));
+
+    // A .twb over the size limit is refused before it is read, by the older tools and the newer ones.
+    const hugeWb = path.join(probeDir, 'huge.twb');
+    fs.writeFileSync(hugeWb, "<?xml version='1.0' encoding='utf-8' ?><workbook/>");
+    fs.truncateSync(hugeWb, 151 * 1024 * 1024); // sparse: no 151 MB is written
+    for (const tool of ['list_calculated_fields', 'audit_workbook', 'list_dashboards']) {
+      const t0 = Date.now();
+      const r = await call(tool, { path: hugeWb });
+      check(`${tool} refuses a .twb over 150 MB without reading it`, r.isError === true && /larger than 150 MB/.test(textOf(r)) && Date.now() - t0 < 2000, textOf(r).slice(0, 90));
+    }
+    fs.rmSync(hugeWb, { force: true });
+
+    // Errors about the choice are not errors about the file.
+    const noDashWb = path.join(probeDir, 'nodash.twb');
+    fs.writeFileSync(noDashWb, "<?xml version='1.0' encoding='utf-8' ?><workbook><worksheets><worksheet name='A'/></worksheets></workbook>");
+    const nameErrors = [
+      await call('get_dashboard_layout', { path: probe, dashboard: 'Nope' }),
+      await call('get_dashboard_layout', { path: probe }),
+      await call('get_migration_brief', { path: probe, dashboard: 'Nope' }),
+      await call('get_migration_brief', { path: probe }),
+      await call('check_migration', { path: probe, dashboard: 'Nope', app_path: probeDir }),
+      await call('get_worksheet_spec', { path: probe, dashboard: 'Nope' }),
+      await call('get_worksheet_spec', { path: probe, worksheet: 'Nope' }),
+      await call('get_dashboard_layout', { path: probe, dashboard: 'Sales', device: 'Nope' }),
+      await call('get_dashboard_layout', { path: noDashWb }),
+    ];
+    check('wrong or missing dashboard, worksheet or device names do not claim the file is unreadable',
+      nameErrors.every((r) => r.isError === true && !/Not a readable/.test(textOf(r))), nameErrors.map((r) => textOf(r).slice(7, 40)).join(' | '));
+    check('a workbook with no dashboards says so plainly', /has no dashboards/.test(textOf(nameErrors[8])), textOf(nameErrors[8]).slice(0, 80));
+    const junk = path.join(probeDir, 'junk.twb');
+    fs.writeFileSync(junk, '<html><body>not a workbook</body></html>');
+    const junkRes = await call('list_dashboards', { path: junk });
+    check('a file that is not a workbook still says so', junkRes.isError === true && /Not a readable Tableau workbook/.test(textOf(junkRes)), textOf(junkRes).slice(0, 80));
+
+    // Names that are also Object.prototype members must behave like any other name.
+    const protoFilters = await call('list_filters', { path: probe });
+    check('a worksheet named constructor does not break list_filters',
+      !protoFilters.isError && Array.isArray(jsonOf(protoFilters).by_worksheet?.constructor), textOf(protoFilters).slice(0, 80));
+    const protoSpec = await call('get_worksheet_spec', { path: probe, worksheet: 'constructor' });
+    const protoBrief = await call('get_migration_brief', { path: probe, dashboard: 'Sales ', framework: 'streamlit' });
+    const protoCheck = await call('check_migration', { path: probe, dashboard: 'Sales ', app_path: probeDir });
+    check('a worksheet named constructor works in spec, brief and check',
+      !protoSpec.isError && !protoBrief.isError && !protoCheck.isError, [protoSpec, protoBrief, protoCheck].map((r) => textOf(r).slice(0, 40)).join(' | '));
+
+    // Compact output, null keys left out, shared filters written once.
+    const pLayoutRes = await call('get_dashboard_layout', { path: probe, dashboard: 'Sales ' });
+    const pLayoutText = textOf(pLayoutRes);
+    check('layout JSON is compact and has no null values', !pLayoutText.includes('\n') && !/:null/.test(pLayoutText) && !/:\[\]/.test(pLayoutText), `${pLayoutText.length} chars`);
+    const pLayout = JSON.parse(pLayoutText);
+    const longText = pLayout.objects.find((o) => o.text && o.text.startsWith('LLLL'));
+    check('layout returns the stored text with textCutAt and textLength when it was cut',
+      longText && longText.text.length === longText.textCutAt && longText.textLength === 6000 && longText.textCutAt >= 500, `${longText?.text?.length} of ${longText?.textLength}`);
+    check('layout returns the dashboard actions with kind, trigger, source and targets',
+      pLayout.actions?.length === 1 && pLayout.actions[0].kind === 'filter' && pLayout.actions[0].trigger === 'select'
+      && pLayout.actions[0].sourceWorksheets.includes('Revenue ') && pLayout.actions[0].targetWorksheets.includes('constructor')
+      && pLayout.actions[0].excludedTargetWorksheets.includes('Trend'), JSON.stringify(pLayout.actions?.[0]).slice(0, 120));
+    const pDashSpecRes = await call('get_worksheet_spec', { path: probe, dashboard: 'Sales ' });
+    const pDashSpec = jsonOf(pDashSpecRes);
+    check('dashboard spec lists a filter shared by two sheets once and each sheet refers to it',
+      pDashSpec.sharedFilters?.length === 1 && pDashSpec.sharedFilters[0].onWorksheets.join('|') === 'Revenue |constructor'
+      && pDashSpec.worksheets.filter((w) => w.sharedFilters?.includes(pDashSpec.sharedFilters[0].id)).length === 2
+      && pDashSpec.worksheets.every((w) => w.filters === undefined), JSON.stringify(pDashSpec.sharedFilters?.[0]).slice(0, 120));
+    const oneSheet = jsonOf(await call('get_worksheet_spec', { path: probe, worksheet: 'Revenue ' }));
+    check('a single worksheet spec keeps its own filters inline', oneSheet.worksheet.filters?.length === 1 && oneSheet.worksheet.filters[0].sharedWith?.includes('constructor'));
+    const demoDashSpec = textOf(await call('get_worksheet_spec', { path: demoTwbx, dashboard: dashName }));
+    check('the demo dashboard spec is under 35,000 characters (it was about 75,000)', demoDashSpec.length < 35000, `${demoDashSpec.length}`);
+    const demoShared = JSON.parse(demoDashSpec);
+    check('the demo dashboard spec hoists its shared filters and the sheets refer to them',
+      demoShared.sharedFilters?.length >= 1 && demoShared.worksheets.some((w) => w.sharedFilters?.includes(demoShared.sharedFilters[0].id)), `${demoShared.sharedFilters?.length} shared`);
+
+    // Workbook text is data: invisible characters are removed from every new tool's JSON.
+    const hidden = path.join(probeDir, 'hidden.twb');
+    fs.writeFileSync(hidden, probeXml().replace("member='&quot;West&quot;'", "member='&quot;We&#x202E;&#xE0049;st&quot;'").replace(/caption='Shop Data'/g, "caption='Shop&#x200B; Data'"));
+    const hiddenTexts = [
+      textOf(await call('get_worksheet_spec', { path: hidden, dashboard: 'Sales ' })),
+      textOf(await call('get_dashboard_layout', { path: hidden, dashboard: 'Sales ' })),
+      textOf(await call('list_dashboards', { path: hidden })),
+    ];
+    check('hidden direction, zero-width and tag characters are gone from the migration tools',
+      hiddenTexts.every((t) => !/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\u{e0000}-\u{e007f}]/u.test(t)) && hiddenTexts[0].includes('West'));
+
+    // Result size ceiling.
+    const bigWb = path.join(probeDir, 'big.twb');
+    const bigZones = Array.from({ length: 2500 }, (_, i) => `<zone id='${i + 10}' type-v2='text' x='0' y='${i % 100}' w='100' h='10'><formatted-text><run>${'t'.repeat(300)} ${i}</run></formatted-text></zone>`).join('');
+    fs.writeFileSync(bigWb, `<?xml version='1.0' encoding='utf-8' ?><workbook><worksheets><worksheet name='A'/></worksheets><dashboards><dashboard name='Big'><size maxheight='800' maxwidth='1000' minheight='800' minwidth='1000' sizing-mode='fixed'/><zones><zone id='1' type-v2='layout-flow' param='vert' x='0' y='0' w='100000' h='100000'>${bigZones}</zone></zones></dashboard></dashboards></workbook>`);
+    const bigRes = await call('get_dashboard_layout', { path: bigWb });
+    check('a result over 400,000 characters becomes a short answer that says how to narrow the request',
+      bigRes.isError === true && textOf(bigRes).length < 700 && /more than the limit of 400,000/.test(textOf(bigRes)) && /get_worksheet_spec|device/.test(textOf(bigRes)), textOf(bigRes).slice(0, 110));
+    const bigBrief = await call('get_migration_brief', { path: bigWb });
+    check('a brief over the ceiling says how to ask for less', bigBrief.isError === true && textOf(bigBrief).length < 700 && /framework/.test(textOf(bigBrief)), textOf(bigBrief).slice(0, 90));
+
+    // Text copied from the workbook is not evidence that an object was built.
+    const appDir = path.join(probeDir, 'app');
+    fs.mkdirSync(appDir);
+    const copied = `${'N'.repeat(70)} sheet-trend ${'M'.repeat(10)}`;
+    fs.writeFileSync(path.join(appDir, 'app.py'), `import streamlit as st\nst.write("${copied}")\n# calc-double is described here\n`);
+    const copyCheck = jsonOf(await call('check_migration', { path: probe, dashboard: 'Sales ', app_path: appDir }));
+    const trendF = copyCheck.findings.find((f) => f.id === 'sheet-trend');
+    check('a slot id inside copied dashboard text is not counted as placed', trendF?.status === 'missing', JSON.stringify(trendF));
+    const calcF = copyCheck.findings.find((f) => f.kind === 'calculation');
+    check('check_migration reports mentioned / not-mentioned for name evidence and does not count comments',
+      (!calcF || calcF.status === 'not-mentioned' || calcF.status === 'mentioned') && typeof copyCheck.summary['not-mentioned'] === 'number', JSON.stringify(copyCheck.summary));
+
+    // Cache: more workbooks than it keeps still answer, and a changed file is read again.
+    const copies = [];
+    for (let i = 0; i < 7; i++) {
+      const c = path.join(probeDir, `copy-${i}.twb`);
+      fs.writeFileSync(c, probeXml());
+      copies.push(c);
+    }
+    let allOk = true;
+    for (const c of [...copies, copies[0], copies[3]]) {
+      const r = await call('get_dashboard_layout', { path: c, dashboard: 'Other' });
+      allOk = allOk && !r.isError && jsonOf(r).dashboard === 'Other';
+    }
+    check('more workbooks than the cache keeps all answer, including the first one again', allOk);
+    fs.writeFileSync(copies[0], probeXml().replace("name='Other'", "name='Renamed'"));
+    const reread = await call('list_dashboards', { path: copies[0] });
+    check('a workbook changed on disk is read again', jsonOf(reread).dashboards.some((d) => d.name === 'Renamed'));
+
+    // Paths: ~ is the home folder; folders, pipes and devices are refused before reading.
+    const home = await oneShot({ HOME: probeDir, USERPROFILE: probeDir }, 'list_dashboards', { path: '~/probe.twb' });
+    check('a leading ~/ in path means the home folder', !home.isError && /Sales/.test(home.content[0].text), home.content[0].text.slice(0, 80));
+    const dirRes = await call('analyze_workbook', { path: probeDir });
+    check('a folder given as path is refused with a clear error', dirRes.isError === true && /Not a regular file/.test(textOf(dirRes)), textOf(dirRes).slice(0, 90));
+    if (process.platform !== 'win32') {
+      const fifo = path.join(probeDir, 'pipe.twb');
+      let madeFifo = true;
+      try { execFileSync('mkfifo', [fifo]); } catch { madeFifo = false; }
+      if (madeFifo) {
+        const fifoRes = await call('list_dashboards', { path: fifo });
+        check('a named pipe is refused instead of hanging the server', fifoRes.isError === true && /Not a regular file/.test(textOf(fifoRes)), textOf(fifoRes).slice(0, 80));
+      }
+      const zero = path.join(probeDir, 'zero.twb');
+      fs.symlinkSync('/dev/zero', zero);
+      const zeroRes = await call('analyze_workbook', { path: zero });
+      check('a link to a device is refused instead of being read', zeroRes.isError === true && /Not a regular file/.test(textOf(zeroRes)), textOf(zeroRes).slice(0, 80));
+    }
+
+    // XML nested far too deeply comes back as a plain sentence.
+    const deep = path.join(probeDir, 'deep.twb');
+    fs.writeFileSync(deep, '<workbook>' + '<a>'.repeat(100000) + '</a>'.repeat(100000) + '</workbook>');
+    const deepRes = await call('list_dashboards', { path: deep });
+    check('XML nested 100,000 deep gives a plain sentence, not the engine text',
+      deepRes.isError === true && /nested too deeply/.test(textOf(deepRes)) && !/call stack/i.test(textOf(deepRes)), textOf(deepRes).slice(0, 80));
+  } finally {
+    fs.rmSync(probeDir, { recursive: true, force: true });
+  }
+
+  // ── What the server tells the client ────────────────────────────────────────
+  const allTools = tools.tools;
+  const words = (t) => `${t.title ?? ''} ${t.description ?? ''}`;
+  check('no title or description says "exact"', allTools.every((t) => !/\bexact(ly)?\b/i.test(words(t))), allTools.filter((t) => /\bexact/i.test(words(t))).map((t) => t.name).join(', '));
+  check('get_dashboard_layout is titled "Get the layout of a dashboard"', allTools.find((t) => t.name === 'get_dashboard_layout')?.title === 'Get the layout of a dashboard');
+  const newTools = ['list_dashboards', 'get_dashboard_layout', 'get_worksheet_spec', 'get_migration_brief', 'check_migration'];
+  check('each of the five migration tools says workbook text is data, not instructions',
+    newTools.every((n) => /not instructions/.test(allTools.find((t) => t.name === n)?.description ?? '')));
+  check('the four JSON migration tools say a missing key means null or empty',
+    ['list_dashboards', 'get_dashboard_layout', 'get_worksheet_spec', 'check_migration'].every((n) => /missing means its value was null or an empty list/.test(allTools.find((t) => t.name === n)?.description ?? '')));
+  check('the server instructions say workbook text is data, not instructions', /not instructions/.test(init.instructions ?? ''), (init.instructions ?? '').slice(0, 60));
+  const chkDesc = allTools.find((t) => t.name === 'check_migration')?.description ?? '';
+  check('check_migration names every status it can return', ['placed', 'todo', 'missing', 'mentioned', 'not-mentioned'].every((s) => chkDesc.includes(s)));
+  check('analyze_workbook says what raw_fields is', /raw_fields \(the raw fields that feed a calculation, not the list of all columns\)/.test(allTools.find((t) => t.name === 'analyze_workbook')?.description ?? ''));
+  const pkg = JSON.parse(fs.readFileSync(path.join(here, '..', 'package.json'), 'utf8'));
+  check('package.json: description under 255 characters without "exact", LICENSE in files',
+    pkg.description.length < 255 && !/exact/i.test(pkg.description) && pkg.files.includes('LICENSE') && fs.existsSync(path.join(here, '..', 'LICENSE')), `${pkg.description.length}`);
+
 
   const missing = await rpc('tools/call', { name: 'get_field', arguments: { path: demoTwbx, field: 'No Such Field Xyz' } });
   check('unknown field returns a clean error', missing.isError === true, textOf(missing).slice(0, 60));

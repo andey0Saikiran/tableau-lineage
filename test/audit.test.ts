@@ -66,6 +66,38 @@ describe('dead weight', () => {
   });
 });
 
+describe('columns named only in custom SQL', () => {
+  const sqlOf = (text: string) => ({
+    custom_sql: [{ datasource: 'Orders', relation_name: 'Custom SQL Query', connection: null, sql: text }],
+    initial_sql: [],
+    stored_procedures: [],
+    rawsql_calculations: [],
+    has_sql: true,
+    fileLabel: 'x',
+  });
+  const withColumn = (name: string) => {
+    const { result } = audit('correctness.twbx');
+    const col = { ...result.allColumns[0], name, caption: name, is_calculated: false, hidden: false };
+    return { ...result, allColumns: [...result.allColumns, col] };
+  };
+
+  it('does not list a column that only the custom SQL uses as unused', () => {
+    const result = withColumn('Sql Only Col');
+    const used = auditWorkbook({ result, filters: null, sql: sqlOf('SELECT "sql only col" FROM t') });
+    expect(used.dead.map((d) => d.name)).not.toContain('Sql Only Col');
+    expect(used.limited).toBe(false);
+    const unused = auditWorkbook({ result, filters: null, sql: sqlOf('SELECT sql_only_colx FROM t') });
+    expect(unused.dead.map((d) => d.name)).toContain('Sql Only Col');
+  });
+
+  it('says the list is not certain when the SQL scan hits a ceiling', () => {
+    const result = withColumn('x'.repeat(1001));
+    const a = auditWorkbook({ result, filters: null, sql: sqlOf('SELECT 1') });
+    expect(a.limited).toBe(true);
+    expect(a.limitations.join(' ')).toMatch(/too large to search for every column name/);
+  });
+});
+
 describe('duplicate calculations', () => {
   it('groups identical formulas written under different names', () => {
     const { audit: a } = audit(DEMO);

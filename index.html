@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="color-scheme" content="light" />
     <meta name="theme-color" content="#0ea5e9" />
 
     <title>Tableau Workbook Auditor: find unused fields and lineage in any .twbx</title>
@@ -148,6 +148,14 @@
           },
           {
             "@type": "Question",
+            "name": "Is it free, and how is it different from Tableau Catalog?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "It is completely free and open source. Tableau Catalog is a strong option for organization-wide lineage if you have Data Management licensed and your content is published to Tableau Server or Cloud. This tool covers a narrower job: calculated-field and parameter lineage for a single .twbx file on your own machine, with nothing uploaded."
+            }
+          },
+          {
+            "@type": "Question",
             "name": "Can it show the SQL a Tableau workbook runs?",
             "acceptedAnswer": {
               "@type": "Answer",
@@ -159,15 +167,7 @@
             "name": "Can my AI assistant (Claude, Cursor) read Tableau workbooks with this?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. The same engine ships as an MCP server, tableau-lineage-mcp, so assistants like Claude and Cursor can list calculated fields, read formulas, and trace dependencies from a workbook on your disk. It runs locally on your machine, so the file is still never uploaded."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Is it free, and how is it different from Tableau Catalog?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "It is completely free and open source. Tableau Catalog is a strong option for organization-wide lineage if you have Data Management licensed and your content is published to Tableau Server or Cloud. This tool covers a narrower job: calculated-field and parameter lineage for a single .twbx file on your own machine, with nothing uploaded."
+              "text": "Yes. The same engine ships as an MCP server, tableau-lineage-mcp, so assistants like Claude and Cursor can list calculated fields, read formulas, and trace dependencies from a workbook on your disk. It runs locally on your machine, so the file is still never uploaded. Setup instructions on GitHub."
             }
           },
           {
@@ -175,7 +175,7 @@
             "name": "Can it help me move a Tableau dashboard to Databricks Apps or another tool?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "It does not convert anything. The MCP server gives an AI assistant the exact position and size of every object on a dashboard, the chart specs, the filters, parameters and actions, and a checklist, so it can build the app and you can check what is still missing. It reads the structure stored in the workbook file, not rendered pixels, so colours, fonts, number formats and tooltip text are not covered. The chart type is inferred when the mark type is Automatic. The check only shows that an object is present in the code, not that it shows the right data. Everything runs on your machine."
+              "text": "It does not convert anything. The MCP server gives an AI assistant the stored position and size of every object on a dashboard, the chart specs, the filters, parameters and actions, and a checklist, so it can build the app and you can check what is still missing. It reads the structure stored in the workbook file, not rendered pixels, so colors, fonts, number formats and tooltip text are not covered. The chart type is inferred when the mark type is Automatic. The check only shows that an object is present in the code, not that it shows the right data. Everything runs on your machine."
             }
           }
         ]
@@ -185,7 +185,7 @@
     <!--
       Cookieless, anonymous analytics (Cloudflare Web Analytics).
       Paste your beacon token below to activate (Cloudflare dashboard → Web Analytics).
-      No cookies, no personal data — keeps the privacy promise intact.
+      No cookies and no personal data keep the privacy promise intact.
     -->
     <!-- <script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"YOUR_TOKEN_HERE"}'></script> -->
   </head>

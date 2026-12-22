@@ -1,0 +1,32 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook version='18.1'>
+  <datasources>
+    <datasource caption='Sales' name='federated.s1'>
+      <column caption='Amount' datatype='real' name='[amount]' role='measure' type='quantitative' />
+      <column caption='Amount Doubled' datatype='real' name='[Calculation_1]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='[amount] * 2' />
+      </column>
+      <column caption='Region Code' datatype='string' name='[region_code]' role='dimension' type='nominal' />
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='Overview'>
+      <table>
+        <view>
+          <datasources><datasource caption='Sales' name='federated.s1' /></datasources>
+          <datasource-dependencies datasource='federated.s1'>
+            <column caption='Amount' datatype='real' name='[amount]' role='measure' type='quantitative' />
+            <column-instance column='[amount]' derivation='None' name='[none:amount:qk]' pivot='key' type='quantitative' />
+          </datasource-dependencies>
+          <filter class='quantitative' column='[federated.s1].[none:amount:qk]' included-values='in-range'>
+            <min>100</min>
+            <max>6000</max>
+          </filter>
+        </view>
+      </table>
+    </worksheet>
+  </worksheets>
+  <windows>
+    <window class='worksheet' name='Overview' />
+  </windows>
+</workbook>

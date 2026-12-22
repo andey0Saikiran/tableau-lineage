@@ -18,6 +18,11 @@ const CONFIDENCE_LABEL: Record<DeadConfidence, string> = {
   'referenced-in-comment': 'Only in a comment',
 };
 
+/** A failed section can hide a field's only use, so nothing is definite then. */
+function confidenceLabel(c: DeadConfidence, incomplete: boolean): string {
+  return incomplete && c === 'unused' ? CONFIDENCE_LABEL['likely-unused'] : CONFIDENCE_LABEL[c];
+}
+
 const CONFIDENCE_STYLE: Record<DeadConfidence, string> = {
   unused: 'bg-rose-50 text-rose-700',
   'likely-unused': 'bg-amber-50 text-amber-700',
@@ -67,13 +72,23 @@ export function AuditPanel({ audit, toast, failedSections = [], workbookHasParam
   if (!hasFindings && !audit.limited) return null;
 
   // Same wording as the connect card directly above, so the two never disagree.
-  const { certainty, noun, hasParameters } = deadWording(dead, failedSections.length > 0);
+  const incomplete = failedSections.length > 0;
+  const { certainty, noun, hasParameters } = deadWording(dead, incomplete);
   // dead_weight_pct divides by every column plus every parameter in the workbook.
   const pctOf = (workbookHasParameters ?? hasParameters) ? 'fields and parameters' : 'fields';
 
+  // When the unused-field check could not run, say so here too: the closed
+  // panel is all most people read, and "Nothing to flag" would be false.
+  const summary = [
+    ...(dead.length > 0 ? [`${dead.length} ${certainty} (${audit.dead_weight_pct}% of ${pctOf})`] : []),
+    ...(audit.limited && dead.length === 0 ? ['Could not check for unused fields'] : []),
+    ...(duplicates.length > 0 ? [`${duplicates.length} duplicate group${duplicates.length === 1 ? '' : 's'}`] : []),
+    ...(lint.length > 0 ? [`${lint.length} performance finding${lint.length === 1 ? '' : 's'}`] : []),
+  ];
+
   const copyDeadList = () => {
     const text = dead
-      .map((d) => `${d.name}\t${d.datasource}\t${d.kind}\t${CONFIDENCE_LABEL[d.confidence]}`)
+      .map((d) => `${d.name}\t${d.datasource}\t${d.kind}\t${confidenceLabel(d.confidence, incomplete)}`)
       .join('\n');
     navigator.clipboard
       .writeText(`Field\tData source\tType\tConfidence\n${text}`)
@@ -91,16 +106,11 @@ export function AuditPanel({ audit, toast, failedSections = [], workbookHasParam
           <Gauge className="h-4 w-4" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-sm font-bold text-ink">Workbook audit</span>
+          <h2 className="block text-sm font-bold text-ink">Workbook audit</h2>
           {/* Wraps rather than truncates: on a phone the hedged dead-weight
               count alone fills the line and would hide the other counts. */}
           <span className="block text-xs text-muted">
-            {dead.length > 0 && `${dead.length} ${certainty} (${audit.dead_weight_pct}% of ${pctOf})`}
-            {dead.length > 0 && (duplicates.length > 0 || lint.length > 0) && ' · '}
-            {duplicates.length > 0 && `${duplicates.length} duplicate group${duplicates.length === 1 ? '' : 's'}`}
-            {duplicates.length > 0 && lint.length > 0 && ' · '}
-            {lint.length > 0 && `${lint.length} performance finding${lint.length === 1 ? '' : 's'}`}
-            {!hasFindings && 'Nothing to flag'}
+            {summary.length > 0 ? summary.join(' · ') : 'Nothing to flag'}
           </span>
         </span>
         <ChevronDown className="h-4 w-4 flex-shrink-0 text-rose-500 transition-transform duration-300 group-open:rotate-180" />
@@ -119,7 +129,7 @@ export function AuditPanel({ audit, toast, failedSections = [], workbookHasParam
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-muted">
-                <Trash2 className="h-3.5 w-3.5" /> Unused {noun[1]}
+                <Trash2 className="h-3.5 w-3.5" /> {certainty === 'unused' ? 'Unused' : 'Likely unused'} {noun[1]}
               </h3>
               <button
                 type="button"
@@ -130,7 +140,7 @@ export function AuditPanel({ audit, toast, failedSections = [], workbookHasParam
               </button>
             </div>
             <p className="mt-1.5 text-xs leading-relaxed text-muted">
-              Nothing that is itself in use references these. Review before deleting: this reads
+              {!incomplete && 'Nothing that is itself in use references these. '}Review before deleting: this reads
               the workbook file only, so anything driven from outside it cannot be seen.
               {hasParameters &&
                 ' Parameters can also be wired to dashboard actions, which this check does not read.'}
@@ -143,7 +153,7 @@ export function AuditPanel({ audit, toast, failedSections = [], workbookHasParam
                   <div key={`${d.datasource}-${d.name}`} className="flex flex-wrap items-center gap-2 py-1.5">
                     <span className="text-sm font-semibold text-ink">{d.name}</span>
                     <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${CONFIDENCE_STYLE[d.confidence]}`}>
-                      {CONFIDENCE_LABEL[d.confidence]}
+                      {confidenceLabel(d.confidence, incomplete)}
                     </span>
                     <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-muted">{d.kind}</span>
                     {d.hidden && (
