@@ -985,6 +985,12 @@ export interface DatasourceModel {
   notes: string[];
   /** Every column of the data source, from its metadata records and column elements. */
   columns?: DataColumn[];
+  /**
+   * The ids the file uses for the tables of this data source's data model, each with the name
+   * the data source gives the table. A formula names the row count of a table by its id, and a
+   * copy of a data source keeps the ids while its tables can be renamed. Absent when there are none.
+   */
+  tableIds?: { id: string; name: string }[];
 }
 
 export interface DataModel {

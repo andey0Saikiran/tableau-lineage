@@ -12,6 +12,7 @@ import { renderWireframeText } from './layoutWireframe';
 import { mdCell, mdCode, mdFence, mdText } from './markdownSafe';
 import { stripInvisible } from './textSafety';
 import { fieldLabel } from './worksheetSpec';
+import { tableNameOf } from './extractor';
 import { TABLE_OBJECT, unquoteStored } from './xmlHelpers';
 import type { SqlExtractResult } from './sqlExtractor';
 import type { CalculatedField, ExtractResult, Parameter } from './types';
@@ -281,15 +282,43 @@ function innerName(label: string): string | null {
   return label.slice(open + 1, -1);
 }
 
+/** Names a table from its id when the data model is not at hand: the id without its trailing code. */
+const bareTableName = (id: string): string => tableNameOf(id);
+
+/**
+ * For a data source, given by its caption or its internal name, the function that names a table
+ * of the data model from the id a stored formula uses. The data source's own names come first,
+ * then those of the other data sources, as in the calculation tools.
+ */
+export function tableNamer(model: DataModel): (datasource: string | null | undefined) => (id: string) => string {
+  const all = new Map<string, string>();
+  const byLabel = new Map<string, Map<string, string>>();
+  const byName = new Map<string, Map<string, string>>();
+  for (const d of model.datasources) {
+    if (!d.tableIds || d.tableIds.length === 0) continue;
+    const own = new Map<string, string>();
+    for (const t of d.tableIds) {
+      if (!own.has(t.id)) own.set(t.id, t.name);
+      if (!all.has(t.id)) all.set(t.id, t.name);
+    }
+    if (!byLabel.has(d.label)) byLabel.set(d.label, own);
+    if (!byName.has(d.name)) byName.set(d.name, own);
+  }
+  return (datasource) => {
+    const own = datasource == null ? null : byLabel.get(datasource) ?? byName.get(datasource) ?? null;
+    return (id) => tableNameOf(id, own, all);
+  };
+}
+
 /**
  * Names written as [Name] inside text, such as the caption of a calculation typed on a shelf.
  * `fields` are the names that can be fields. `tables` are tables whose row count the text uses,
  * written [__tableau_internal_object_id__].[Orders_1A2B...]: the first group is a marker and the
- * second is the table's id, which ends in a 32-character code. A group in front of a dot names
- * where the next one comes from (a data source, or Parameters) and is left out.
+ * second is the table's id, which `nameOf` turns into the table's name. A group in front of a
+ * dot names where the next one comes from (a data source, or Parameters) and is left out.
  * Bounded, no pattern matching.
  */
-export function bracketRefs(text: string, max = 50): { fields: string[]; tables: string[] } {
+export function bracketRefs(text: string, max = 50, nameOf: (id: string) => string = bareTableName): { fields: string[]; tables: string[] } {
   const fields: string[] = [];
   const tables: string[] = [];
   let at = text.indexOf('[');
@@ -310,7 +339,7 @@ export function bracketRefs(text: string, max = 50): { fields: string[]; tables:
     if (name === TABLE_OBJECT) tableId = true;
     else if (tableId) {
       tableId = false;
-      const shown = name.replace(/_[0-9A-Fa-f]{32}$/, '');
+      const shown = nameOf(name);
       if (shown !== '' && shown.length <= 200 && tables.indexOf(shown) < 0) tables.push(shown);
     } else if (!qualifies && name !== '' && name.length <= 200) fields.push(name);
     at = text.indexOf('[', end + 1);
@@ -326,11 +355,12 @@ const isBlank = (ch: string | undefined): boolean => ch === ' ' || ch === '\t' |
 
 /**
  * `text` with each table row count written with the table's name: [Orders] in place of
- * [__tableau_internal_object_id__].[Orders_1A2B...]. Everything else is left as it is.
- * A formula the reader has only as the file stores it is printed this way, so the marker
- * and the table's 32-character code do not reach the brief. Bounded, no pattern matching.
+ * [__tableau_internal_object_id__].[Orders_1A2B...]. `nameOf` gives the name for an id; without
+ * the data model it is the id less its trailing code. Everything else is left as it is.
+ * A formula the reader has only as the file stores it is printed this way, as the calculation
+ * tools print it. Bounded, no pattern matching.
  */
-export function showTableCounts(text: string): string {
+export function showTableCounts(text: string, nameOf: (id: string) => string = bareTableName): string {
   const marker = '[' + TABLE_OBJECT + ']';
   let at = text.indexOf(marker);
   if (at < 0) return text;
@@ -350,7 +380,7 @@ export function showTableCounts(text: string): string {
       at = text.indexOf(marker, at + marker.length);
       continue;
     }
-    const shown = text.slice(k + 1, end).replace(/_[0-9A-Fa-f]{32}$/, '');
+    const shown = nameOf(text.slice(k + 1, end));
     if (shown !== '') {
       out += text.slice(from, at) + '[' + shown + ']';
       from = end + 1;
@@ -361,8 +391,8 @@ export function showTableCounts(text: string): string {
 }
 
 /** The dependency keys of a calculation the reader knows only by its text. */
-function adhocDependencies(text: string): { ingredients: string[]; table_row_counts?: string[] } {
-  const refs = bracketRefs(text);
+function adhocDependencies(text: string, nameOf?: (id: string) => string): { ingredients: string[]; table_row_counts?: string[] } {
+  const refs = bracketRefs(text, 50, nameOf);
   return refs.tables.length > 0 ? { ingredients: refs.fields, table_row_counts: refs.tables } : { ingredients: refs.fields };
 }
 
@@ -558,6 +588,7 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
     if (inner) for (const f of lookupCalc(index, inner, datasource)) mark(f);
     return found;
   };
+  const tableNameIn = tableNamer(input.dataModel);
   // A calculation typed on a shelf has no column in the data source list. Follow the names inside its caption.
   const addAdhoc = (name: string, datasource: string | null, sheet: string, via?: 'filter' | 'sort'): void => {
     const key = `${datasource ?? ''}\u0000${name}`;
@@ -569,7 +600,7 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
         datasource: datasource ?? '',
         field_name: name,
         formula: '',
-        ...adhocDependencies(name),
+        ...adhocDependencies(name, tableNameIn(datasource)),
         parameter_dependencies: [],
         field_type: 'calculated',
         is_table_calc: false,
@@ -590,12 +621,14 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
     if (extraKey.has(key) || extra.length >= MAX_ADHOC) return;
     extraKey.add(key);
     for (const n of bracketNames(c.formula)) addName(n, datasource);
+    // The filter's own data source names its tables; a copy of a data source can name them otherwise.
+    const nameOf = tableNameIn(f.scopeDatasource ?? datasource);
     extra.push({
       field: {
         datasource: f.scopeDatasource ?? datasource ?? '',
         field_name: c.name,
-        formula: showTableCounts(c.formula),
-        ...adhocDependencies(c.formula),
+        formula: showTableCounts(c.formula, nameOf),
+        ...adhocDependencies(c.formula, nameOf),
         parameter_dependencies: [],
         field_type: 'calculated',
         is_table_calc: false,

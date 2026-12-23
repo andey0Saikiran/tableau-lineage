@@ -45,10 +45,9 @@ Changed and fixed in the tools that already existed:
 - The audit no longer lists what Tableau generates itself as an unused column. Neither of the two
   below is a column of the data, and both are left out of the list and out of the count the unused
   share is taken from.
-  - The row count of a table. A data source with relationships stores one for every table, as a
-    column of the data type `table` that is named by the table's id and has the table's name as
-    its caption. Tableau's help calls this field `TableName(Count)`. The audit listed it under
-    the table's name, for example `netflix-titles.csv`: 123 entries in 66 workbooks.
+  - The row count of a table. The file stores it as a column of the data type `table` that is
+    named by the table's id. Tableau's help calls this field `TableName(Count)`. The audit listed
+    it under the column's caption, for example `netflix-titles.csv`: 123 entries in 66 workbooks.
   - Measure Names, which the file stores as a column once it carries aliases: 4 entries in 4
     workbooks.
 - An unused parameter is listed once. A data source can hold a copy of a parameter, and the audit
@@ -69,7 +68,8 @@ Changed and fixed in the tools that already existed:
   (`list_calculated_fields`) and in `table_row_counts` (`get_field`, and on the nodes of
   `trace_dependencies` and `get_lineage_graph`). It is not in `depends_on_fields`, it is not a
   node of the graph and it is not counted in `raw_fields`. The formula is printed with the table's
-  name, `COUNT([Orders])`.
+  name, `COUNT([Orders])`. The name is the one that the data source of the formula gives the
+  table: a copy of a data source keeps the id of a table and can give the table another name.
 - A field of another data source in a formula (a blend) is one dependency. The file writes it as
   `[federated.0abc].[Sales]`, with the internal name of the other data source in front, and the
   tools returned that name as a field. The formula now shows the data source by its caption and
@@ -94,11 +94,15 @@ Changed and fixed in the tools that already existed:
   Two calculations of the same name in different data sources are one node of the graph.
 - A workbook that starts with a byte-order mark, blank lines or a pasted note before the XML
   declaration now parses. `.twb` files with a byte-order mark failed in the MCP server before.
+- `list_sql_queries` and the SQL list on the site show a custom SQL query once. A newer file can
+  store a query twice in one data source, inside the connection and again in the data model, and
+  it was listed twice: 3 repeated entries in 2 of the 11 test workbooks with custom SQL.
 - A file that holds one of the control characters U+0001, U+0002 or U+0003 is refused with a
   message, whether it is written as a character or as a character reference such as `&#2;`. XML
-  allows none of them. The parser the MCP server uses read such a file, and the reader uses these
-  three characters itself to mark what a reference names while it rewrites a formula, so a field
-  whose stored name began with one was reported as a parameter or a counted table, or left out.
+  allows none of them, but the parser the MCP server uses reads such a file. The reader uses
+  these characters itself to mark what a reference names while it rewrites a formula. 1.0.1 used
+  U+0001 for a parameter, and reported a field whose stored name began with it as a parameter.
+  1.1.0 uses U+0002 and U+0003 as well, for a counted table and for the data source of a blend.
   None of the 283 test workbooks holds one.
 - `list_parameters` returns the bounds and step of a range parameter.
 - The dashboard reader finds phone and tablet layouts. It looked for the wrong tag name.
@@ -267,8 +271,9 @@ Fixed before release (found by testing the five new tools on 283 public workbook
   with an internal id as its name (10 test dashboards). A calculation that uses such a row count
   says that the name in its formula is a table, not a field. A formula the brief has only as the
   file stores it (a calculation behind a filter that is not in the workbook's list of
-  calculations) prints the row count with the table's name, not with the marker and the id. A column whose table an extract
-  stores as an internal id is listed with the table's name (2 test dashboards).
+  calculations) prints the row count with the table's name, not with the marker and the id. The
+  caption of a calculation typed on a shelf is printed as the file stores it. A column whose
+  table an extract stores as an internal id is listed with the table's name (2 test dashboards).
 - The MCP Registry description is within the registry's 100 character limit, with a test for it.
   The test runner is vitest 4.1.12, which clears its advisory.
 

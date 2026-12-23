@@ -1,0 +1,213 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<!-- Hand-written fixture. How a table of the data model is named where a formula or a
+     shelf counts its rows. The file names a table by an id. Here:
+     a copy of a data source that keeps the id of a table and gives the table another name;
+     an id that is only a 32-character code (a custom SQL table);
+     an id without a code, whose table has another name;
+     a table whose element carries a feature-flag prefix;
+     ids that no data source describes;
+     a data source without a data model of its own that counts a table of another one;
+     a calculation behind a filter that only the worksheet stores. -->
+<workbook xmlns:user='http://www.tableausoftware.com/xml/user'>
+  <datasources>
+    <datasource caption='Sales' inline='true' name='federated.sales01'>
+      <connection class='federated'>
+        <named-connections>
+          <named-connection caption='sales files' name='textscan.s1'><connection class='textscan' /></named-connection>
+          <named-connection caption='warehouse' name='postgres.s2'><connection class='postgres' /></named-connection>
+        </named-connections>
+        <_.fcp.ObjectModelEncapsulateLegacy.true...relation type='collection'>
+          <relation connection='textscan.s1' name='orders.csv' table='[orders#csv]' type='table'>
+            <columns>
+              <column datatype='string' name='order_id' ordinal='0' />
+              <column datatype='real' name='amount' ordinal='1' />
+            </columns>
+          </relation>
+          <relation connection='textscan.s1' name='plan.csv' table='[plan#csv]' type='table'>
+            <columns>
+              <column datatype='string' name='plan_id' ordinal='0' />
+            </columns>
+          </relation>
+          <relation connection='textscan.s1' name='reviews.csv' table='[reviews#csv]' type='table'>
+            <columns>
+              <column datatype='string' name='review_id' ordinal='0' />
+            </columns>
+          </relation>
+          <relation connection='postgres.s2' name='Custom SQL Query' type='text'>select region_id from regions</relation>
+        </_.fcp.ObjectModelEncapsulateLegacy.true...relation>
+      </connection>
+      <column caption='Order Id' datatype='string' name='[order_id]' role='dimension' type='nominal' />
+      <column caption='Amount' datatype='real' name='[amount]' role='measure' type='quantitative' />
+      <column caption='Order Rows' datatype='integer' name='[Calculation_1]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='COUNT([__tableau_internal_object_id__].[orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA])' />
+      </column>
+      <column caption='Query Rows' datatype='integer' name='[Calculation_2]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='COUNT([__tableau_internal_object_id__].[_CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC])' />
+      </column>
+      <column caption='Review Rows' datatype='integer' name='[Calculation_3]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='COUNT([__tableau_internal_object_id__].[R!REVIEWS_DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD])' />
+      </column>
+      <column caption='Plan Rows' datatype='integer' name='[Calculation_4]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='COUNT([__tableau_internal_object_id__].[PLAN_LINES])' />
+      </column>
+      <column caption='Ghost Rows' datatype='integer' name='[Calculation_5]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='COUNT([__tableau_internal_object_id__].[ghost.csv_EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE]) + COUNT([__tableau_internal_object_id__].[_FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF])' />
+      </column>
+      <_.fcp.ObjectModelTableType.true...column caption='Orders' datatype='table' name='[__tableau_internal_object_id__].[orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA]' role='measure' type='quantitative' />
+      <_.fcp.ObjectModelTableType.true...column caption='Custom SQL Query' datatype='table' name='[__tableau_internal_object_id__].[_CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC]' role='measure' type='quantitative' />
+      <_.fcp.ObjectModelTableType.true...column caption='R_REVIEWS' datatype='table' name='[__tableau_internal_object_id__].[R!REVIEWS_DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD]' role='measure' type='quantitative' />
+      <_.fcp.ObjectModelTableType.true...column caption='Plan Lines' datatype='table' name='[__tableau_internal_object_id__].[PLAN_LINES]' role='measure' type='quantitative' />
+      <_.fcp.ObjectModelEncapsulateLegacy.true...object-graph>
+        <objects>
+          <object caption='Orders' id='orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'>
+            <properties context=''>
+              <relation connection='textscan.s1' name='orders.csv' table='[orders#csv]' type='table' />
+            </properties>
+          </object>
+          <object caption='Custom SQL Query' id='_CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC'>
+            <properties context=''>
+              <relation connection='postgres.s2' name='Custom SQL Query' type='text'>select region_id from regions</relation>
+            </properties>
+          </object>
+          <_.fcp.ObjectModelSharedDimensions.true...object caption='R_REVIEWS' id='R!REVIEWS_DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD'>
+            <properties context=''>
+              <relation connection='textscan.s1' name='reviews.csv' table='[reviews#csv]' type='table' />
+            </properties>
+          </_.fcp.ObjectModelSharedDimensions.true...object>
+          <object caption='Plan Lines' id='PLAN_LINES'>
+            <properties context=''>
+              <relation connection='textscan.s1' name='plan.csv' table='[plan#csv]' type='table' />
+            </properties>
+          </object>
+          <object id='nameless.csv_9999999999999999999999999999999A'>
+            <properties context='' />
+          </object>
+        </objects>
+        <relationships>
+          <relationship>
+            <expression op='='><expression op='[order_id]' /><expression op='[plan_id]' /></expression>
+            <first-end-point object-id='orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' />
+            <second-end-point object-id='PLAN_LINES' />
+          </relationship>
+        </relationships>
+      </_.fcp.ObjectModelEncapsulateLegacy.true...object-graph>
+    </datasource>
+    <datasource caption='Sales by Region' inline='true' name='federated.sales01 (copy)'>
+      <connection class='federated'>
+        <named-connections>
+          <named-connection caption='sales files' name='textscan.s1'><connection class='textscan' /></named-connection>
+        </named-connections>
+        <relation connection='textscan.s1' name='orders.csv' table='[orders#csv]' type='table'>
+          <columns>
+            <column datatype='string' name='order_id' ordinal='0' />
+            <column datatype='real' name='amount' ordinal='1' />
+          </columns>
+        </relation>
+      </connection>
+      <column caption='Order Id' datatype='string' name='[order_id]' role='dimension' type='nominal' />
+      <column caption='Amount' datatype='real' name='[amount]' role='measure' type='quantitative' />
+      <column caption='Order Rows' datatype='integer' name='[Calculation_1]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='COUNT([__tableau_internal_object_id__].[orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA])' />
+      </column>
+      <column caption='Regional Orders' datatype='table' name='[__tableau_internal_object_id__].[orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA]' role='measure' type='quantitative' />
+      <object-graph>
+        <objects>
+          <object caption='Regional Orders' id='orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'>
+            <properties context=''>
+              <relation connection='textscan.s1' name='orders.csv' table='[orders#csv]' type='table' />
+            </properties>
+          </object>
+        </objects>
+      </object-graph>
+    </datasource>
+    <datasource caption='Notes' inline='true' name='federated.notes01'>
+      <connection class='federated'>
+        <named-connections>
+          <named-connection caption='note file' name='textscan.n1'><connection class='textscan' /></named-connection>
+        </named-connections>
+        <relation connection='textscan.n1' name='notes.csv' table='[notes#csv]' type='table'>
+          <columns>
+            <column datatype='string' name='note' ordinal='0' />
+          </columns>
+        </relation>
+      </connection>
+      <column caption='Note' datatype='string' name='[note]' role='dimension' type='nominal' />
+      <column caption='Borrowed Rows' datatype='integer' name='[Calculation_8]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='COUNT([__tableau_internal_object_id__].[orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA])' />
+      </column>
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='Sales Sheet'>
+      <table>
+        <view>
+          <datasources>
+            <datasource caption='Sales' name='federated.sales01' />
+          </datasources>
+          <datasource-dependencies datasource='federated.sales01'>
+            <column caption='Order Id' datatype='string' name='[order_id]' role='dimension' type='nominal' />
+            <_.fcp.ObjectModelTableType.true...column caption='Orders' datatype='table' name='[__tableau_internal_object_id__].[orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA]' role='measure' type='quantitative' />
+            <column-instance column='[order_id]' derivation='None' name='[none:order_id:nk]' pivot='key' type='nominal' />
+            <column-instance column='[__tableau_internal_object_id__].[orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA]' derivation='Count' name='[__tableau_internal_object_id__].[cnt:orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA:qk]' pivot='key' type='quantitative' />
+            <column-instance column='[__tableau_internal_object_id__].[_CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC]' derivation='Count' name='[__tableau_internal_object_id__].[cnt:_CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC:qk]' pivot='key' type='quantitative' />
+            <column-instance column='[__tableau_internal_object_id__].[R!REVIEWS_DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD]' derivation='Count' name='[__tableau_internal_object_id__].[cnt:R!REVIEWS_DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD:qk]' pivot='key' type='quantitative' />
+          </datasource-dependencies>
+        </view>
+        <panes>
+          <pane>
+            <mark class='Bar' />
+          </pane>
+        </panes>
+        <rows>([federated.sales01].[__tableau_internal_object_id__].[cnt:orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA:qk] + ([federated.sales01].[__tableau_internal_object_id__].[cnt:_CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC:qk] + [federated.sales01].[__tableau_internal_object_id__].[cnt:R!REVIEWS_DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD:qk]))</rows>
+        <cols>[federated.sales01].[none:order_id:nk]</cols>
+      </table>
+    </worksheet>
+    <worksheet name='Region Sheet'>
+      <table>
+        <view>
+          <datasources>
+            <datasource caption='Sales by Region' name='federated.sales01 (copy)' />
+          </datasources>
+          <datasource-dependencies datasource='federated.sales01 (copy)'>
+            <column caption='Amount' datatype='real' name='[amount]' role='measure' type='quantitative' />
+            <column caption='Order Id' datatype='string' name='[order_id]' role='dimension' type='nominal' />
+            <column caption='Share' datatype='real' name='[Calculation_77]' role='measure' type='quantitative'>
+              <calculation class='tableau' formula='SUM([amount]) / COUNT([__tableau_internal_object_id__].[orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA])' />
+            </column>
+            <column caption='Regional Orders' datatype='table' name='[__tableau_internal_object_id__].[orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA]' role='measure' type='quantitative' />
+            <column-instance column='[order_id]' derivation='None' name='[none:order_id:nk]' pivot='key' type='nominal' />
+            <column-instance column='[Calculation_77]' derivation='User' name='[usr:Calculation_77:qk]' pivot='key' type='quantitative' />
+            <column-instance column='[__tableau_internal_object_id__].[orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA]' derivation='Count' name='[__tableau_internal_object_id__].[cnt:orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA:qk]' pivot='key' type='quantitative' />
+          </datasource-dependencies>
+          <filter class='quantitative' column='[federated.sales01 (copy)].[usr:Calculation_77:qk]' included-values='in-range'>
+            <min>0.5</min>
+            <max>2.0</max>
+          </filter>
+        </view>
+        <panes>
+          <pane>
+            <mark class='Line' />
+          </pane>
+        </panes>
+        <rows>[federated.sales01 (copy)].[__tableau_internal_object_id__].[cnt:orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA:qk]</rows>
+        <cols>[federated.sales01 (copy)].[none:order_id:nk]</cols>
+      </table>
+    </worksheet>
+  </worksheets>
+  <dashboards>
+    <dashboard name='Board'>
+      <size sizing-mode='automatic' />
+      <zones>
+        <zone h='100000' id='1' type-v2='layout-basic' w='100000' x='0' y='0'>
+          <zone h='100000' id='2' name='Sales Sheet' w='50000' x='0' y='0' />
+          <zone h='100000' id='3' name='Region Sheet' w='50000' x='50000' y='0' />
+        </zone>
+      </zones>
+    </dashboard>
+  </dashboards>
+  <windows>
+    <window class='worksheet' name='Sales Sheet' />
+    <window class='worksheet' name='Region Sheet' />
+    <window class='dashboard' name='Board' />
+  </windows>
+</workbook>

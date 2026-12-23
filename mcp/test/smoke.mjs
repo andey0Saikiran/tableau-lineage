@@ -940,6 +940,24 @@ try {
     const deepRes = await call('list_dashboards', { path: deep });
     check('XML nested 100,000 deep gives a plain sentence, not the engine text',
       deepRes.isError === true && /nested too deeply/.test(textOf(deepRes)) && !/call stack/i.test(textOf(deepRes)), textOf(deepRes).slice(0, 80));
+
+    // 20,000 data models, each inside a table of the one before. The calculation reader names a
+    // counted table from them in one pass; a pass per data model would take minutes here.
+    const deepModels = path.join(probeDir, 'deep-models.twb');
+    const levels = 20000;
+    fs.writeFileSync(deepModels, `<workbook><datasources><datasource caption='Deep' name='d'>`
+      + Array.from({ length: levels }, (_v, i) => `<object-graph><object caption='T${i}' id='t_${i}'>`).join('')
+      + '</object></object-graph>'.repeat(levels)
+      + `<column caption='Rows' datatype='integer' name='[Calculation_1]'><calculation class='tableau' formula='COUNT([__tableau_internal_object_id__].[t_${levels - 1}])' /></column>`
+      + `</datasource></datasources></workbook>`);
+    const deepStarted = Date.now();
+    const deepCalcs = await call('list_calculated_fields', { path: deepModels });
+    const deepMs = Date.now() - deepStarted;
+    check('20,000 nested data models are read in one pass by the calculation tools',
+      deepCalcs.isError !== true && jsonOf(deepCalcs).fields?.[0]?.formula === `COUNT([T${levels - 1}])` && deepMs < 10000, `${deepMs} ms`);
+    const deepBrief = await call('list_dashboards', { path: deepModels });
+    check('the same file is turned down in a plain sentence by the dashboard tools, and the server is still up',
+      deepBrief.isError === true && /nested too deeply/.test(textOf(deepBrief)) && (await call('list_parameters', { path: demoTwbx })).isError !== true, textOf(deepBrief).slice(0, 80));
   } finally {
     fs.rmSync(probeDir, { recursive: true, force: true });
   }
@@ -1049,6 +1067,32 @@ try {
   } finally {
     fs.rmSync(ctrlDir, { recursive: true, force: true });
   }
+
+  // The file names a table of the data model by an id. A copy of a data source keeps the id and
+  // can rename the table, so each tool names it as the data source of the reference does.
+  // The same hand-written workbook stores one custom SQL query twice, as newer files do.
+  const namesFixture = path.join(here, '..', '..', 'test', 'fixtures', 'table-names-by-datasource.twb');
+  const nameCalcs = jsonOf(await rpc('tools/call', { name: 'list_calculated_fields', arguments: { path: namesFixture } })).fields ?? [];
+  const rowsOf = (datasource, name) => nameCalcs.find((f) => f.datasource === datasource && f.field_name === name) ?? {};
+  check('a counted table has the name its own data source gives it, in a copy of the data source too',
+    rowsOf('Sales', 'Order Rows').formula === 'COUNT([Orders])' && rowsOf('Sales by Region', 'Order Rows').formula === 'COUNT([Regional Orders])'
+    && JSON.stringify(rowsOf('Sales by Region', 'Order Rows').depends_on_table_row_counts) === '["Regional Orders"]'
+    && rowsOf('Sales', 'Query Rows').formula === 'COUNT([Custom SQL Query])' && rowsOf('Sales', 'Review Rows').formula === 'COUNT([R_REVIEWS])',
+    JSON.stringify(nameCalcs.map((f) => f.formula)).slice(0, 160));
+  const nameSheets = jsonOf(await rpc('tools/call', { name: 'list_worksheets', arguments: { path: namesFixture } })).worksheets ?? [];
+  const sheetFields = (name) => nameSheets.find((w) => w.name === name)?.fields ?? [];
+  check('list_worksheets names it the same way on a shelf',
+    sheetFields('Region Sheet').includes('Regional Orders') && !sheetFields('Region Sheet').includes('Orders')
+    && ['Orders', 'Custom SQL Query', 'R_REVIEWS'].every((n) => sheetFields('Sales Sheet').includes(n)),
+    JSON.stringify(nameSheets.map((w) => w.fields)).slice(0, 160));
+  const nameBrief = textOf(await rpc('tools/call', { name: 'get_migration_brief', arguments: { path: namesFixture, dashboard: 'Board', framework: 'none', platform: 'none' } }));
+  check('the brief prints a formula stored only in a worksheet with that name, and no internal marker or table code',
+    nameBrief.includes('SUM([amount]) / COUNT([Regional Orders])') && !nameBrief.includes('__tableau_internal_object_id__') && !/[0-9A-F]{32}/.test(nameBrief),
+    nameBrief.slice(0, 80));
+  const nameSql = jsonOf(await rpc('tools/call', { name: 'list_sql_queries', arguments: { path: namesFixture } }));
+  check('a custom SQL query the file stores twice is listed once, in the tool and in the brief',
+    nameSql.custom_sql?.length === 1 && nameSql.summary?.custom_sql_queries === 1 && nameBrief.split('select region_id from regions').length === 2,
+    JSON.stringify(nameSql.summary));
 } catch (e) {
   console.error('  ❌ FATAL:', e.message);
   failures++;

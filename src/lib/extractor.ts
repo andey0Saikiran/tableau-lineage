@@ -89,6 +89,68 @@ export function isTopLevelDatasource(ds: Element, root: Element): boolean {
   return (parent.parentNode as Element | null) === root;
 }
 
+// Newer Tableau versions write some elements behind a feature-flag prefix, for
+// example "_.fcp.ObjectModelEncapsulateLegacy.true...object-graph". The part
+// after the three dots is the element name.
+const FLAG_PREFIX = /^_\.fcp\.[^.]+\.(?:true|false)\.\.\./;
+
+/** Element name with any feature-flag prefix removed. */
+export function localName(el: Element): string {
+  return (el.nodeName || '').replace(FLAG_PREFIX, '');
+}
+
+/**
+ * The tables of the data model that `scope` describes, by the id the file uses
+ * for them: every <object> inside an <object-graph>, with its caption. Either
+ * element can carry a feature-flag prefix. The first name of an id is kept.
+ * One walk in document order, whatever the nesting.
+ */
+export function tableNamesIn(scope: Element): Map<string, string> {
+  const names = new Map<string, string>();
+  let graphs = 0; // how many <object-graph> elements the walk is inside of
+  let node: Node | null = scope.firstChild;
+  while (node) {
+    if (node.nodeType === 1) {
+      const el = node as Element;
+      const name = localName(el);
+      if (name === 'object' && graphs > 0) {
+        const id = el.getAttribute('id');
+        const caption = el.getAttribute('caption');
+        if (id && caption && !names.has(id)) names.set(id, caption);
+      }
+      if (el.firstChild) {
+        if (name === 'object-graph') graphs++;
+        node = el.firstChild;
+        continue;
+      }
+    }
+    // Nothing below this node: go to the next one, leaving every element that ends here.
+    while (node !== scope && !node.nextSibling) {
+      const parent: Node | null = node.parentNode;
+      if (!parent) return names;
+      node = parent;
+      if (node !== scope && localName(node as Element) === 'object-graph') graphs--;
+    }
+    if (node === scope) break;
+    node = node.nextSibling;
+  }
+  return names;
+}
+
+/**
+ * The name of a table of the data model, for the id the file uses for it. A
+ * copy of a data source keeps the ids of its tables and can rename them, so the
+ * names of the data source that holds the reference (`own`) come before those
+ * of the whole file (`all`). An id that neither describes loses its trailing
+ * 32-character code, unless nothing else is left of it.
+ */
+export function tableNameOf(id: string, own?: ReadonlyMap<string, string> | null, all?: ReadonlyMap<string, string> | null): string {
+  const known = own?.get(id) ?? all?.get(id);
+  if (known !== undefined) return known;
+  const bare = id.replace(/_[0-9A-Fa-f]{32}$/, '');
+  return bare === '' ? id : bare;
+}
+
 /**
  * A column name without the brackets Tableau writes around it. One linear pass:
  * a regex with a repeated bracket class backtracks on a name made of brackets.
@@ -147,7 +209,7 @@ interface ExtractState {
   calculatedFields: CalculatedField[];
   /** Names a person sees for the workbook's own fields (not parameters). */
   fieldNames: Set<string>;
-  /** Tables of the newer data model: the id the file uses for one -> the name Tableau shows. */
+  /** Tables of the data model across the whole file: the id the file uses for one -> its name. */
   tableCaptions: Map<string, string>;
   dataSources: Map<string, NamedDataSource>; // internal name -> what a formula needs of it
 }
@@ -310,21 +372,6 @@ function collectFieldNames(root: Element, s: ExtractState): void {
   }
 }
 
-/**
- * The tables of the newer data model, by the id the file uses for them. Tableau
- * generates a row count per table (its help calls the field TableName(Count)) and a formula names it by
- * that id, which ends in a 32-character code: COUNT([__tableau_internal_object_id__].[Orders_1A2B...]).
- * The readers print it with the table's name, COUNT([Orders]).
- */
-function collectTableCaptions(root: Element, s: ExtractState): void {
-  const objects = root.getElementsByTagName('object');
-  for (let i = 0; i < objects.length; i++) {
-    const id = objects[i].getAttribute('id');
-    const caption = objects[i].getAttribute('caption');
-    if (id && caption && !s.tableCaptions.has(id)) s.tableCaptions.set(id, caption);
-  }
-}
-
 interface NamedDataSource {
   /** The name Tableau shows for the data source. */
   caption: string;
@@ -355,9 +402,10 @@ function collectDataSources(root: Element, s: ExtractState): void {
   }
 }
 
-/** The name Tableau shows for a table id; an id the file does not describe loses only its trailing code. */
-function tableCaption(id: string, s: ExtractState): string {
-  return s.tableCaptions.get(id) ?? id.replace(/_[0-9A-Fa-f]{32}$/, '');
+/** The name of the table a formula of the data source `scope` counts the rows of. */
+function tableCaption(id: string, s: ExtractState, scope?: DsCaptions | null): string {
+  const own = scope ? scope.tables ?? (scope.tables = tableNamesIn(scope.el)) : null;
+  return tableNameOf(id, own, s.tableCaptions);
 }
 
 /**
@@ -374,6 +422,10 @@ function tableCaption(id: string, s: ExtractState): string {
 interface DsCaptions {
   captions: Map<string, string>;
   owned: Set<string>;
+  /** The data source itself. */
+  el: Element;
+  /** The tables of its own data model, id -> name; read the first time a formula counts a table. */
+  tables?: Map<string, string>;
 }
 
 function ownCaptions(ds: Element): DsCaptions {
@@ -386,7 +438,7 @@ function ownCaptions(ds: Element): DsCaptions {
     const caption = col.getAttribute('caption');
     if (caption && !captions.has(name)) captions.set(name, caption);
   }
-  return { captions, owned };
+  return { captions, owned, el: ds };
 }
 
 // ── Phase 3: calculated fields (the ones carrying a <calculation> child) ──────
@@ -487,7 +539,7 @@ function replaceFieldNames(formula: string, s: ExtractState, scoped?: DsCaptions
   return formula.replace(/\[__tableau_internal_object_id__\]\s*\.\s*\[([^\]]+)\]|\[([^\]]+)\]/g, (whole, tableId: string | undefined, inner: string, offset: number) => {
     if (tableId !== undefined) {
       other = null;
-      return '[' + TABLE_TAG + tableCaption(tableId, s) + ']';
+      return '[' + TABLE_TAG + tableCaption(tableId, s, scoped) + ']';
     }
     if (inner.startsWith(PARAM_TAG) || inner.startsWith(TABLE_TAG) || inner.startsWith(DS_TAG)) {
       other = null;
@@ -737,7 +789,11 @@ export function extractFromXml(xmlString: string, fileLabel = 'Tableau Workbook'
   extractParameters(root, s);
   buildFieldMappings(root, s);
   collectFieldNames(root, s);
-  collectTableCaptions(root, s);
+  // A formula names the row count of a table by the table's id, which ends in a
+  // 32-character code: COUNT([__tableau_internal_object_id__].[Orders_1A2B...]).
+  // Tableau's help calls the field TableName(Count). The readers print it with
+  // the table's name, COUNT([Orders]).
+  s.tableCaptions = tableNamesIn(root);
   collectDataSources(root, s);
   extractCalculatedFields(root, s);
   identifyRawFields(s);

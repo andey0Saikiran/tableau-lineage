@@ -3,13 +3,14 @@
 // (object-graph). A published data source keeps its tables on the server, so
 // nothing is listed for it.
 
-import { isTopLevelDatasource, readTwbXml } from './extractor';
+import { isTopLevelDatasource, readTwbXml, tableNamesIn } from './extractor';
 import type { DataColumn, DataJoin, DataModel, DataRelationship, DataTable, DatasourceModel } from './layoutTypes';
 import {
   attr,
   childElements,
   descendants,
   firstChild,
+  hasAncestor,
   parseRoot,
   PARAMETERS_DATASOURCE,
   plainText,
@@ -128,13 +129,22 @@ function tableNamesUnder(rel: Element, depth = 0, out: string[] = []): string[] 
 }
 
 /**
+ * The object-graphs of a data source. Tableau writes one as a child of the data source. One that
+ * stands inside another is read with the outer one, so every element is read once however deep
+ * the nesting.
+ */
+function objectGraphsOf(ds: Element): Element[] {
+  return descendants(ds, 'object-graph').filter((g) => !hasAncestor(g, 'object-graph', ds));
+}
+
+/**
  * The logical tables of one data source, by the id the file gives them, each with the name of the
  * table it holds (its own caption when it holds several). An extract of such a data source stores
  * a column's table as that id, which ends in a 32-character code.
  */
 function tablesByObjectId(ds: Element): Map<string, string> {
   const out = new Map<string, string>();
-  for (const graph of descendants(ds, 'object-graph')) {
+  for (const graph of objectGraphsOf(ds)) {
     for (const obj of descendants(graph, 'object')) {
       const id = attr(obj, 'id');
       if (!id || out.has(id) || out.size >= MAX_ITEMS) continue;
@@ -165,7 +175,7 @@ function namedConnections(conn: Element): Map<string, string> {
 function readObjectGraphs(ds: Element, c: Collector, relationships: DataRelationship[], notes: string[]): void {
   let extraRel = 0;
   let unknownEnds = 0;
-  for (const graph of descendants(ds, 'object-graph')) {
+  for (const graph of objectGraphsOf(ds)) {
     const captions = new Map<string, string>();
     for (const obj of descendants(graph, 'object')) {
       const id = attr(obj, 'id');
@@ -396,6 +406,10 @@ function readDatasource(ds: Element, name: string, stubs: StubVotes): Datasource
   const published = conn != null && attr(conn, 'class') === 'sqlproxy';
   const model: DatasourceModel = { name, label, published, tables: [], joins: [], relationships: [], unions: [], notes: [] };
   model.columns = readColumns(ds, model.notes, stubs);
+  // The same list the other readers name a counted table from, so a formula in the brief and the
+  // calculation tools give a table one name.
+  const ids = [...tableNamesIn(ds)].slice(0, MAX_ITEMS);
+  if (ids.length > 0) model.tableIds = ids.map(([id, tableName]) => ({ id, name: clip(tableName) }));
   if (published) {
     model.notes.push('Published data source: its tables and joins live on the server, not in this file.');
     return model;

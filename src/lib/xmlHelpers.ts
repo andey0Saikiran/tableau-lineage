@@ -4,7 +4,10 @@
 // children or firstElementChild. And three extractors need the same rules for
 // turning a Tableau field reference into the caption a person would recognise.
 
-import { TableauExtractionError, isTopLevelDatasource, parseXmlDocument } from './extractor';
+import { TableauExtractionError, isTopLevelDatasource, localName, parseXmlDocument, tableNameOf, tableNamesIn } from './extractor';
+
+// Defined in the extractor, which imports nothing; every other reader takes it from here.
+export { localName };
 
 export function parseRoot(xmlString: string): Element {
   const doc = parseXmlDocument(xmlString);
@@ -14,16 +17,6 @@ export function parseRoot(xmlString: string): Element {
   const root = doc.documentElement;
   if (!root) throw new TableauExtractionError('Empty or invalid workbook XML.');
   return root;
-}
-
-// Newer Tableau versions write some elements behind a feature-flag prefix, for
-// example "_.fcp.ObjectModelEncapsulateLegacy.true...relation". The part after
-// the three dots is the real element name.
-const FCP_PREFIX = /^_\.fcp\.[^.]+\.(?:true|false)\.\.\./;
-
-/** Element name with any feature-flag prefix removed. */
-export function localName(el: Element): string {
-  return (el.nodeName || '').replace(FCP_PREFIX, '');
 }
 
 /** Direct child elements, optionally only those named `tag`. */
@@ -174,6 +167,11 @@ export interface DatasourceMeta {
   label: string;
   /** Keyed by internal column name without brackets. */
   columns: Map<string, ColumnMeta>;
+  /**
+   * The tables of this data source's own data model: object id to caption. A copy of a data
+   * source keeps the ids and can rename the tables, so these come before the file-wide names.
+   */
+  tables: Map<string, string>;
 }
 
 export interface FieldIndex {
@@ -185,9 +183,10 @@ export interface FieldIndex {
    */
   global: Map<string, ColumnMeta>;
   /**
-   * Logical tables of the newer data model: object id to caption. Tableau
-   * generates a row-count field per table (TableName(Count) in its help) and refers to it
-   * by the table's id, which ends in a 32-character code nobody would recognise.
+   * Logical tables of the newer data model across the whole file: object id to caption, the
+   * first one of an id. Tableau generates a row-count field per table (TableName(Count) in its
+   * help) and refers to it by the table's id, which ends in a 32-character code nobody would
+   * recognise. A data source's own names are in its DatasourceMeta.
    */
   tables: Map<string, string>;
 }
@@ -266,7 +265,7 @@ export function buildFieldIndex(root: Element): FieldIndex {
         isGroup: true,
       });
     }
-    datasources.set(name, { name, label: attr(ds, 'caption') || name, columns });
+    datasources.set(name, { name, label: attr(ds, 'caption') || name, columns, tables: tableNamesIn(ds) });
   }
 
   // A published data source keeps its captions on the column stubs inside each
@@ -291,15 +290,7 @@ export function buildFieldIndex(root: Element): FieldIndex {
     if (!global.has(meta.name)) global.set(meta.name, meta);
   }
 
-  const tables = new Map<string, string>();
-  for (const graph of descendants(root, 'object-graph')) {
-    for (const obj of descendants(graph, 'object')) {
-      const id = attr(obj, 'id');
-      const caption = attr(obj, 'caption');
-      if (id && caption && !tables.has(id)) tables.set(id, caption);
-    }
-  }
-  return { datasources, global, tables };
+  return { datasources, global, tables: tableNamesIn(root) };
 }
 
 /**
@@ -406,8 +397,8 @@ export function resolveField(parsed: ParsedFieldRef, index: FieldIndex): Resolve
   if (pseudo) return { field: pseudo, datasourceLabel: ds?.label ?? null, meta: null, tableCount: false };
 
   if (parsed.tableCount) {
-    // Fall back to the id without its trailing 32-character code.
-    const caption = index.tables.get(parsed.column) ?? parsed.column.replace(/_[0-9A-Fa-f]{32}$/, '');
+    // The data source of the reference names its own tables; the file-wide names are the fallback.
+    const caption = tableNameOf(parsed.column, ds?.tables, index.tables);
     return { field: caption, datasourceLabel: ds?.label ?? null, meta: null, tableCount: true };
   }
 

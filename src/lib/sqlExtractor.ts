@@ -108,6 +108,12 @@ export function extractSqlFromXml(
       }
     }
 
+    // A newer file stores a relation more than once in the same data source: inside the
+    // connection, and again in the data model (object-graph), where each table carries a copy.
+    // A query or a procedure of one name with the same text is listed once.
+    const listedSql = new Map<string, { connection: SqlConnection | null }>();
+    const listedProcs = new Map<string, { connection: SqlConnection | null }>();
+
     for (const rel of Array.from(ds.getElementsByTagName('relation'))) {
       const type = rel.getAttribute('type');
       const connection = connByName.get(rel.getAttribute('connection') ?? '') ?? null;
@@ -116,12 +122,16 @@ export function extractSqlFromXml(
       if (type === 'text') {
         const sql = (rel.textContent ?? '').trim();
         if (sql) {
-          result.custom_sql.push({
-            datasource: dsLabel,
-            relation_name: rel.getAttribute('name') || 'Custom SQL Query',
-            connection,
-            sql,
-          });
+          const relationName = rel.getAttribute('name') || 'Custom SQL Query';
+          const key = JSON.stringify([relationName, sql]);
+          const listed = listedSql.get(key);
+          if (listed) {
+            if (!listed.connection && connection) listed.connection = connection;
+          } else {
+            const entry = { datasource: dsLabel, relation_name: relationName, connection, sql };
+            listedSql.set(key, entry);
+            result.custom_sql.push(entry);
+          }
         }
       }
 
@@ -133,12 +143,16 @@ export function extractSqlFromXml(
             value: p.getAttribute('value') ?? '',
           });
         }
-        result.stored_procedures.push({
-          datasource: dsLabel,
-          name: rel.getAttribute('name') || 'Stored procedure',
-          connection,
-          parameters,
-        });
+        const procName = rel.getAttribute('name') || 'Stored procedure';
+        const key = JSON.stringify([procName, parameters]);
+        const listed = listedProcs.get(key);
+        if (listed) {
+          if (!listed.connection && connection) listed.connection = connection;
+        } else {
+          const entry = { datasource: dsLabel, name: procName, connection, parameters };
+          listedProcs.set(key, entry);
+          result.stored_procedures.push(entry);
+        }
       }
     }
 

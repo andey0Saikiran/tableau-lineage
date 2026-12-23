@@ -197,13 +197,19 @@ describe('a formula the reader has only as the file stores it', () => {
       `${M} + 1`, // no second group
       `${M}.5`, // a dot and no group
       `COUNT(${M}.[Orders_${ID}`, // the group never closes
-      `COUNT(${M}.[_${ID}])`, // nothing left of the name
+      `COUNT(${M}.[])`, // no id
       `COUNT(${M}${' '.repeat(80)}.[Orders_${ID}])`, // more blanks than a formula holds between the two
     ]) {
       expect(showTableCounts(text)).toBe(text);
     }
     // One it can read after one it cannot.
     expect(showTableCounts(`${M} + COUNT(${M}.[Orders_${ID}])`)).toBe(`${M} + COUNT([Orders])`);
+  });
+
+  it('keeps an id that is only a code, as the calculation tools do, and takes a name when it is given one', () => {
+    expect(showTableCounts(`COUNT(${M}.[_${ID}])`)).toBe(`COUNT([_${ID}])`);
+    expect(showTableCounts(`COUNT(${M}.[_${ID}])`, (id) => (id === '_' + ID ? 'Custom SQL Query' : id))).toBe('COUNT([Custom SQL Query])');
+    expect(bracketRefs(`COUNT(${M}.[_${ID}])`).tables).toEqual(['_' + ID]);
   });
 
   it('stays linear on a long run of markers', () => {
