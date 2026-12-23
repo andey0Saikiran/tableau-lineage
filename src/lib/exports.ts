@@ -299,8 +299,9 @@ export function buildMarkdown(bundle: AnalysisBundle): string {
     L.push('| Field | Kind | Context | Where | Selection |');
     L.push('| --- | --- | --- | --- | --- |');
     for (const f of filters.filters) {
+      const lead = f.hide ? (f.exclude ? 'hides ' : 'shows only ') : f.exclude ? 'excludes ' : '';
       const sel = f.members.length
-        ? f.members.slice(0, 8).join(', ') + (f.members.length > 8 ? ` +${f.members.length - 8}` : '')
+        ? lead + f.members.slice(0, 8).join(', ') + (f.members.length > 8 ? ` +${f.members.length - 8}` : '')
         : f.range?.min || f.range?.max
           ? `${f.range?.min ?? 'any'} to ${f.range?.max ?? 'any'}`
           : '';

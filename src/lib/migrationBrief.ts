@@ -5,7 +5,7 @@
 // markdownSafe, and it is never turned into a RegExp.
 
 import { buildFlow, buildGrid } from './layoutGeometry';
-import { imageFitWords, slugify } from './layoutCore';
+import { imageFitWords, slugify, storedColor, toPctRect, zoneIsDrawn, zoneLookWords } from './layoutCore';
 import { canBeShown, isPartOfDashboard } from './layoutTypes';
 import { renderSkeleton } from './layoutSkeleton';
 import { renderWireframeText } from './layoutWireframe';
@@ -141,7 +141,8 @@ function uniqueId(base: string, used: Set<string>): string {
   return id;
 }
 
-const KIND_MAP: Record<Exclude<LayoutObject['kind'], 'blank'>, ManifestKind> = {
+const KIND_MAP: Record<LayoutObject['kind'], ManifestKind> = {
+  blank: 'blank',
   sheet: 'sheet',
   filter: 'filter',
   parameter: 'parameter',
@@ -160,6 +161,8 @@ const KIND_MAP: Record<Exclude<LayoutObject['kind'], 'blank'>, ManifestKind> = {
 };
 
 const isZeroSize = (o: LayoutObject): boolean => o.rect.w <= 0 || o.rect.h <= 0;
+/** A blank object that stores no fill and no border: it only takes up space, so the controls and rules sections skip it. */
+const isSpacer = (o: LayoutObject): boolean => o.kind === 'blank' && !zoneIsDrawn(o.style);
 // Whether an object is left out because of its saved state is decided by `isPartOfDashboard` alone: an object
 // that a rule or a button shows, or a worksheet stored with no height or width, is part of the dashboard.
 
@@ -369,7 +372,7 @@ function collectRules(dash: DashboardLayout, objects: LayoutObject[]): RuleEntry
     if (e.slots.length < MAX_SLOT_MEMBERS && !e.slots.includes(slot)) e.slots.push(slot);
   };
   for (const o of objects) {
-    if (o.kind === 'blank') continue;
+    if (isSpacer(o)) continue;
     let up = o.parentId;
     for (let depth = 0; up != null && depth < 100; depth++) {
       const e = byZone.get(up);
@@ -397,7 +400,24 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
 
   const objectsInOrder = [...dash.objects].sort((a, b) => a.order - b.order);
   for (const o of objectsInOrder) {
-    if (o.kind === 'blank') continue;
+    if (o.kind === 'blank') {
+      const drawn = zoneIsDrawn(o.style);
+      const state: Array<string | null> = !isPartOfDashboard(o)
+        ? [o.hidden ? 'hidden in the saved file; nothing in the file shows it' : 'zero size in the saved file']
+        : canBeShown(o)
+          ? [o.shownWhile ? ruleWords(o.shownWhile) : null, o.hidden ? 'stored as hidden' : null, buttonWords(o)]
+          : [];
+      const what = drawn ? `${zoneLookWords(o.style)}: a blank object the file draws (a colored panel or a line)` : 'a blank object that only takes up space';
+      items.push({
+        id: uniqueId(o.slot, used),
+        kind: 'blank',
+        label: o.label || o.slot,
+        evidence: 'slot',
+        required: drawn && isPartOfDashboard(o),
+        detail: [what, ...state].filter((x) => x != null && x !== '').join('; '),
+      });
+      continue;
+    }
     let required = true;
     let detail: string | null = null;
     if (o.kind === 'legend') {
@@ -679,7 +699,9 @@ function objectNotes(o: LayoutObject): string {
   }
   const byButton = buttonWords(o);
   if (byButton) bits.push(o.hidden && !o.shownWhile ? `stored as hidden; ${byButton}` : byButton);
-  if (o.kind === 'blank') bits.push('blank spacer');
+  if (o.kind === 'blank') bits.push(zoneIsDrawn(o.style) ? 'blank object, drawn' : 'blank spacer');
+  const look = zoneLookWords(o.style);
+  if (look !== '') bits.push(look);
   return bits.join('; ');
 }
 
@@ -822,6 +844,65 @@ function namedBy(plan: Plan, zoneId: string): string {
   return w !== '' ? ` (${w})` : '';
 }
 
+const MAX_LOOK_CONTAINERS = 40;
+
+/** A container's stored box in words: pixels when the file gives them, percent of the canvas otherwise. */
+function boxWords(c: LayoutContainer): string {
+  if (c.px) return `box ${c.px.x}, ${c.px.y}, ${c.px.w} x ${c.px.h} px`;
+  const p = toPctRect(c.rect);
+  return `box ${p.x}%, ${p.y}%, ${p.w}% x ${p.h}%`;
+}
+
+/**
+ * What the layout stores about colors, borders and spacing, for one variant (the dashboard or a device layout).
+ * Objects have the look in their table notes when `objectsInTable` is set; otherwise they are listed here.
+ * Containers have no table row, so each one that stores something is listed. The look words are checked values;
+ * the dashboard background goes through the same check, and a container name through the escaping helpers.
+ */
+function sectionLook(
+  v: { objects: LayoutObject[]; containers: LayoutContainer[] },
+  background: { color: string; rule: string } | undefined,
+  objectsInTable: boolean,
+): string[] {
+  const color = background ? storedColor(background.color) : null;
+  const objs = [...v.objects].filter((o) => isPartOfDashboard(o) && zoneLookWords(o.style) !== '').sort((a, b) => a.order - b.order);
+  const conts = v.containers.filter((c) => zoneLookWords(c.style) !== '');
+  const lines = ['Colors, borders and spacing stored on the layout:'];
+  if (color == null && objs.length === 0 && conts.length === 0) {
+    lines.push('The file stores no background color, fill, border, margin or padding on this layout.', '');
+    return lines;
+  }
+  const drawn = color != null || objs.some((o) => zoneIsDrawn(o.style)) || conts.some((c) => zoneIsDrawn(c.style));
+  if (!drawn) lines.push('The file stores margin or padding on this layout, and no background color, fill or border.');
+  if (color != null && background) lines.push(`- Dashboard background stored in the file: ${code(color)} (style rule ${code(background.rule)}).`);
+  if (!objectsInTable && objs.length > 0) {
+    lines.push('- Objects:');
+    for (const o of objs.slice(0, MAX_LOOK_CONTAINERS)) lines.push(`  - ${code(o.slot)}: ${zoneLookWords(o.style)}`);
+    if (objs.length > MAX_LOOK_CONTAINERS) lines.push(`  - and ${objs.length - MAX_LOOK_CONTAINERS} more`);
+  } else if (objs.length > 0) {
+    lines.push('- Objects: the notes column of the table above has what each one stores.');
+  }
+  if (conts.length > 0) {
+    lines.push(
+      conts.some((c) => zoneIsDrawn(c.style))
+        ? "- Containers have no row in the table. A container's fill sits behind the objects inside it:"
+        : '- Containers have no row in the table:',
+    );
+    for (const c of conts.slice(0, MAX_LOOK_CONTAINERS)) {
+      const name = c.name != null && c.name.trim() !== '' ? ` (named "${txtMax(c.name, 80)}" by the author)` : '';
+      lines.push(`  - zone ${txt(c.id)}${name}, ${boxWords(c)}: ${zoneLookWords(c.style)}${c.hidden ? '; stored as hidden' : ''}`);
+    }
+    if (conts.length > MAX_LOOK_CONTAINERS) lines.push(`  - and ${conts.length - MAX_LOOK_CONTAINERS} more`);
+  }
+  lines.push(
+    '',
+    'Tableau calls the margin the outer padding and the padding the inner padding. The fill and the border sit between the two.',
+    'The margin is inside the stored box of an object, not around it: tiled objects cover the canvas edge to edge in the file, so a fill starts one margin inside its box, and the gaps you see in Tableau are the margins.',
+    '',
+  );
+  return lines;
+}
+
 /** The containers the author gave a name in Tableau's item hierarchy, with the objects directly inside each. */
 function sectionNamedContainers(plan: Plan): string[] {
   const named = plan.dash.containers.filter((c) => c.name != null && c.name.trim() !== '');
@@ -865,9 +946,10 @@ function sectionLayout(plan: Plan, framework: BriefFramework): string[] {
 
   const shown = plan.objectsInOrder.filter(isPartOfDashboard);
   lines.push(...table(['#', 'id', 'kind', 'label', 'position', 'size', 'notes'], layoutRows(shown, true)));
-  if (plan.objectsInOrder.some((o) => o.kind !== 'blank' && !isPartOfDashboard(o))) {
+  if (plan.objectsInOrder.some((o) => !isPartOfDashboard(o))) {
     lines.push('The # column counts every object in reading order. This table leaves out objects with no size that are not collapsed worksheets, and hidden objects that nothing in the file shows; they are listed below.', '');
   }
+  lines.push(...sectionLook(dash, dash.background, true));
   lines.push(...sectionNamedContainers(plan));
   lines.push(...sectionTexts(plan, framework), ...sectionAddresses(plan));
 
@@ -1031,6 +1113,9 @@ function filterText(f: WorksheetFilterSpec): string {
   return bits.join('; ');
 }
 
+/** How a line about a stored filter starts. Hidden data is named as such: it is not a row filter. */
+const filterLead = (f: WorksheetFilterSpec): string => (f.hide ? 'Hidden data on' : 'Filter on');
+
 const filterSubject = (f: WorksheetFilterSpec): string =>
   code(f.field) + (f.derivation != null && f.derivation !== '' && f.derivation !== 'None' && f.derivation !== 'User' ? ` (${txt(f.derivation)})` : '');
 
@@ -1078,7 +1163,7 @@ function sectionCharts(plan: Plan): string[] {
   }
   // A filter that several worksheets carry identically is described once, not once per sheet.
   const filterKey = (f: WorksheetFilterSpec): string =>
-    JSON.stringify([f.field, f.kind, f.derivation ?? null, f.isContext, f.exclude, f.members, f.min, f.max, f.scope ?? null, f.summary ?? null]);
+    JSON.stringify([f.field, f.kind, f.derivation ?? null, f.isContext, f.exclude, f.members, f.min, f.max, f.scope ?? null, f.summary ?? null, f.hide === true]);
   const carriers = new Map<string, { filter: WorksheetFilterSpec; sheets: string[] }>();
   for (const name of sheets) {
     for (const f of plan.specs.get(name)?.filters ?? []) {
@@ -1089,11 +1174,20 @@ function sectionCharts(plan: Plan): string[] {
   }
   const shared = [...carriers.values()].filter((c) => c.sheets.length > 1);
   const sharedKeys = new Set(shared.map((c) => filterKey(c.filter)));
+  const hiding = sheets.filter((w) => (plan.specs.get(w)?.filters ?? []).some((f) => f.hide));
+  if (hiding.length > 0) {
+    lines.push(
+      `Hidden data: ${hiding.length === 1 ? '1 worksheet hides' : `${hiding.length} worksheets hide`} members with Tableau's Hide command (${limited(hiding.map(txt), 12)}). ` +
+        'It is not a row filter. Compute the chart with those rows in the data, then leave the hidden members out of what is drawn. ' +
+        'If the rows are filtered out of the query instead, a table calculation such as a running total, a difference from the previous value or a percent of total gives other numbers.',
+      '',
+    );
+  }
   if (shared.length > 0) {
     lines.push('Filters carried identically by several worksheets:');
     for (const c of shared) {
       const where = c.sheets.length === sheets.length ? `all ${sheets.length} worksheets` : limited(c.sheets.map(txt), 12);
-      lines.push(`- Filter on ${filterSubject(c.filter)}: ${filterText(c.filter)}. On ${where}.`);
+      lines.push(`- ${filterLead(c.filter)} ${filterSubject(c.filter)}: ${filterText(c.filter)}. On ${where}.`);
     }
     lines.push('');
   }
@@ -1157,7 +1251,7 @@ function sectionCharts(plan: Plan): string[] {
       if (sharedKeys.has(filterKey(f))) continue;
       const others = f.sharedWithCount ?? f.sharedWith.length;
       const more = others > 0 ? `; the workbook also has it on ${others} other worksheet${others === 1 ? '' : 's'}` : '';
-      lines.push(`- Filter on ${filterSubject(f)}: ${filterText(f)}${more}`);
+      lines.push(`- ${filterLead(f)} ${filterSubject(f)}: ${filterText(f)}${more}`);
     }
     spec.panes.forEach((pane) => {
       for (const r of pane.referenceLines) {
@@ -1205,11 +1299,14 @@ function rangeText(p: Parameter): string {
   return 'No list of allowed values or range in the file.';
 }
 
-/** The filters the dashboard's worksheets store on one field, the card's own sheet first. */
+/**
+ * The filters the dashboard's worksheets store on one field, the card's own sheet first.
+ * Hidden data on the field is left out: no card controls it.
+ */
 function filtersOnField(plan: Plan, field: string, owner: string | null): WorksheetFilterSpec[] {
   const names = owner != null && plan.dash.worksheets.includes(owner) ? [owner, ...plan.dash.worksheets.filter((w) => w !== owner)] : plan.dash.worksheets;
   const out: WorksheetFilterSpec[] = [];
-  for (const w of names) for (const f of plan.specs.get(w)?.filters ?? []) if (f.field === field) out.push(f);
+  for (const w of names) for (const f of plan.specs.get(w)?.filters ?? []) if (f.field === field && !f.hide) out.push(f);
   return out;
 }
 
@@ -1234,7 +1331,6 @@ const selectionOf = (f: WorksheetFilterSpec): string =>
  * aggregation (DAY, MONTH, YEAR of one date) are different filters, so each kind is compared on its own.
  */
 function selectionsDiffer(stored: WorksheetFilterSpec[]): boolean {
-  if (stored.some((f) => f.selection === 'mixed')) return true;
   const seen = new Map<string, string>();
   for (const f of stored) {
     const key = `${f.kind}\u0000${f.derivation ?? ''}`;
@@ -1423,7 +1519,7 @@ function sectionControls(plan: Plan, input: BriefInput): string[] {
       const stored = filtersOnField(plan, field, s?.ownerSheet ?? o.sheet);
       // The reader's list and the sheets' own filters are two views of the same file; either can name a sheet.
       const applied = new Set<string>(s?.appliesTo ?? []);
-      for (const w of plan.dash.worksheets) if ((plan.specs.get(w)?.filters ?? []).some((f) => f.field === field)) applied.add(w);
+      for (const w of plan.dash.worksheets) if ((plan.specs.get(w)?.filters ?? []).some((f) => f.field === field && !f.hide)) applied.add(w);
       const sheets = plan.dash.worksheets.filter((w) => applied.has(w));
       const dsFilter = stored.find((f) => f.scope === 'datasource');
       const first = stored[0];
@@ -2206,8 +2302,9 @@ function deviceBlock(dev: DeviceLayout): string[] {
   } else {
     const shown = [...dev.objects].filter(isPartOfDashboard).sort((a, b) => a.order - b.order);
     lines.push(...table(['#', 'id', 'kind', 'label', 'position', 'size'], layoutRows(shown, false)));
+    lines.push(...sectionLook(dev, undefined, false));
   }
-  const ruled = [...dev.objects].filter((o) => o.kind !== 'blank' && canBeShown(o)).sort((a, b) => a.order - b.order);
+  const ruled = [...dev.objects].filter((o) => !isSpacer(o) && canBeShown(o)).sort((a, b) => a.order - b.order);
   if (ruled.length > 0) {
     lines.push('Objects in this layout that a rule or a show/hide button shows. They are part of the layout whether or not they are stored as hidden:');
     for (const o of ruled.slice(0, MAX_LISTED_NAMES * 2)) {
@@ -2341,7 +2438,7 @@ function sectionNotCovered(plan: Plan): string[] {
   const lines = [
     '## What this brief does not cover',
     '',
-    '- Colors, fonts, number formats and other formatting.',
+    '- The colors inside the charts (marks and palettes), fonts, number formats and other formatting. The fills, borders and spacing stored on the layout objects, and the dashboard background, are listed under Layout.',
     '- Legends: their contents, order and placement.',
     '- Tooltips: what a mark shows when the pointer is on it.',
     '- Default titles and axis titles, when the file stores none.',
@@ -2373,12 +2470,14 @@ function sectionChecklist(plan: Plan): string[] {
   const shownBy = new Set(plan.objectsInOrder.filter(canBeShown).map((o) => o.slot));
   const closedBy = new Map<string, LayoutObject>();
   for (const o of plan.objectsInOrder) if (o.collapsed != null) closedBy.set(o.slot, o);
+  // A drawn blank object is required, and its line says what it draws.
+  const drawnBlank = new Set(plan.objectsInOrder.filter((o) => o.kind === 'blank' && zoneIsDrawn(o.style)).map((o) => o.slot));
   const detailOf = (i: ManifestItem): string => {
     const closed = i.evidence === 'slot' ? closedBy.get(i.id) : undefined;
     return closed ? collapsedDetail(closed, code, txt) : txt(i.detail ?? '');
   };
   const line = (i: ManifestItem): string =>
-    `- [ ] ${code(i.id)} (${i.kind}): ${txt(i.label)}${i.detail && (!i.required || (i.evidence === 'slot' && (shownBy.has(i.id) || closedBy.has(i.id)))) ? `, ${detailOf(i)}` : ''}`;
+    `- [ ] ${code(i.id)} (${i.kind}): ${txt(i.label)}${i.detail && (!i.required || (i.evidence === 'slot' && (shownBy.has(i.id) || closedBy.has(i.id) || drawnBlank.has(i.id)))) ? `, ${detailOf(i)}` : ''}`;
   const lines = ['## Checklist', '', ...items.filter((i) => i.required).map(line), ''];
   const optional = items.filter((i) => !i.required);
   if (optional.length > 0) lines.push('### Optional', '', ...optional.map(line), '');

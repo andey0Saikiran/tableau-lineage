@@ -131,25 +131,41 @@ function downstreamOf(start: string, fields: CalculatedField[]): string[] {
   return out.sort();
 }
 
-/** One comparable line per filter, so a changed selection is visible. */
-function filterSignature(f: WorkbookFilter): string {
+/**
+ * One comparable line per filter, so a change is visible: the date part, hidden data, the context flag,
+ * whether the members are kept or excluded, a Top N, condition or relative date, and the bounds.
+ */
+export function filterSignature(f: WorkbookFilter): string {
   const parts = [f.kind];
+  if (f.derivation != null && f.derivation !== '' && f.derivation !== 'None') parts.push(f.derivation);
+  if (f.hide) parts.push('hidden data');
   if (f.is_context) parts.push('context');
-  if (f.members.length) parts.push(`members: ${[...f.members].sort().join(', ')}`);
+  if (f.topN || f.condition !== undefined || f.relativeDate || f.rangeFrom != null || f.rangeTo != null) {
+    if (f.summary) parts.push(f.summary);
+  }
+  if (f.members.length) {
+    const lead = f.hide ? (f.exclude ? 'hides' : 'shows only') : f.exclude ? 'excludes' : 'members';
+    const stored = f.memberCount !== undefined && f.memberCount > f.members.length ? ` (${f.memberCount} stored)` : '';
+    parts.push(`${lead}: ${[...f.members].sort().join(', ')}${stored}`);
+  } else if (f.selection === 'all' || f.selection === 'empty') {
+    parts.push(f.selectionDetail ?? `${f.selection} selection`);
+  }
   if (f.range?.min || f.range?.max) parts.push(`range ${f.range?.min ?? 'any'} to ${f.range?.max ?? 'any'}`);
+  if (f.range?.included_values && f.range.included_values !== 'in-range') parts.push(`included values ${f.range.included_values}`);
   return parts.join(' · ');
 }
 
 function flattenFilters(r: FilterExtractResult | null | undefined): Map<string, FilterChange> {
   const out = new Map<string, FilterChange>();
   for (const f of r?.filters ?? []) {
+    const signature = filterSignature(f);
     for (const ws of f.worksheets) {
-      out.set(`${norm(ws)}::${norm(f.field)}`, {
-        field: f.field,
-        worksheet: ws,
-        before: null,
-        after: filterSignature(f),
-      });
+      // One row per worksheet, field, date part and kind of thing (filter or hidden data), so a sheet that
+      // filters the year and the month of one date keeps both.
+      const key = `${norm(ws)}::${norm(f.field)}::${norm(f.derivation ?? '')}::${f.hide ? 'hide' : ''}`;
+      const have = out.get(key);
+      if (have) have.after = `${have.after} | ${signature}`;
+      else out.set(key, { field: f.field, worksheet: ws, before: null, after: signature });
     }
   }
   return out;

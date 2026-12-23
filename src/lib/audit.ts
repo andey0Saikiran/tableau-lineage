@@ -428,6 +428,8 @@ function runLint(input: AuditInput): LintFinding[] {
   if (filters) {
     const perSheet = new Map<string, number>();
     for (const f of filters.filters) {
+      // Hidden data is applied to what the view shows, not to the query, so it is not counted as a filter.
+      if (f.hide) continue;
       for (const ws of f.worksheets) perSheet.set(ws, (perSheet.get(ws) ?? 0) + 1);
     }
     // Reported once for the whole workbook, not once per sheet: the same
@@ -455,6 +457,7 @@ function runLint(input: AuditInput): LintFinding[] {
     // sheets filter with different selections is several entries and still one filter here.
     const byField = new Map<string, boolean>();
     for (const f of filters.filters) {
+      if (f.hide) continue;
       const k = filterFieldKey(f);
       byField.set(k, byField.get(k) === true || f.is_context);
     }

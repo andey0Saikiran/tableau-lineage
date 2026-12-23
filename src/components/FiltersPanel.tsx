@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ChevronDown, Filter, Layers, Database } from 'lucide-react';
-import type { FilterExtractResult, WorkbookFilter } from '../lib/filterExtractor';
+import { HIDE_NOTE, type FilterExtractResult, type WorkbookFilter } from '../lib/filterExtractor';
 
 interface Props {
   filters: FilterExtractResult | null;
@@ -26,14 +26,14 @@ function KindBadge({ kind }: { kind: string }) {
  * Member values: up to 10 are shown in full; above that, only the first 5 are
  * shown with a "Show all N" toggle so a 200-value filter can't flood the panel.
  */
-function MemberValues({ members }: { members: string[] }) {
+function MemberValues({ members, lead, hint }: { members: string[]; lead: string; hint?: string }) {
   const [expanded, setExpanded] = useState(false);
   if (members.length === 0) return null;
   const truncate = members.length > 10 && !expanded;
   const shown = truncate ? members.slice(0, 5) : members;
   return (
-    <span className="text-xs text-muted">
-      = {shown.join(', ')}
+    <span className="text-xs text-muted" title={hint}>
+      {lead} {shown.join(', ')}
       {truncate && (
         <button
           type="button"
@@ -56,6 +56,12 @@ function MemberValues({ members }: { members: string[] }) {
   );
 }
 
+/** How the listed members are used: kept (=), excluded, or hidden in the view while their rows stay in the data. */
+function selectionLead(f: WorkbookFilter): string {
+  if (f.hide) return f.exclude ? 'hides' : 'shows only';
+  return f.exclude ? 'excludes' : '=';
+}
+
 function FilterRow({ f, showWorksheets }: { f: WorkbookFilter; showWorksheets: boolean }) {
   return (
     <div className="flex flex-wrap items-center gap-2 py-1.5">
@@ -66,7 +72,7 @@ function FilterRow({ f, showWorksheets }: { f: WorkbookFilter; showWorksheets: b
           context
         </span>
       )}
-      <MemberValues members={f.members} />
+      <MemberValues members={f.members} lead={selectionLead(f)} hint={f.hide ? HIDE_NOTE : undefined} />
       {f.range && (f.range.min || f.range.max) && (
         <span className="text-xs text-muted">
           range {f.range.min ?? 'any'} to {f.range.max ?? 'any'}

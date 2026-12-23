@@ -314,20 +314,20 @@ export function ComparePanel({ onCompare, steps, busy, error, onClose }: Props) 
                     diff.filters.removed.length > 0 ||
                     diff.filters.changed.length > 0) && (
                     <Section icon={<Pencil className="h-3.5 w-3.5" />} title="Filters" tone="text-cyan-700">
-                      {diff.filters.changed.map((f) => (
-                        <p key={`c-${f.worksheet}-${f.field}`} className="text-sm text-ink">
+                      {diff.filters.changed.map((f, i) => (
+                        <p key={`c-${f.worksheet}-${f.field}-${i}`} className="text-sm text-ink">
                           <b>{f.field}</b> on {f.worksheet}:{' '}
                           <span className="text-muted">{f.before}</span>{' '}
                           <ArrowRight className="inline h-3 w-3" /> {f.after}
                         </p>
                       ))}
-                      {diff.filters.added.map((f) => (
-                        <p key={`a-${f.worksheet}-${f.field}`} className="text-sm text-emerald-700">
+                      {diff.filters.added.map((f, i) => (
+                        <p key={`a-${f.worksheet}-${f.field}-${i}`} className="text-sm text-emerald-700">
                           + <b>{f.field}</b> on {f.worksheet}
                         </p>
                       ))}
-                      {diff.filters.removed.map((f) => (
-                        <p key={`r-${f.worksheet}-${f.field}`} className="text-sm text-rose-700">
+                      {diff.filters.removed.map((f, i) => (
+                        <p key={`r-${f.worksheet}-${f.field}-${i}`} className="text-sm text-rose-700">
                           − <b>{f.field}</b> on {f.worksheet}
                         </p>
                       ))}

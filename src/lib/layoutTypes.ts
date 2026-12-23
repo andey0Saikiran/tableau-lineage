@@ -719,14 +719,20 @@ export interface FilterDetail {
   membersCut?: boolean;
   /**
    * What a categorical filter with no listed member stores. all: the whole level (every member is kept).
-   * empty: an empty selection. listed: members are listed. mixed: sheets merged into this entry store
-   * different selections. Absent when the filter stores no group filter at all, or is not categorical.
+   * empty: an empty selection. listed: members are listed. Absent when the filter stores no group filter
+   * at all, or is not categorical.
    */
-  selection?: 'all' | 'empty' | 'listed' | 'mixed';
+  selection?: 'all' | 'empty' | 'listed';
   /** For an empty manual selection: whether the file says it shows all members when empty. */
   allWhenEmpty?: boolean;
   /** A plain sentence for `selection`, built only from what is stored. */
   selectionDetail?: string;
+  /**
+   * True when the file stores this as hidden data (a filter element marked kind="hide"): the members are left
+   * out of what the view shows, and their rows still feed the table calculations of the view. It is not a row
+   * filter, and no filter card controls it.
+   */
+  hide?: boolean;
   /** One sentence built only from the stored facts above. */
   summary?: string;
 }
@@ -998,6 +1004,8 @@ export type ManifestKind =
   | 'calculation'
   | 'action'
   | 'datasource'
+  /** A blank object. It is required only when the file stores a fill or a border on it. */
+  | 'blank'
   /** A dashboard object of a kind this tool does not recognise. */
   | 'other';
 

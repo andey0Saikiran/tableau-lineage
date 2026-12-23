@@ -430,6 +430,8 @@ export function extractActionsFromXml(xmlString: string, layout?: WorkbookLayout
 function filterScopes(xmlString: string, layout: WorkbookLayout): FilterScope[] {
   const sheetsByField = new Map<string, Set<string>>();
   for (const f of extractFiltersFromXml(xmlString).filters) {
+    // Hidden data is not a filter a card controls.
+    if (f.hide) continue;
     let set = sheetsByField.get(f.field);
     if (!set) {
       set = new Set();

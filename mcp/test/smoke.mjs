@@ -733,6 +733,32 @@ try {
     check('layout leaves style and background out when the file stores none',
       plainLayout.background === undefined && plainLayout.objects.every((o) => o.style === undefined), JSON.stringify(plainLayout.background));
 
+    // Hidden data (the Hide command) is stored as a filter element marked kind="hide". It is not a row filter.
+    const hiddenPath = path.join(probeDir, 'hidden.twb');
+    const hiddenCol = '[ds1].[none:month:ok]';
+    fs.writeFileSync(hiddenPath, `<?xml version='1.0'?><workbook xmlns:user='http://www.tableausoftware.com/xml/user'><datasources><datasource caption='Shop' name='ds1'>`
+      + `<column caption='Month' datatype='integer' name='[month]' role='dimension' type='ordinal'/></datasource></datasources><worksheets><worksheet name='MoM'><table><view>`
+      + `<datasources><datasource caption='Shop' name='ds1'/></datasources><datasource-dependencies datasource='ds1'>`
+      + `<column-instance column='[month]' derivation='None' name='[none:month:ok]' pivot='key' type='ordinal'/></datasource-dependencies>`
+      + `<filter class='categorical' column='${hiddenCol}'><groupfilter function='union' user:ui-enumeration='inclusive'><groupfilter function='member' member='11'/><groupfilter function='member' member='12'/></groupfilter></filter>`
+      + `<filter class='categorical' column='${hiddenCol}' kind='hide'><groupfilter function='except' user:ui-enumeration='exclusive'><groupfilter function='level-members'/><groupfilter function='member' member='11'/></groupfilter></filter>`
+      + `</view></table></worksheet></worksheets></workbook>`);
+    const hiddenList = JSON.parse(textOf(await call('list_filters', { path: hiddenPath })));
+    const hiddenEntry = hiddenList.filters.find((f) => f.hide === true);
+    check('list_filters: hidden data is an entry of its own, marked hide, beside the filter on the same field',
+      hiddenList.count === 2 && hiddenEntry?.exclude === true && JSON.stringify(hiddenEntry?.members) === '["11"]'
+      && /^hides 1 member in the view: 11 \(hidden data, not a row filter/.test(hiddenEntry?.summary ?? '')
+      && JSON.stringify(hiddenList.by_worksheet.MoM) === JSON.stringify([{ field: 'Month', kind: 'categorical', is_context: false }, { field: 'Month', kind: 'categorical', is_context: false, hide: true }]),
+      JSON.stringify([hiddenList.count, hiddenEntry, hiddenList.by_worksheet]).slice(0, 400));
+    const hiddenSpec = JSON.parse(textOf(await call('get_worksheet_spec', { path: hiddenPath, worksheet: 'MoM' }))).worksheet.filters;
+    check('worksheet spec: each of two filters on one field is read from its own element',
+      hiddenSpec.length === 2 && JSON.stringify(hiddenSpec[0].members) === '["11","12"]' && hiddenSpec[0].exclude === false && hiddenSpec[0].hide === undefined
+      && JSON.stringify(hiddenSpec[1].members) === '["11"]' && hiddenSpec[1].exclude === true && hiddenSpec[1].hide === true,
+      JSON.stringify(hiddenSpec.map((f) => [f.members, f.exclude, f.hide])));
+    const hiddenSheets = JSON.parse(textOf(await call('list_worksheets', { path: hiddenPath })));
+    check('list_worksheets: hidden data is marked in the filters of its sheet',
+      JSON.stringify(hiddenSheets.worksheets[0].filters.map((f) => f.hide === true)) === '[false,true]', JSON.stringify(hiddenSheets.worksheets[0].filters));
+
     // Names that are also Object.prototype members must behave like any other name.
     const protoFilters = await call('list_filters', { path: probe });
     check('a worksheet named constructor does not break list_filters',

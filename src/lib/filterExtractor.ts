@@ -534,6 +534,8 @@ function createFilterReader(root: Element): FilterReader {
         facts.membersCut = memberCount > members.length;
       }
       if (kind === 'categorical') Object.assign(facts, readSelection(groupfilters, members.length > 0));
+      // Tableau's Hide: the schema calls this element a hide data filter and allows no other kind.
+      if (attr(f, 'kind') === 'hide') facts.hide = true;
 
       const def = findCalc(baseColumn, parsed.datasource, scope);
       if (def) {
@@ -578,6 +580,24 @@ export interface SummaryInput extends FilterDetail {
  * translated into Tableau menu labels.
  */
 export function summarizeFilter(d: SummaryInput): string | undefined {
+  if (!d.hide) return summarizeStored(d);
+  // Hidden data: the same stored selection, said as what the view shows.
+  const total = d.memberCount ?? d.members.length;
+  if (d.kind === 'categorical' && total > 0) {
+    const shown = d.members.slice(0, MAX_SUMMARY_MEMBERS).map((m) => tidy(m, 100));
+    const more = total - shown.length;
+    const noun = total === 1 ? 'member' : 'members';
+    const verb = d.exclude ? 'hides' : 'shows only';
+    return clip(`${verb} ${total} ${noun} in the view: ${shown.join(', ')}${more > 0 ? `, and ${more} more` : ''} (${HIDE_NOTE})`);
+  }
+  const plain = summarizeStored(d);
+  return clip(plain === undefined ? HIDE_NOTE : `${plain} (${HIDE_NOTE})`);
+}
+
+/** What a hide data filter is, in the words every summary of one carries. */
+export const HIDE_NOTE = 'hidden data, not a row filter: the rows still feed the table calculations of the view';
+
+function summarizeStored(d: SummaryInput): string | undefined {
   if (d.topN) {
     const t = d.topN;
     const which = t.end ? t.end : 'top or bottom (not stored)';
@@ -717,8 +737,21 @@ function storedSelectionKey(f: FilterFacts): string {
     f.allWhenEmpty ?? null,
     f.isContext,
     f.memberCount ?? null,
+    f.hide === true,
   ]);
   return s.length <= MAX_KEY_SELECTION ? s : digest(s);
+}
+
+// The stored selection each entry of a workbook list was built from, so a sheet can find its own element again.
+const entrySelection = new WeakMap<WorkbookFilter, string>();
+
+/**
+ * Whether a filter element is one of those a workbook entry was built from: the same stored selection.
+ * True for an entry that did not come from `extractFiltersFromXml` (nothing to compare with).
+ */
+export function sameStoredSelection(wf: WorkbookFilter, facts: FilterFacts): boolean {
+  const key = entrySelection.get(wf);
+  return key === undefined || key === storedSelectionKey(facts);
 }
 
 interface Pending {
@@ -756,6 +789,7 @@ function extractFiltersFromRoot(root: Element, fileLabel: string): FilterExtract
     }
 
     const datasource = facts.dsLabel ?? (facts.dsInternal || fileLabel);
+    const selectionKey = storedSelectionKey(facts);
     const key = [
       datasource,
       facts.field.toLowerCase(),
@@ -765,7 +799,7 @@ function extractFiltersFromRoot(root: Element, fileLabel: string): FilterExtract
       facts.shape,
       // One entry is one stored filter. A sheet that stores the same field with another selection, range or
       // context flag gets an entry of its own, so no entry reports a value that no sheet stores.
-      storedSelectionKey(facts),
+      selectionKey,
     ].join('\u0000');
     let pending = merged.get(key);
     if (!pending) {
@@ -789,6 +823,8 @@ function extractFiltersFromRoot(root: Element, fileLabel: string): FilterExtract
       if (facts.rangeFrom !== undefined) entry.rangeFrom = facts.rangeFrom;
       if (facts.rangeTo !== undefined) entry.rangeTo = facts.rangeTo;
       if (facts.relativeDate) entry.relativeDate = facts.relativeDate;
+      if (facts.hide) entry.hide = true;
+      entrySelection.set(entry, selectionKey);
       pending = { entry, sheets: new Set(), dropped: new Set(), cutExtra: 0 };
       merged.set(key, pending);
     }
@@ -867,8 +903,8 @@ export interface WorksheetUsage {
   name: string;
   /** Caption-resolved fields the worksheet uses (from datasource-dependencies). */
   fields: string[];
-  /** Filters this worksheet applies. */
-  filters: { field: string; kind: string; is_context: boolean }[];
+  /** Filters this worksheet stores. `hide` is set on hidden data, which is not a row filter. */
+  filters: { field: string; kind: string; is_context: boolean; hide?: true }[];
 }
 
 export function extractWorksheetsFromXml(
@@ -878,11 +914,12 @@ export function extractWorksheetsFromXml(
   const root = parseRoot(xmlString);
   const index = buildFieldIndex(root);
   const filterResult = extractFiltersFromRoot(root, fileLabel);
-  const bySheet = new Map<string, { field: string; kind: string; is_context: boolean }[]>();
+  const bySheet = new Map<string, WorksheetUsage['filters']>();
   for (const f of filterResult.filters) {
     for (const w of f.worksheets) {
       const list = bySheet.get(w);
-      const item = { field: f.field, kind: f.kind, is_context: f.is_context };
+      const item: WorksheetUsage['filters'][number] = { field: f.field, kind: f.kind, is_context: f.is_context };
+      if (f.hide) item.hide = true;
       if (list) list.push(item);
       else bySheet.set(w, [item]);
     }

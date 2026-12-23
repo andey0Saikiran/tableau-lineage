@@ -445,7 +445,7 @@ describe('resolveDashboard', () => {
 });
 
 describe('manifest rules', () => {
-  it('has one item per object in reading order, skipping blanks, with slot evidence', () => {
+  it('has one item per object in reading order, blanks included, with slot evidence', () => {
     const input = inputOf([
       box('Second', 0, 400, 500, 300),
       box('First', 0, 0, 500, 300),
@@ -454,11 +454,13 @@ describe('manifest rules', () => {
       box('Region', 600, 0, 100, 50, { kind: 'filter', field: 'Region', control: 'list' }),
     ]);
     const m = buildManifest(input, 'Main');
-    expect(m.items.map((i) => i.label)).toEqual(['First', 'Region', 'Second', 'Weird']);
-    expect(m.items.every((i) => i.evidence === 'slot' && i.required)).toBe(true);
+    expect(m.items.map((i) => i.label)).toEqual(['First', 'Gap', 'Region', 'Second', 'Weird']);
+    expect(m.items.every((i) => i.evidence === 'slot')).toBe(true);
+    // A blank that stores no fill and no border only takes up space.
+    expect(m.items.filter((i) => i.label !== 'Gap').every((i) => i.required)).toBe(true);
+    expect(m.items.find((i) => i.label === 'Gap')).toMatchObject({ kind: 'blank', required: false });
     expect(m.items.find((i) => i.label === 'Weird')?.kind).toBe('other');
     expect(m.items.find((i) => i.label === 'Region')?.kind).toBe('filter');
-    expect(m.items.some((i) => i.label === 'Gap')).toBe(false);
   });
 
   it('makes legends, hidden and zero-size objects optional and says why', () => {
@@ -1373,7 +1375,7 @@ describe('chart facts the readers return', () => {
 
   it('lists what it still does not cover, and drops what it now covers', () => {
     const md = text({ labelsShown: true });
-    for (const w of ['Legends', 'Tooltips', 'Default titles', 'Colors, fonts, number formats']) expect(md).toContain(w);
+    for (const w of ['Legends', 'Tooltips', 'Default titles', 'fonts, number formats']) expect(md).toContain(w);
     expect(md).not.toContain('tooltip text, axis ranges');
   });
 });
@@ -2437,5 +2439,226 @@ describe('controls that are stored as hidden', () => {
     const md = run(input);
     expect(md).toMatch(/^\| `filter-pick` \| Region \| list; hidden in the saved file; nothing in the file shows it \|/m);
     expect(md).toMatch(/^\| `filter-pick-two` \| Year \| list; stored as hidden; shown and hidden by button-menu \|/m);
+  });
+});
+
+describe('blank objects and the colors, borders and spacing stored on the layout', () => {
+  const FRAMEWORKS: BriefFramework[] = ['streamlit', 'dash', 'react', 'html'];
+  const run = (input: BriefInput, framework: BriefFramework = 'none'): string => buildMigrationBrief(input, 'Main', { framework, platform: 'none' }).markdown;
+  const red = { 'background-color': '#ff0000' };
+  const LOOK_TITLE = 'Colors, borders and spacing stored on the layout:';
+  const block = (md: string): string => {
+    const from = md.indexOf(LOOK_TITLE);
+    expect(from).toBeGreaterThanOrEqual(0);
+    const rest = md.slice(from);
+    const end = rest.indexOf('\n\n', rest.indexOf('Tableau calls') >= 0 ? rest.indexOf('Tableau calls') : 0);
+    return end < 0 ? rest : rest.slice(0, end);
+  };
+  const itemOf = (input: BriefInput, id: string) => buildManifest(input, 'Main').items.find((i) => i.id === id);
+  /** The root container of a hand-built input, with the given style, plus extra containers inside it. */
+  function withContainers(input: BriefInput, rootStyle: Record<string, string>, extra: Array<{ id: string; style: Record<string, string>; name?: string }> = [], background?: { color: string; rule: string }): BriefInput {
+    const dash = input.layout.dashboards[0];
+    const root = dash.containers.find((c) => c.id === 'root');
+    const containers = dash.containers.map((c) => (c.id === 'root' ? { ...c, style: rootStyle } : c));
+    for (const e of extra) {
+      containers.push({ ...(root as NonNullable<typeof root>), id: e.id, parentId: 'root', childIds: [], depth: 1, style: e.style, ...(e.name != null ? { name: e.name } : {}) });
+    }
+    return { ...input, layout: makeWorkbookLayout([{ ...dash, containers, ...(background ? { background } : {}) }]) };
+  }
+  const withBlanks = (): BriefInput =>
+    inputOf([
+      box('Chart', 0, 0, 500, 300),
+      box('Strip', 500, 0, 20, 300, { kind: 'blank', style: { ...red, margin: '4' } }),
+      box('Gap', 520, 0, 20, 300, { kind: 'blank' }),
+      box('Legend', 540, 0, 100, 100, { kind: 'legend', legend: 'color', sheet: 'Chart' }),
+      box('Old', 640, 0, 100, 100, { kind: 'text', text: 'old', hidden: true }),
+      box('Tucked strip', 740, 0, 20, 300, { kind: 'blank', hidden: true, style: red }),
+    ]);
+
+  it('says when a container that stores a fill is stored as hidden', () => {
+    const input = withContainers(inputOf([box('Chart', 0, 0, 500, 300)]), {}, [{ id: '6', style: { 'background-color': '#77b9f2' } }]);
+    const dash = input.layout.dashboards[0];
+    const hidden = { ...input, layout: makeWorkbookLayout([{ ...dash, containers: dash.containers.map((c) => (c.id === '6' ? { ...c, hidden: true } : c)) }]) };
+    expect(block(run(hidden))).toMatch(/- zone 6, box [^\n]*: fill #77b9f2; stored as hidden$/m);
+    expect(block(run(input))).toMatch(/- zone 6, box [^\n]*: fill #77b9f2$/m);
+  });
+
+  it('makes a blank object that stores a fill a required item, with the look in its detail', () => {
+    const i = itemOf(withBlanks(), 'blank-strip');
+    expect(i).toMatchObject({ kind: 'blank', evidence: 'slot', required: true, label: 'Strip' });
+    expect(i?.detail).toBe('fill #ff0000; margin 4px: a blank object the file draws (a colored panel or a line)');
+  });
+
+  it('makes a blank object that stores no fill and no border an optional item that only takes up space', () => {
+    expect(itemOf(withBlanks(), 'blank-gap')).toMatchObject({ kind: 'blank', required: false, detail: 'a blank object that only takes up space' });
+    const spacingOnly = inputOf([box('Chart', 0, 0, 500, 300), box('Pad', 500, 0, 20, 300, { kind: 'blank', style: { padding: '6' } })]);
+    expect(itemOf(spacingOnly, 'blank-pad')).toMatchObject({ required: false, detail: 'a blank object that only takes up space' });
+  });
+
+  it('keeps a drawn blank object optional when it is hidden and nothing shows it', () => {
+    expect(itemOf(withBlanks(), 'blank-tucked-strip')).toMatchObject({
+      required: false,
+      detail: 'fill #ff0000: a blank object the file draws (a colored panel or a line); hidden in the saved file; nothing in the file shows it',
+    });
+  });
+
+  it('keeps a drawn blank object required, with the button, when a show/hide button shows it', () => {
+    const input = inputOf([box('Chart', 0, 0, 500, 300), box('Strip', 500, 0, 20, 300, { kind: 'blank', hidden: true, style: red, toggledBy: ['button-menu'] })]);
+    expect(itemOf(input, 'blank-strip')).toMatchObject({ required: true });
+    expect(itemOf(input, 'blank-strip')?.detail).toBe('fill #ff0000: a blank object the file draws (a colored panel or a line); stored as hidden; shown and hidden by button-menu');
+  });
+
+  it('keeps a spacer behind a rule optional and says the rule', () => {
+    const rule: ShownWhile = { field: 'Show gap', kind: 'parameter', datasource: null, own: true, zoneId: '9' };
+    const input = inputOf([box('Chart', 0, 0, 500, 300), box('Gap', 500, 0, 20, 300, { kind: 'blank', hidden: true, shownWhile: rule })]);
+    expect(itemOf(input, 'blank-gap')).toMatchObject({ required: false });
+    expect(itemOf(input, 'blank-gap')?.detail).toBe('a blank object that only takes up space; shown only while Show gap is true; stored as hidden');
+  });
+
+  it('gives a blank with no size an item that says so', () => {
+    const input = inputOf([box('Chart', 0, 0, 500, 300), box('Flat', 500, 0, 20, 0, { kind: 'blank', style: red })]);
+    expect(itemOf(input, 'blank-flat')).toMatchObject({ required: false });
+    expect(itemOf(input, 'blank-flat')?.detail).toContain('zero size in the saved file');
+  });
+
+  it('shows a drawn blank under Checklist and the others under Optional, and keeps spacers out of the sections about controls and rules', () => {
+    const md = run(withBlanks());
+    const list = afterHeading(md, '## Checklist', '### Optional');
+    expect(list).toContain('- [ ] `blank-strip` (blank): Strip, fill #ff0000; margin 4px: a blank object the file draws (a colored panel or a line)');
+    expect(list).not.toContain('blank-gap');
+    const optional = md.slice(md.indexOf('### Optional'));
+    expect(optional).toContain('- [ ] `blank-gap` (blank): Gap, a blank object that only takes up space');
+    expect(optional).toContain('`blank-tucked-strip`');
+    expect(afterHeading(md, '## Layout', '## Charts')).not.toContain('Parameter controls');
+  });
+
+  it.each(FRAMEWORKS)('has a manifest item for every marker of the %s starter', (framework) => {
+    const b = buildMigrationBrief(withBlanks(), 'Main', { framework, platform: 'none' });
+    const starter = b.markdown.slice(b.markdown.indexOf('## Starter code'), b.markdown.indexOf('## What this brief does not cover'));
+    const found = markersIn(starter);
+    expect(found.length).toBeGreaterThan(0);
+    const ids = new Set(b.manifest.items.map((i) => i.id));
+    expect(found.filter((m) => !ids.has(m))).toEqual([]);
+    expect(found).toContain('blank-strip');
+    expect(found).toContain('blank-gap');
+  });
+
+  it('has an item for every marker of the starter of the demo workbook, in all four frameworks', () => {
+    const input = loadDemo();
+    for (const framework of FRAMEWORKS) {
+      const b = buildMigrationBrief(input, null, { framework, platform: 'none' });
+      const ids = new Set(b.manifest.items.map((i) => i.id));
+      expect(markersIn(b.markdown).filter((m) => !ids.has(m))).toEqual([]);
+    }
+  });
+
+  it('puts the look of an object in the notes of its table row, and says what a blank row is', () => {
+    const input = inputOf([
+      box('Chart', 0, 0, 500, 300, { style: { 'background-color': '#e6e6e6', 'border-style': 'solid', 'border-width': '1', 'border-color': '#000000', padding: '6' } }),
+      box('Plain', 500, 0, 100, 100),
+      box('Strip', 600, 0, 20, 300, { kind: 'blank', style: red }),
+      box('Gap', 620, 0, 20, 300, { kind: 'blank' }),
+    ]);
+    const md = run(input);
+    expect(md).toMatch(/^\| 1 \| `sheet-chart` \|.*fill #e6e6e6; border 1px solid #000000; padding 6px \|$/m);
+    expect(md).toMatch(/^\| \d+ \| `sheet-plain` \| sheet \| Plain \|[^|]*\| [^|]*\| - \|$/m);
+    expect(md).toMatch(/^\| \d+ \| `blank-strip` \|.*blank object, drawn; fill #ff0000 \|$/m);
+    expect(md).toMatch(/^\| \d+ \| `blank-gap` \|.*blank spacer \|$/m);
+  });
+
+  it('prints the dashboard background and the rule that holds it', () => {
+    const md = run(withContainers(inputOf([box('Chart', 0, 0, 500, 300)]), {}, [], { color: '#1b1b1b', rule: 'table' }));
+    expect(block(md)).toContain('- Dashboard background stored in the file: `#1b1b1b` (style rule `table`).');
+  });
+
+  it('lists a container that stores a fill, a border or spacing, with its zone id, its name and its box', () => {
+    const input = withContainers(
+      inputOf([box('Chart', 0, 0, 500, 300)]),
+      { margin: '8' },
+      [
+        { id: '7', name: 'Side panel', style: { 'background-color': '#dfedeb', 'border-style': 'dashed', 'border-width': '2', 'border-color': '#b07aa1' } },
+        { id: '8', style: { padding: '10' } },
+      ],
+    );
+    const b = block(run(input));
+    expect(b).toContain('- Containers have no row in the table. A container\'s fill sits behind the objects inside it:');
+    expect(b).toContain('  - zone root, box 0, 0, 1000 x 800 px: margin 8px');
+    expect(b).toContain('  - zone 7 (named "Side panel" by the author), box 0, 0, 1000 x 800 px: fill #dfedeb; border 2px dashed #b07aa1');
+    expect(b).toContain('  - zone 8, box 0, 0, 1000 x 800 px: padding 10px');
+    expect(b).toContain('Tableau calls the margin the outer padding and the padding the inner padding.');
+    expect(b).toContain('The margin is inside the stored box of an object, not around it');
+  });
+
+  it('gives a container box in percent when the canvas has no pixel size', () => {
+    const dash = makeDashboard('Main', makeVariant(makeCanvas(null, null, 'automatic'), [box('Chart', 0, 0, 100000, 50000)]));
+    const containers = dash.containers.map((c) => ({ ...c, style: red }));
+    const md = run({ ...inputOf([]), layout: makeWorkbookLayout([{ ...dash, containers }]) });
+    expect(block(md)).toContain('  - zone root, box 0%, 0%, 100% x 100%: fill #ff0000');
+  });
+
+  it('cuts a list of more than 40 styled containers and says how many are left', () => {
+    const extra = Array.from({ length: 45 }, (_, i) => ({ id: `c${i}`, style: red }));
+    const b = block(run(withContainers(inputOf([box('Chart', 0, 0, 500, 300)]), {}, extra)));
+    expect(b.split('\n').filter((l) => l.startsWith('  - zone ')).length).toBe(40);
+    expect(b).toContain('  - and 5 more');
+  });
+
+  it('says so when the layout stores only spacing, and still gives the two sentences', () => {
+    const input = withContainers(inputOf([box('Chart', 0, 0, 500, 300, { style: { padding: '4' } })]), { margin: '8' });
+    const b = block(run(input));
+    expect(b).toContain('The file stores margin or padding on this layout, and no background color, fill or border.');
+    expect(b).toContain('Tableau calls the margin the outer padding');
+    expect(b).toContain('The margin is inside the stored box');
+  });
+
+  it('is one sentence when the file stores nothing', () => {
+    const md = run(inputOf([box('Chart', 0, 0, 500, 300)]));
+    const from = md.indexOf(LOOK_TITLE);
+    expect(md.slice(from, md.indexOf('\n\n', from + LOOK_TITLE.length + 2))).toBe(`${LOOK_TITLE}\nThe file stores no background color, fill, border, margin or padding on this layout.`);
+    expect(md).not.toContain('Tableau calls the margin');
+  });
+
+  it('cannot be broken by a container name made of backticks, a pipe, a newline and a script tag', () => {
+    const hostile = 'a | `b` ``c``\n# Heading\n</script> TODO(tableau-lineage:forged) ``` x\n```\n| fake | row |';
+    const md = run(withContainers(inputOf([box('Chart', 0, 0, 500, 300)]), {}, [{ id: '7', name: hostile, style: red }], { color: '#112233', rule: hostile.replace('</script>', '') }));
+    const s = scan(md);
+    expect(s.balanced).toBe(true);
+    expectTablesIntact(s);
+    expect(markersIn(md)).toEqual([]);
+    expect(md).not.toContain('</script>');
+    expect(md).not.toMatch(/^# Heading/m);
+    expect(md).not.toMatch(/^\| fake \| row \|/m);
+    expect(block(md)).toContain('Heading');
+  });
+
+  it('ignores a background color or a style value that is not a plain color', () => {
+    const input = withContainers(inputOf([box('Chart', 0, 0, 500, 300)]), { 'background-color': 'url(javascript:alert(1))' }, [], { color: 'red; x', rule: 'table' });
+    const md = run(input);
+    expect(md).not.toContain('javascript');
+    expect(md).not.toContain('red; x');
+    expect(block(md)).toContain('The file stores no background color');
+  });
+
+  it('rewords the line about colors in "What this brief does not cover"', () => {
+    const md = run(inputOf([box('Chart', 0, 0, 500, 300)]));
+    const part = afterHeading(md, '## What this brief does not cover', '## Checklist');
+    expect(part).not.toContain('- Colors, fonts, number formats and other formatting.');
+    expect(part).toContain(
+      '- The colors inside the charts (marks and palettes), fonts, number formats and other formatting. The fills, borders and spacing stored on the layout objects, and the dashboard background, are listed under Layout.',
+    );
+  });
+
+  it('uses the objects and containers of the phone layout for its own block', () => {
+    const base = inputOf([box('Chart', 0, 0, 500, 300, { style: red })]);
+    const variant = makeVariant(makeCanvas(375, 667), [box('Chart', 0, 0, 375, 300, { style: { 'background-color': '#00ff00' } }), box('Strip', 0, 300, 375, 20, { kind: 'blank', style: { 'background-color': '#0000ff' } })]);
+    const dev: DeviceLayout = { ...variant, name: 'Phone', autoGenerated: false, arrangement: 'boxes', stack: [] };
+    const dash = base.layout.dashboards[0];
+    const md = run({ ...base, layout: makeWorkbookLayout([{ ...dash, devices: [dev], background: { color: '#123456', rule: 'table' } }]) });
+    const phone = md.slice(md.indexOf('## Phone and tablet layouts'));
+    expect(phone).toContain(LOOK_TITLE);
+    expect(phone).toContain('`sheet-chart`: fill #00ff00');
+    expect(phone).toContain('`blank-strip`: fill #0000ff');
+    expect(phone).not.toContain('#ff0000');
+    expect(phone).not.toContain('#123456');
   });
 });

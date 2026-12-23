@@ -12,6 +12,7 @@ import {
   filterExcludes,
   filterReaderFor,
   filterShape,
+  sameStoredSelection,
   summarizeFilter,
   unescapeMemberRef,
   type FilterFacts,
@@ -106,14 +107,13 @@ export function readSheetFilters(
     const shared = wf.scope === 'datasource';
     const wfDerivation = wf.derivation ?? null;
     const wfShape = filterShape(wf);
-    const mine = shared
-      ? undefined
-      : own.find(
-          (o) =>
-            o.kind === wf.kind &&
-            (o.field === wf.field || o.field.toLowerCase() === wf.field.toLowerCase()) &&
-            (o.facts === null || ((o.facts.derivation ?? null) === wfDerivation && o.facts.shape === wfShape)),
-        );
+    const onField = (o: (typeof own)[number]): boolean =>
+      o.kind === wf.kind &&
+      (o.field === wf.field || o.field.toLowerCase() === wf.field.toLowerCase()) &&
+      (o.facts === null || ((o.facts.derivation ?? null) === wfDerivation && o.facts.shape === wfShape));
+    // A sheet can store two filters on one field (a filter and hidden data). The entry of the workbook list
+    // names the one it was built from by its stored selection; the first on the field is the fallback.
+    const mine = shared ? undefined : own.find((o) => onField(o) && o.facts !== null && sameStoredSelection(wf, o.facts)) ?? own.find(onField);
     // Walk the list only as far as the ceiling, so a filter on every sheet does not make the reading quadratic.
     const sharedWith: string[] = [];
     for (const w of wf.worksheets) {
@@ -162,6 +162,7 @@ export function readSheetFilters(
     if (src.rangeFrom !== undefined) spec.rangeFrom = src.rangeFrom;
     if (src.rangeTo !== undefined) spec.rangeTo = src.rangeTo;
     if (src.relativeDate) spec.relativeDate = src.relativeDate;
+    if (src.hide) spec.hide = true;
     const included = detail ? detail.includedValues : wf.range?.included_values ?? null;
     if (included != null) spec.includedValues = included;
     if (options.refOf) {
