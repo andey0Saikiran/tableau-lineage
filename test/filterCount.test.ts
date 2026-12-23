@@ -33,6 +33,15 @@ const topN = (field: string, count: number, by: string): string =>
   categorical(col(field), `<groupfilter count='${count}' end='top' function='end'><groupfilter direction='DESC' expression='${by}' function='order'>${whole(field)}</groupfilter></groupfilter>`);
 const where = (field: string, expression: string): string =>
   categorical(col(field), `<groupfilter expression='${expression}' function='filter'>${whole(field)}</groupfilter>`);
+/** The sheet keeps a range of values of the measure. */
+const between = (min: number, max: number, included = 'in-range'): string =>
+  `<filter class='quantitative' column='${col('amount', 'none', 'qk')}' included-values='${included}'><min>${min}</min><max>${max}</max></filter>`;
+/** The sheet excludes the member. */
+const excludes = (field: string, value: string): string => categorical(col(field), `<groupfilter function='except'>${whole(field)}${member(field, value)}</groupfilter>`);
+/** The sheet hides the member (Tableau's Hide command): stored like an exclude filter, with kind='hide'. */
+const hides = (field: string, value: string): string => excludes(field, value).replace("<filter class='categorical'", "<filter class='categorical' kind='hide'");
+/** The same filter stored as a context filter. */
+const inContext = (filter: string): string => filter.replace("<filter class='categorical'", "<filter class='categorical' context='true'");
 const datePart = (part: 'yr' | 'mn', value: string): string =>
   categorical(col('day', part, 'ok'), `<groupfilter function='member' level='[${part}:day:ok]' member='${value}' />`);
 
@@ -141,6 +150,19 @@ describe('what makes another filter', () => {
     expect(counted(workbook([sheet('A', [last(2)]), sheet('B', [last(2)])]))).toBe(1);
   });
 
+  it('a range of values beside a selection of the same field', () => {
+    // One sheet filters the field as a range of values, another keeps single values of it.
+    const xml = workbook([sheet('A', [between(1, 5)]), sheet('B', [categorical(col('amount'), member('amount', '3'))])]);
+    expect(read(xml).filters.map((f) => [f.field, f.kind, f.worksheets])).toEqual([
+      ['amount', 'quantitative', ['A']],
+      ['amount', 'categorical', ['B']],
+    ]);
+    expect(counted(xml)).toBe(2);
+    // Two ranges of one field are one filter, as two selections are.
+    expect(read(workbook([sheet('A', [between(1, 5)]), sheet('B', [between(2, 9)])])).filters).toHaveLength(2);
+    expect(counted(workbook([sheet('A', [between(1, 5)]), sheet('B', [between(2, 9)])]))).toBe(1);
+  });
+
   it('the same field name in another data source', () => {
     const depot =
       "<datasource caption='Depot' inline='true' name='federated.depot'><connection class='federated'><relation name='u' table='[u]' type='table' /></connection>" +
@@ -182,6 +204,33 @@ describe('what makes another filter', () => {
     expect(counted(two(shared('a', 'c'), shared('a', 'c')))).toBe(1);
   });
 
+  it('two filters set to all sheets of the data source, saved with other members, as keep and as exclude, or with other bounds', () => {
+    const two = (first: string, second: string, column = col('region')): string =>
+      workbook([sheet('A', [], [column])], { sharedViews: `<shared-view name='${DS}'>${first}</shared-view><shared-view name='federated.copy'>${second}</shared-view>` });
+    expect(read(two(keeps('region', 'east'), keeps('region', 'west'))).filters.map((f) => [f.scope, f.members])).toEqual([
+      ['datasource', ['east']],
+      ['datasource', ['west']],
+    ]);
+    expect(counted(two(keeps('region', 'east'), keeps('region', 'west')))).toBe(2);
+    expect(counted(two(keeps('region', 'east'), keeps('region', 'east')))).toBe(1);
+    // The same member, kept by one and excluded by the other.
+    expect(read(two(keeps('region', 'east'), excludes('region', 'east'))).filters.map((f) => [f.members, f.exclude])).toEqual([
+      [['east'], false],
+      [['east'], true],
+    ]);
+    expect(counted(two(keeps('region', 'east'), excludes('region', 'east')))).toBe(2);
+    // A range of values with another upper bound, another lower bound, or with the empty values as well.
+    const amount = col('amount', 'none', 'qk');
+    expect(counted(two(between(1, 5), between(1, 9), amount))).toBe(2);
+    expect(counted(two(between(1, 5), between(2, 5), amount))).toBe(2);
+    expect(counted(two(between(1, 5), between(1, 5, 'in-range-or-null'), amount))).toBe(2);
+    expect(counted(two(between(1, 5), between(1, 5), amount))).toBe(1);
+    // A run of members with another last member, or another first member.
+    const shared = (from: string, to: string): string => categorical(col('region'), run('region', from, to));
+    expect(counted(two(shared('a', 'c'), shared('a', 'f')))).toBe(2);
+    expect(counted(two(shared('a', 'c'), shared('b', 'c')))).toBe(2);
+  });
+
   it('a filter the data source stores beside a sheet filter on the same field, and an extract filter beside both', () => {
     const stored = `<filter class='categorical' column='[region]'><groupfilter function='member' level='[region]' member='&quot;east&quot;' /></filter>`;
     const xml = workbook([sheet('A', [keeps('region', 'east')])], { inSource: `${stored}<extract enabled='true'>${stored}</extract>` });
@@ -208,6 +257,33 @@ describe('the sentence of the audit', () => {
     const xml = workbook([sheet('A', [keeps('region', 'east'), ...others.slice(0, 3)]), sheet('B', [keepsRun('region', 'north', 'south')]), sheet('C', [keepsAll('region')])]);
     expect(read(xml).filters).toHaveLength(6);
     expect(sentence(xml)).toBeUndefined();
+  });
+
+  it('is not reported when one of five filters is a context filter', () => {
+    const five = (first: string): string => workbook([sheet('A', [first, ...others])]);
+    expect(sentence(five(keeps('region', 'east')))).toContain('5 filters and none are context filters');
+    expect(read(five(inContext(keeps('region', 'east')))).filters.filter((f) => f.is_context).map((f) => f.field)).toEqual(['region']);
+    expect(sentence(five(inContext(keeps('region', 'east'))))).toBeUndefined();
+  });
+
+  it('does not count hidden data as a filter', () => {
+    // Four filters, and hidden data on a fifth field. The same member excluded by a filter makes five.
+    const hidden = workbook([sheet('A', [...others, hides('region', 'east')])]);
+    expect(read(hidden).filters.filter((f) => f.hide).map((f) => f.field)).toEqual(['region']);
+    expect(sentence(hidden)).toBeUndefined();
+    expect(sentence(workbook([sheet('A', [...others, excludes('region', 'east')])]))).toContain('5 filters and none are context filters');
+  });
+
+  it('takes a field as a context filter when one of the sheets that filter it stores it as one', () => {
+    // Five filtered fields. Two sheets filter region, each with a selection of its own.
+    const two = (onA: string, onB: string): string => workbook([sheet('A', [onA, ...others.slice(0, 3)]), sheet('B', [onB, keeps('status', 'x')])]);
+    const east = keeps('region', 'east');
+    const west = keeps('region', 'west');
+    expect(read(two(east, west)).filters.filter((f) => f.field === 'region').map((f) => f.worksheets)).toEqual([['A'], ['B']]);
+    expect(sentence(two(east, west))).toContain('5 filters and none are context filters');
+    // The entry of sheet A comes first in the list, the one of sheet B last: either one decides.
+    expect(sentence(two(inContext(east), west))).toBeUndefined();
+    expect(sentence(two(east, inContext(west)))).toBeUndefined();
   });
 
   // Tableau applies extract filters and data source filters before context filters, so these already

@@ -91,8 +91,32 @@ const stockHasExtra = (text: string): string =>
 /** The second data source called Visits gets a column Extra as well. */
 const otherHasExtra = (text: string): string =>
   swap(text, "<column caption='Location' datatype='string' name='[site]' role='dimension' type='nominal' />\n      <filter class='categorical' column='[site]'>", `<column caption='Location' datatype='string' name='[site]' role='dimension' type='nominal' />\n      ${EXTRA}\n      <filter class='categorical' column='[site]'>`);
+/** The sheet that reads the data source shows it under another caption. The file still calls it what it did. */
+const shownAs = (text: string, name: string, caption: string): string => swap(text, `<datasource caption='Visits' name='${name}' />`, `<datasource caption='${caption}' name='${name}' />`);
 /** The sheet that reads the data source shows it under the caption Footfall. The file still calls it Visits. */
-const shownAsFootfall = (text: string, name: string): string => swap(text, `<datasource caption='Visits' name='${name}' />`, `<datasource caption='Footfall' name='${name}' />`);
+const shownAsFootfall = (text: string, name: string): string => shownAs(text, name, 'Footfall');
+/** The file gives the data source another caption. A sheet that reads it shows it as before. */
+const filedAs = (text: string, name: string, caption: string): string =>
+  swap(text, `<datasource caption='Visits' inline='true' name='${name}'>`, `<datasource caption='${caption}' inline='true' name='${name}'>`);
+/** Busy reads another calculation of its data source, Base, and no column. Base reads the column Count. */
+const busyReadsBase = (text: string): string =>
+  swap(
+    swap(
+      text,
+      "\n      <column caption='Busy' datatype='boolean' name='[Calculation_9]'",
+      "\n      <column caption='Base' datatype='integer' name='[Calculation_8]' role='measure' type='quantitative'>\n        <calculation class='tableau' formula='[count] * 2' />\n      </column>" +
+        "\n      <column caption='Busy' datatype='boolean' name='[Calculation_9]'",
+    ),
+    "formula='[count] &gt; 10'",
+    "formula='[Calculation_8] &gt; 10'",
+  );
+/** The second data source called Visits gets a column of the data that is called Base. */
+const otherHasBase = (text: string): string =>
+  swap(
+    text,
+    "<column caption='Location' datatype='string' name='[site]' role='dimension' type='nominal' />\n      <filter class='categorical' column='[site]'>",
+    "<column caption='Location' datatype='string' name='[site]' role='dimension' type='nominal' />\n      <column caption='Base' datatype='integer' name='[base]' role='measure' type='quantitative' />\n      <filter class='categorical' column='[site]'>",
+  );
 /** In the workbook that reads both, the sheets Visits By Site and Old Visits change places on the dashboard: Old Visits comes first. */
 const oldVisitsFirst = (text: string): string =>
   swap(swap(swap(text, "id='2' name='Visits By Site'", "id='2' name='?'"), "id='4' name='Old Visits'", "id='4' name='Visits By Site'"), "id='2' name='?'", "id='2' name='Old Visits'");
@@ -745,6 +769,160 @@ describe('the brief', () => {
       expect(columnsOf(text, 'data-footfall')).toEqual(VISITS);
       expect(columnsOf(text, 'data-stock')).toEqual(['| `Shelf`', '| `Units`']);
     });
+
+    it('is listed under the data source that has it when the one shown under the caption has no such column, whatever the order of the sheets', () => {
+      // The file calls both data sources Visits. The first one holds the calculation and the column, and its sheet shows it as
+      // Footfall. The second one is shown as Visits and has no column Extra.
+      const shown = shownAsFootfall(busyReadsExtra(readsBoth), 'federated.north');
+      const inOrder = briefOf(shown);
+      const turned = briefOf(oldVisitsFirst(shown));
+      expect(dataIds(inOrder)).toEqual(['data-footfall', 'data-stock', 'data-visits']);
+      expect(dataIds(turned)).toEqual(['data-visits', 'data-stock', 'data-footfall']);
+      for (const text of [inOrder, turned]) {
+        expect(columnsOf(text, 'data-footfall')).toEqual(VISITS);
+        expect(columnsOf(text, 'data-visits')).toEqual(['| `Location`']);
+        expect(text).not.toContain(TWIN);
+      }
+    });
+
+    it('is listed under each of two data sources the file gives the caption that has it, when the dashboard shows both under one other caption', () => {
+      // The file calls both data sources Visits, and the sheets show both as Footfall. Each of them says that another one
+      // carries its caption, and that a column a calculation reads is listed under each that has it.
+      const both = shownAs(shownAsFootfall(busyReadsExtra(readsBoth), 'federated.north'), 'federated.other', 'Footfall');
+      for (const turned of [false, true]) {
+        const first = turned ? 'data-footfall-2' : 'data-footfall';
+        const second = turned ? 'data-footfall' : 'data-footfall-2';
+        // Only the first one has the column.
+        const one = briefOf(turned ? oldVisitsFirst(both) : both);
+        expect(dataBlock(one, first)).toContain(`- Internal name: \`federated.north\`. ${TWIN} ${EITHER}`);
+        expect(dataBlock(one, second)).toContain(`- Internal name: \`federated.other\`. ${TWIN} ${EITHER}`);
+        expect(columnsOf(one, first)).toEqual(VISITS);
+        expect(columnsOf(one, second)).toEqual(['| `Location`']);
+        // Both have it.
+        const two = briefOf(turned ? oldVisitsFirst(otherHasExtra(both)) : otherHasExtra(both));
+        expect(columnsOf(two, first)).toEqual(VISITS);
+        expect(columnsOf(two, second)).toEqual(['| `Location`', '| `Extra`']);
+      }
+    });
+
+    it('is listed under the first data source the file gives the caption that has it, when none is shown under the caption', () => {
+      // The file calls both data sources Visits. Their sheets show the first as Footfall and the second as Depot: under two
+      // captions, so neither says that it shares one.
+      const neither = shownAs(shownAsFootfall(busyReadsExtra(readsBoth), 'federated.north'), 'federated.other', 'Depot');
+      // Only the first one has the column: it takes it in either order of the sheets.
+      for (const text of [briefOf(neither), briefOf(oldVisitsFirst(neither))]) {
+        expect(columnsOf(text, 'data-footfall')).toEqual(VISITS);
+        expect(columnsOf(text, 'data-depot')).toEqual(['| `Location`']);
+      }
+      // Both have it, and neither prints a note about a shared caption: one of them takes it, the first in the order of the sheets.
+      const both = otherHasExtra(neither);
+      expect(briefOf(both)).not.toContain(TWIN);
+      expect(columnsOf(briefOf(both), 'data-footfall')).toEqual(VISITS);
+      expect(columnsOf(briefOf(both), 'data-depot')).toEqual(['| `Location`']);
+      expect(columnsOf(briefOf(oldVisitsFirst(both)), 'data-depot')).toEqual(['| `Location`', '| `Extra`']);
+      expect(columnsOf(briefOf(oldVisitsFirst(both)), 'data-footfall')).toEqual(['| `Site`', '| `Count`', '| `Kind`']);
+    });
+
+    it('is not taken from another data source when the name is a calculation of the data source shown under the caption', () => {
+      // Busy reads the calculation Base of its own data source. The second data source, which the file calls Visits too and
+      // its sheet shows as Footfall, has a column of the data called Base. That column is not what Busy reads.
+      const text = briefOf(shownAsFootfall(otherHasBase(busyReadsBase(readsBoth)), 'federated.other'));
+      expect(text).toContain('[Base] > 10');
+      expect(columnsOf(text, 'data-visits')).toEqual(['| `Site`', '| `Count`', '| `Kind`']);
+      expect(columnsOf(text, 'data-footfall')).toEqual(['| `Location`']);
+    });
+
+    it('is listed by the name the file stores when the column has no caption', () => {
+      // The column [spare] of the first data source has no caption, and Busy reads it.
+      const spare = swap(
+        swap(xml, "\n      <column caption='Busy' datatype='boolean' name='[Calculation_9]'", "\n      <column datatype='integer' name='[spare]' role='measure' type='quantitative' />\n      <column caption='Busy' datatype='boolean' name='[Calculation_9]'"),
+        "formula='[count] &gt; 10'",
+        "formula='[spare] &gt; 10'",
+      );
+      expect(columnsOf(briefOf(spare), 'data-visits')).toEqual(['| `Site`', '| `Count`', '| `Kind`', '| `spare`']);
+      // The same when its sheet shows the data source under another caption than the file gives it.
+      expect(columnsOf(briefOf(shownAsFootfall(spare, 'federated.north')), 'data-footfall')).toEqual(['| `Site`', '| `Count`', '| `Kind`', '| `spare`']);
+    });
+
+    it('is not looked up in the other data sources when the data source of the calculation has no column of that name', () => {
+      // Busy reads [extra], and its own data source has no such column, as after a column was removed. Stock has one, called
+      // Extra, and the reference is named after it.
+      const text = briefOf(stockHasExtra(swap(xml, "formula='[count] &gt; 10'", "formula='[extra] &gt; 10'")));
+      expect(text).toContain('- Depends on: `Extra`');
+      expect(columnsOf(text, 'data-visits')).toEqual(['| `Site`', '| `Count`', '| `Kind`']);
+      expect(columnsOf(text, 'data-stock')).toEqual(['| `Shelf`', '| `Units`']);
+    });
+
+    it('is looked up in every data source when the caption of the calculation fits none of them, a known limit', () => {
+      // The file calls the data source of the calculation Archive, its sheet shows it as Visits, and the data model does not have it:
+      // nothing ties the caption Archive to a data source of this dashboard. Stock and the second Visits have a column Extra too.
+      const lost = filedAs(otherHasExtra(stockHasExtra(busyReadsExtra(readsBoth))), 'federated.north', 'Archive');
+      const text = briefOf(lost, true, 'federated.north');
+      expect(columnsOf(text, 'data-stock')).toEqual(['| `Shelf`', '| `Units`', '| `Extra`']);
+      expect(columnsOf(text, 'data-visits-2')).toEqual(['| `Location`', '| `Extra`']);
+      // With the data model, the caption finds the data source of the calculation, and no other one is given the column.
+      const found = briefOf(lost);
+      expect(columnsOf(found, 'data-visits')).toEqual(VISITS);
+      expect(columnsOf(found, 'data-stock')).toEqual(['| `Shelf`', '| `Units`']);
+      expect(columnsOf(found, 'data-visits-2')).toEqual(['| `Location`']);
+    });
+
+    it('is never dropped, never listed twice without a note and never listed where the caption does not fit, however two data sources are captioned', () => {
+      // Every way to caption the two data sources: the caption the file gives each, the caption its sheet shows it under, whether
+      // the second one and Stock have a column Extra too, and which sheet comes first. The calculation and the column are the
+      // first one's, so the caption of the calculation is the one the file gives the first.
+      const problems: string[] = [];
+      let briefs = 0;
+      const slug = (caption: string): string => `data-${caption.toLowerCase()}`;
+      for (const firstFiled of ['Visits', 'Archive'])
+        for (const secondFiled of ['Visits', 'Archive', 'Depot'])
+          for (const firstShown of ['Visits', 'Archive', 'Footfall'])
+            for (const secondShown of ['Visits', 'Archive', 'Footfall', 'Depot'])
+              for (const secondHas of [false, true])
+                for (const stockHas of [false, true])
+                  for (const secondFirst of [false, true]) {
+                    let text = busyReadsExtra(readsBoth);
+                    if (secondHas) text = otherHasExtra(text);
+                    if (stockHas) text = stockHasExtra(text);
+                    if (firstFiled !== 'Visits') text = filedAs(text, 'federated.north', firstFiled);
+                    if (secondFiled !== 'Visits') text = filedAs(text, 'federated.other', secondFiled);
+                    if (firstShown !== 'Visits') text = shownAs(text, 'federated.north', firstShown);
+                    if (secondShown !== 'Visits') text = shownAs(text, 'federated.other', secondShown);
+                    if (secondFirst) text = oldVisitsFirst(text);
+                    const brief = briefOf(text);
+                    briefs++;
+                    const twins = firstShown === secondShown;
+                    const firstId = slug(firstShown) + (twins && secondFirst ? '-2' : '');
+                    const secondId = slug(secondShown) + (twins && !secondFirst ? '-2' : '');
+                    const listed = (id: string): boolean => columnsOf(brief, id).includes('| `Extra`');
+                    const noted = (id: string): boolean => dataBlock(brief, id).some((l) => l.includes(TWIN));
+                    const got = { first: listed(firstId), second: listed(secondId), stock: listed('data-stock'), firstNote: noted(firstId), secondNote: noted(secondId) };
+                    const fitsShown = secondShown === firstFiled;
+                    const fitsFiled = secondFiled === firstFiled;
+                    const where = `file ${firstFiled}/${secondFiled}, shown ${firstShown}/${secondShown}, second has it ${secondHas}, Stock has it ${stockHas}, second first ${secondFirst}`;
+                    // What must hold whatever the rule is.
+                    if (dataIds(brief).join() !== (secondFirst ? [secondId, 'data-stock', firstId] : [firstId, 'data-stock', secondId]).join()) problems.push(`${where}: data sources ${dataIds(brief).join()}`);
+                    if (!got.first && !got.second && !got.stock) problems.push(`${where}: the column is listed nowhere`);
+                    if (got.first && got.second && !(got.firstNote && got.secondNote)) problems.push(`${where}: listed under both, and not both say that they share a caption`);
+                    if (got.stock) problems.push(`${where}: listed under Stock`);
+                    if (got.second && !secondHas) problems.push(`${where}: listed under a data source that has no such column`);
+                    if (got.second && !fitsShown && !fitsFiled) problems.push(`${where}: listed under a data source the caption does not fit`);
+                    // What the rule says: the data sources shown under the caption first. Then the first one the file gives the
+                    // caption that has the column, with the other one when both are shown under one caption.
+                    const firstShownUnder = firstShown === firstFiled;
+                    const rule = firstShownUnder
+                      ? { first: true, second: fitsShown && secondHas }
+                      : fitsShown && secondHas
+                        ? { first: false, second: true }
+                        : fitsFiled && secondHas
+                          ? { first: !secondFirst || twins, second: secondFirst || twins }
+                          : { first: true, second: false };
+                    const want = { ...rule, stock: false, firstNote: twins, secondNote: twins };
+                    if (JSON.stringify(got) !== JSON.stringify(want)) problems.push(`${where}: got ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+                  }
+      expect(briefs).toBe(576);
+      expect(problems).toEqual([]);
+    }, 60_000);
   });
 
   it('lists the filters of the data source a sheet names, and of no other of its caption, when the data model has none of that name', () => {

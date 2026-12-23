@@ -352,11 +352,14 @@ Fixed before release (found by testing the five new tools on 283 public workbook
   columns and the stored filters of each, and a chart on one of them says which it reads. None
   of the 283 test workbooks has two data sources of one caption, so this is tested on
   hand-written files only. Known limit: custom SQL and calculations are matched to a data
-  source by its caption. Where two data sources of a dashboard are shown under one caption, a
+  source by its caption. Where a dashboard shows two such data sources under one caption, a
   query is printed under each, a column that a calculation reads is listed under each that has
-  it, and the brief says so. Where the file gives two data sources one caption and a worksheet
-  shows one of them under another, the brief has no such note: a query is printed under both,
-  and a column that only a calculation reads is listed under the one shown under the caption.
+  it, and the brief says so. Where the worksheets show them under two captions, the brief has
+  no such note: a query is printed under both, and a column that a calculation reads is listed
+  under one of them only. That is the one shown under the caption or, where no data source
+  shown under the caption has a field of that name, the first one the file gives the caption
+  that has it. Where the caption of a calculation fits no data source of the dashboard, a
+  column it reads is listed under every data source that has a column of that name.
 - The brief spells out the members a filter keeps or excludes, up to 60 of them and 2,400
   characters, and names `list_filters` for the rest. It named the first five and gave the number
   of the others, so a selection of ten could not be rebuilt from the brief. Members that the

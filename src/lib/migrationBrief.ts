@@ -2379,18 +2379,29 @@ function columnsRead(plan: Plan, input: BriefInput): Map<string, ColumnUse[]> {
     const owner = o.sheet ? plan.specs.get(o.sheet) : undefined;
     addName(o.field ?? o.label, owner ? sheetEntries(owner) : lookups);
   }
-  // A calculation is known by the caption of its data source, so it is taken to belong to the data source
-  // the dashboard shows under that caption. Where the dashboard shows two under it, the calculation can
-  // belong to either: a column it reads is listed under each of them that has it, and each of them says so
-  // (`sectionData`). Where it shows none under it, the caption is looked up as that of a field is, and
-  // where that finds no data source either, the column is looked up in every data source of the dashboard.
+  // A calculation is known by the caption of its data source and by no internal name, so it is taken to
+  // belong to the data source the dashboard shows under that caption. Where the dashboard shows two under
+  // it, the calculation can belong to either: a column it reads is listed under each of them that has it,
+  // and each of them says so (`sectionData`). A worksheet can show a data source under another caption than
+  // the file gives it, so a name that none of them knows, as a column, a calculation or a parameter, is
+  // looked up in the first data source that the data model gives the caption and that knows the name, and
+  // in every other one the data model gives the caption that the dashboard shows under one caption with
+  // it: they say that they share a caption as well. Where the caption fits no data source of the
+  // dashboard in either way, the name is looked up in every one of them.
+  const knows = (l: (typeof lookups)[number], name: string): boolean => l.notPlain.has(name) || l.byCaption.has(name) || l.byName.has(name);
   for (const c of plan.calcs) {
-    let from = lookups.filter((l) => l.entry.caption === c.field.datasource);
-    if (from.length === 0) {
-      const one = entryFor(c.field.datasource);
-      from = one ? [one] : lookups;
+    const caption = c.field.datasource;
+    const shown = lookups.filter((l) => l.entry.caption === caption);
+    const filed = lookups.filter((l) => l.entry.model?.label === caption);
+    for (const ing of c.field.ingredients) {
+      if (shown.some((l) => knows(l, ing))) {
+        addName(ing, shown);
+        continue;
+      }
+      const other = filed.find((l) => knows(l, ing));
+      if (other) addName(ing, filed.filter((l) => l.entry.caption === other.entry.caption));
+      else if (shown.length === 0 && filed.length === 0) addName(ing, lookups);
     }
-    for (const ing of c.field.ingredients) addName(ing, from);
   }
   const result = new Map<string, ColumnUse[]>();
   for (const [id, per] of out) result.set(id, [...per.values()]);
