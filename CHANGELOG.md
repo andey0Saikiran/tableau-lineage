@@ -63,11 +63,24 @@ Changed and fixed in the tools that already existed:
   name are judged together, so when one of them is in use the other is not listed. 2 unused
   columns in 1 of the test workbooks are not listed for this reason, and 1.0.1 listed them.
 - The other findings of the audit, compared with 1.0.1 on the same 280 workbooks:
-  - "Many filters on one worksheet" is reported in 23 workbooks, and in 12 with 1.0.1. The 23 are
-    the workbooks in which six or more filters apply to one worksheet, counted from the files.
-    1.0.1 did not read a filter set to "All Using This Data Source", and it counted hidden data.
-  - "No context filters" is reported in 72 workbooks, and in 52 with 1.0.1: newly in 21, no longer
-    in 1. It counts the filtered fields of the workbook. The two causes are the same.
+  - "Many filters on one worksheet" is reported in 23 workbooks, and in 12 with 1.0.1. A filter
+    set to "All Using This Data Source" counts on every sheet it applies to. 1.0.1 did not read
+    such a filter, and each of the 11 new workbooks reaches six filters on a sheet only with
+    them. Hidden data is not counted as a filter, and neither is a filter that a data source
+    stores.
+  - "No context filters" is reported in 69 workbooks, and in 52 with 1.0.1: newly in 19, no
+    longer in 2. The finding needs five different filters and no context filter among them. A
+    field counts once, on however many sheets it is filtered and whatever members each sheet
+    selects. The same field filtered by another date part, as another aggregation or with
+    another Top N rule or condition counts again. 1.0.1 counted a field once per data source and
+    filter type, and 4 of the 19 new workbooks reach five this way. The other 15 reach five
+    only with filters set to "All Using This Data Source", which 1.0.1 did not read. Not
+    counted: hidden data (one workbook had five with it and is no longer reported), and a filter
+    that a data source or its extract stores, because Tableau applies those before context
+    filters. The finding also needs a worksheet that carries two filters, because a context
+    filter is applied before the other filters of its sheet. One workbook has five filters and
+    no sheet with more than one of them, and is no longer reported. The number in the sentence
+    is the same in 34 of the 50 workbooks that both versions report.
   - "Custom SQL data source" is reported 24 times, and 27 times with 1.0.1, because a query that
     the file stores twice is one finding (see `list_sql_queries` below).
   - Duplicate calculations: 16 findings in 16 workbooks are gone, and none is new. Each of the 16
@@ -119,6 +132,13 @@ Changed and fixed in the tools that already existed:
   selections in 4 workbooks. 1.0.1 has both errors, and shows the members a story point selects
   among those of the sheet's own filter. The findings of the audit on the test workbooks are the
   same with and without the copies.
+- A filter that a data source stores is named by that data source. Tableau keeps a data source
+  filter on the data source and an extract filter inside its extract, not on a worksheet.
+  `list_filters` gave the name of the workbook file as the data source of such a filter. It now
+  gives the caption of the data source, and in `storedOn` the internal name of the data source
+  and whether the filter stands inside its extract. The entry lists `(data source filter)` as its
+  worksheet, as before. 13 entries in 6 of the 283 test workbooks: 11 data source filters in 5
+  workbooks and 2 extract filters in 1. 1.0.1 has the error.
 - A file that holds one of the control characters U+0001, U+0002 or U+0003 is refused with a
   message, whether it is written as a character or as a character reference such as `&#2;`. XML
   allows none of them, but the parser the MCP server uses reads such a file. The reader uses
@@ -307,6 +327,24 @@ Fixed before release (found by testing the five new tools on 283 public workbook
   caption is printed as `(no caption)` in the brief.
 - A calculation behind a filter carries the internal name of its data source in
   `datasourceInternalName` (`list_filters`, `get_worksheet_spec`).
+- `get_worksheet_spec` says in a note when a data source of the sheet stores filters of its own:
+  how many data source filters and extract filters, and on which fields. They limit the data of
+  the sheet and are not among the filters of the sheet. 35 worksheets in 6 of the test workbooks
+  carry the note.
+- The brief lists the filters a data source stores under that data source and says where to
+  apply them: a data source filter in every query that reads the data source, an extract filter
+  as well when the app reads the table and not the extract. The checklist line of the data
+  source names them, the filtered column is in the column table, a calculation behind such a
+  filter is in the list of calculations, and each chart of the data source carries a note. 4 of
+  the test workbooks have a dashboard on such a data source. Known limit: the brief finds the
+  data source of a chart by its caption. When two data sources of a workbook carry the same
+  caption, the Data section describes the first of them.
+- The brief spells out the members a filter keeps or excludes, up to 60 of them and 2,400
+  characters, and names `list_filters` for the rest. It named the first five and gave the number
+  of the others, so a selection of ten could not be rebuilt from the brief. Members that the
+  file stores beside a Top N rule, a condition or a range are listed too, as stored. How such a
+  rule and the listed members combine is not read, so the brief gives both and does not say. 184
+  filter lines in 32 of the test workbooks.
 - The MCP Registry description is within the registry's 100 character limit, with a test for it.
   The test runner is vitest 4.1.12, which clears its advisory.
 

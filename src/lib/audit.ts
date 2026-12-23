@@ -462,6 +462,8 @@ function runLint(input: AuditInput): LintFinding[] {
     for (const f of filters.filters) {
       // Hidden data is applied to what the view shows, not to the query, so it is not counted as a filter.
       if (f.hide) continue;
+      // A filter the data source stores is on no worksheet, and moving a filter there is what this rule advises.
+      if (f.storedOn) continue;
       for (const ws of f.worksheets) perSheet.set(ws, (perSheet.get(ws) ?? 0) + 1);
     }
     // Reported once for the whole workbook, not once per sheet: the same
@@ -490,12 +492,19 @@ function runLint(input: AuditInput): LintFinding[] {
     const byField = new Map<string, boolean>();
     for (const f of filters.filters) {
       if (f.hide) continue;
+      // Extract filters and data source filters come before context filters in the order Tableau applies
+      // filters, so they already limit what the other filters scan. They are not counted here.
+      if (f.storedOn) continue;
       const k = filterFieldKey(f);
       byField.set(k, byField.get(k) === true || f.is_context);
     }
     const filterCount = byField.size;
     const contextCount = [...byField.values()].filter(Boolean).length;
-    if (filterCount >= 5 && contextCount === 0) {
+    // A context filter is applied before the other filters of its sheet. Where every sheet carries one
+    // filter there is nothing for it to speed up, so the finding needs a sheet that carries two.
+    let mostOnOneSheet = 0;
+    for (const c of perSheet.values()) if (c > mostOnOneSheet) mostOnOneSheet = c;
+    if (filterCount >= 5 && contextCount === 0 && mostOnOneSheet >= 2) {
       add({
         rule: 'no-context-filter',
         severity: 'low',

@@ -1,0 +1,153 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<!-- Hand-written fixture: filters that a data source stores itself, and no worksheet carries.
+     Visits (federated.north) stores three data source filters: on Kind, on Count, and on the
+     calculation Busy, which no worksheet uses.
+     Stock (federated.south) stores one extract filter, on Shelf, inside its extract.
+     A third data source (federated.other) carries the caption Visits too, calls its column [site]
+     Location, and stores a data source filter of its own on it. No worksheet reads it.
+     The sheet Visits By Site also stores a filter of its own on Site. -->
+<workbook source-build='2024.1.0 (20241.24.0101.0000)' source-platform='mac' version='18.1' xmlns:user='http://www.tableausoftware.com/xml/user'>
+  <datasources>
+    <datasource caption='Visits' inline='true' name='federated.north'>
+      <connection class='federated'>
+        <named-connections>
+          <named-connection caption='visit files' name='textscan.n1'><connection class='textscan' /></named-connection>
+        </named-connections>
+        <relation connection='textscan.n1' name='visits.csv' table='[visits#csv]' type='table'>
+          <columns>
+            <column datatype='string' name='site' ordinal='0' />
+            <column datatype='string' name='kind' ordinal='1' />
+            <column datatype='integer' name='count' ordinal='2' />
+          </columns>
+        </relation>
+      </connection>
+      <column caption='Site' datatype='string' name='[site]' role='dimension' type='nominal' />
+      <column caption='Kind' datatype='string' name='[kind]' role='dimension' type='nominal' />
+      <column caption='Count' datatype='integer' name='[count]' role='measure' type='quantitative' />
+      <column caption='Busy' datatype='boolean' name='[Calculation_9]' role='dimension' type='nominal'>
+        <calculation class='tableau' formula='[count] &gt; 10' />
+      </column>
+      <filter class='categorical' column='[kind]'>
+        <groupfilter function='union' user:ui-domain='database' user:ui-enumeration='inclusive' user:ui-marker='enumerate'>
+          <groupfilter function='member' level='[kind]' member='&quot;walk-in&quot;' />
+          <groupfilter function='member' level='[kind]' member='&quot;booked&quot;' />
+        </groupfilter>
+      </filter>
+      <filter class='quantitative' column='[count]' included-values='in-range'>
+        <min>1</min>
+        <max>500</max>
+      </filter>
+      <filter class='categorical' column='[Calculation_9]'>
+        <groupfilter function='member' level='[Calculation_9]' member='true' user:ui-domain='database' user:ui-enumeration='inclusive' user:ui-marker='enumerate' />
+      </filter>
+    </datasource>
+    <datasource caption='Stock' inline='true' name='federated.south'>
+      <connection class='federated'>
+        <named-connections>
+          <named-connection caption='stock files' name='textscan.s1'><connection class='textscan' /></named-connection>
+        </named-connections>
+        <relation connection='textscan.s1' name='stock.csv' table='[stock#csv]' type='table'>
+          <columns>
+            <column datatype='string' name='shelf' ordinal='0' />
+            <column datatype='integer' name='units' ordinal='1' />
+          </columns>
+        </relation>
+      </connection>
+      <column caption='Shelf' datatype='string' name='[shelf]' role='dimension' type='nominal' />
+      <column caption='Units' datatype='integer' name='[units]' role='measure' type='quantitative' />
+      <column-instance column='[shelf]' derivation='None' name='[none:shelf:nk]' pivot='key' type='nominal' />
+      <extract count='-1' enabled='true' units='records'>
+        <connection class='hyper' />
+        <filter class='categorical' column='[none:shelf:nk]'>
+          <groupfilter function='member' level='[none:shelf:nk]' member='&quot;top&quot;' user:ui-domain='database' user:ui-enumeration='inclusive' user:ui-marker='enumerate' />
+        </filter>
+      </extract>
+    </datasource>
+    <datasource caption='Visits' inline='true' name='federated.other'>
+      <connection class='federated'>
+        <named-connections>
+          <named-connection caption='old visit files' name='textscan.o1'><connection class='textscan' /></named-connection>
+        </named-connections>
+        <relation connection='textscan.o1' name='old_visits.csv' table='[old_visits#csv]' type='table'>
+          <columns>
+            <column datatype='string' name='site' ordinal='0' />
+          </columns>
+        </relation>
+      </connection>
+      <column caption='Location' datatype='string' name='[site]' role='dimension' type='nominal' />
+      <filter class='categorical' column='[site]'>
+        <groupfilter function='member' level='[site]' member='&quot;harbour&quot;' user:ui-domain='database' user:ui-enumeration='inclusive' user:ui-marker='enumerate' />
+      </filter>
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='Visits By Site'>
+      <table>
+        <view>
+          <datasources>
+            <datasource caption='Visits' name='federated.north' />
+          </datasources>
+          <datasource-dependencies datasource='federated.north'>
+            <column caption='Site' datatype='string' name='[site]' role='dimension' type='nominal' />
+            <column caption='Count' datatype='integer' name='[count]' role='measure' type='quantitative' />
+            <column-instance column='[site]' derivation='None' name='[none:site:nk]' pivot='key' type='nominal' />
+            <column-instance column='[count]' derivation='Sum' name='[sum:count:qk]' pivot='key' type='quantitative' />
+          </datasource-dependencies>
+          <filter class='categorical' column='[federated.north].[none:site:nk]'>
+            <groupfilter function='member' level='[none:site:nk]' member='&quot;station&quot;' user:ui-domain='relevant' user:ui-enumeration='inclusive' user:ui-marker='enumerate' />
+          </filter>
+          <slices>
+            <column>[federated.north].[none:site:nk]</column>
+          </slices>
+          <aggregation value='true' />
+        </view>
+        <panes>
+          <pane>
+            <mark class='Bar' />
+          </pane>
+        </panes>
+        <rows>[federated.north].[none:site:nk]</rows>
+        <cols>[federated.north].[sum:count:qk]</cols>
+      </table>
+    </worksheet>
+    <worksheet name='Stock By Shelf'>
+      <table>
+        <view>
+          <datasources>
+            <datasource caption='Stock' name='federated.south' />
+          </datasources>
+          <datasource-dependencies datasource='federated.south'>
+            <column caption='Shelf' datatype='string' name='[shelf]' role='dimension' type='nominal' />
+            <column caption='Units' datatype='integer' name='[units]' role='measure' type='quantitative' />
+            <column-instance column='[shelf]' derivation='None' name='[none:shelf:nk]' pivot='key' type='nominal' />
+            <column-instance column='[units]' derivation='Sum' name='[sum:units:qk]' pivot='key' type='quantitative' />
+          </datasource-dependencies>
+          <aggregation value='true' />
+        </view>
+        <panes>
+          <pane>
+            <mark class='Bar' />
+          </pane>
+        </panes>
+        <rows>[federated.south].[none:shelf:nk]</rows>
+        <cols>[federated.south].[sum:units:qk]</cols>
+      </table>
+    </worksheet>
+  </worksheets>
+  <dashboards>
+    <dashboard name='Board'>
+      <size sizing-mode='automatic' />
+      <zones>
+        <zone h='100000' id='1' type-v2='layout-basic' w='100000' x='0' y='0'>
+          <zone h='100000' id='2' name='Visits By Site' w='50000' x='0' y='0' />
+          <zone h='100000' id='3' name='Stock By Shelf' w='50000' x='50000' y='0' />
+        </zone>
+      </zones>
+    </dashboard>
+  </dashboards>
+  <windows>
+    <window class='worksheet' name='Visits By Site' />
+    <window class='worksheet' name='Stock By Shelf' />
+    <window class='dashboard' name='Board' />
+  </windows>
+</workbook>

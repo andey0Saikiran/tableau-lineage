@@ -702,7 +702,11 @@ export interface FilterRelativeDate {
 export interface FilterDetail {
   /** Derivation of the filtered field as stored on its column instance (Year, Month-Trunc, None, ...). */
   derivation?: string | null;
-  /** "datasource" when the filter is stored once for every sheet that uses the data source, else "worksheet". */
+  /**
+   * "datasource" when a worksheet filter is stored once for every sheet that uses the data source ("All
+   * Using This Data Source"), "worksheet" when a sheet stores it. Not set for a filter that the data source
+   * or its extract stores (`storedOn` in the workbook list).
+   */
   scope?: 'worksheet' | 'datasource';
   /** Caption of the data source, when scope is "datasource". */
   scopeDatasource?: string;

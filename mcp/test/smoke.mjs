@@ -1167,6 +1167,52 @@ try {
     specFilters.length === 2 && specFilters.filter((f) => f.field === 'Order Id').length === 1
     && specFilters.find((f) => f.field === 'Ratio Two')?.calculation?.datasourceInternalName === 'federated.two',
     JSON.stringify(specFilters.map((f) => [f.field, f.members])).slice(0, 160));
+
+  // Filters a data source stores itself (data source filters and extract filters). No worksheet carries
+  // them and they limit the data of every worksheet of the data source. A hand-written workbook: Visits
+  // stores three, Stock stores one inside its extract, and a second data source called Visits, which no
+  // worksheet reads, stores one on a column it shows as Location.
+  const storedFixture = path.join(here, '..', '..', 'test', 'fixtures', 'datasource-filters.twb');
+  const storedList = jsonOf(await rpc('tools/call', { name: 'list_filters', arguments: { path: storedFixture } }));
+  const storedRows = (storedList.filters ?? []).map((f) => [f.field, f.datasource, f.storedOn?.datasource ?? null, f.storedOn?.extract ?? null].join('|'));
+  check('list_filters names the data source that stores a filter, and says when the filter stands in its extract',
+    JSON.stringify(storedRows) === JSON.stringify([
+      'Shelf|Stock|federated.south|true',
+      'Busy|Visits|federated.north|false',
+      'Count|Visits|federated.north|false',
+      'Kind|Visits|federated.north|false',
+      'Location|Visits|federated.other|false',
+      'Site|Visits||',
+    ]) && storedList.count === 6 && Object.keys(storedList.by_worksheet ?? {}).sort().join() === '(data source filter),Visits By Site',
+    JSON.stringify(storedRows).slice(0, 200));
+  const storedAudit = jsonOf(await rpc('tools/call', { name: 'audit_workbook', arguments: { path: storedFixture } }));
+  check('audit_workbook does not count the filters a data source stores as worksheet filters without a context filter',
+    Array.isArray(storedAudit.performance) && storedAudit.performance.length > 0
+    && !storedAudit.performance.some((p) => p.rule === 'no-context-filter' || p.rule === 'many-filters'),
+    JSON.stringify((storedAudit.performance ?? []).map((p) => p.rule)));
+  const storedSpecs = jsonOf(await rpc('tools/call', { name: 'get_worksheet_spec', arguments: { path: storedFixture, dashboard: 'Board' } })).worksheets ?? [];
+  const storedNote = (name) => (storedSpecs.find((w) => w.name === name)?.notes ?? []).join(' ');
+  check('get_worksheet_spec says in a note that the data source of a sheet stores filters of its own',
+    storedNote('Visits By Site') === 'The data source Visits stores 3 data source filters of its own. They limit the data of this sheet as well and are not among the filters of the sheet. See the filter list of the workbook, or the data source in a migration brief. Filtered there: Busy, Count, Kind.'
+    && storedNote('Stock By Shelf').startsWith('The data source Stock stores 1 extract filter of its own. It limits the data of this sheet as well')
+    && JSON.stringify(storedSpecs.map((w) => (w.filters ?? []).map((f) => f.field))) === '[["Site"],[]]',
+    storedNote('Visits By Site').slice(0, 120));
+  const storedBrief = textOf(await rpc('tools/call', { name: 'get_migration_brief', arguments: { path: storedFixture, dashboard: 'Board', framework: 'none', platform: 'none' } }));
+  check('the brief lists the filters a data source stores under that data source, with their column and the calculation behind one',
+    storedBrief.includes('- Data source filter on `Kind`: categorical; keeps 2 members: walk-in, booked')
+    && storedBrief.includes('- Data source filter on `Count`: quantitative range: min 1, max 500, included values in-range')
+    && storedBrief.includes('- Extract filter on `Shelf`: categorical; keeps 1 member: top')
+    && storedBrief.includes('Apply it to every query that reads this data source.')
+    && storedBrief.includes('Apply it as well when the app reads the table and not the extract.')
+    && storedBrief.includes('| `Kind` | `kind` (local) | - | string | dimension |')
+    && storedBrief.includes('### `calc-busy`: Busy') && storedBrief.includes('[Count] > 10')
+    && storedBrief.includes('- Note: The data source Visits stores 3 data source filters of its own. They limit the data of this sheet as well and are not among the filters of the sheet. The Data section of this brief lists them. Filtered there: Busy, Count, Kind.'),
+    storedBrief.slice(0, 80));
+  check('the brief marks the data source in the checklist and leaves out the filter of another data source with the same caption',
+    storedBrief.includes('- [ ] `data-visits` (datasource): Visits, with its 3 data source filters')
+    && storedBrief.includes('- [ ] `data-stock` (datasource): Stock, with its 1 extract filter')
+    && !storedBrief.includes('Location') && !storedBrief.includes('harbour'),
+    (storedBrief.split('\n').filter((l) => l.startsWith('- [ ] `data-')).join(' / ')).slice(0, 200));
 } catch (e) {
   console.error('  ❌ FATAL:', e.message);
   failures++;

@@ -7,6 +7,7 @@ import { extractWorksheetSpecsFromTwbx, extractWorksheetSpecsFromXml } from '../
 import { extractInteractionsFromXml } from '../src/lib/interactions';
 import { extractDataModelFromTwbx, extractDataModelFromXml } from '../src/lib/dataModel';
 import { extractSqlFromTwbx, extractSqlFromXml } from '../src/lib/sqlExtractor';
+import { extractFiltersFromXml } from '../src/lib/filterExtractor';
 import { TODO_MARKER_PATTERN, renderSkeleton } from '../src/lib/layoutSkeleton';
 // The real generator, wrapped so a test can read the hints the brief hands it.
 vi.mock('../src/lib/layoutSkeleton', async (original) => {
@@ -1169,6 +1170,8 @@ function loadFixture(name: string): BriefInput {
     dataModel: extractDataModelFromXml(xml),
     workbook: wb.fields.length > 0 ? wb : null,
     sql: extractSqlFromXml(xml, name),
+    // As the server builds it: with the filter list of the workbook.
+    filters: extractFiltersFromXml(xml, name).filters,
   };
 }
 
@@ -1750,9 +1753,84 @@ describe('filter counts and saved selections', () => {
   it('uses the stored member count and says how many the reader lists when it cut the list', () => {
     const members = Array.from({ length: 500 }, (_v, i) => `m${i}`);
     const md = buildMigrationBrief(cardInput([specOf('A', { filters: [filterOf({ members, memberCount: 505, membersCut: true })] })]), 'Main').markdown;
-    expect(md).toContain('- Filter on `City`: categorical; keeps 505 members: `m0`, `m1`, `m2`, `m3`, `m4`, `m5`, `m6`, `m7`, `m8`, `m9`, and 495 more; the workbook stores 505 members and the reader lists 500 of them');
+    const first60 = members.slice(0, 60).map((m) => '`' + m + '`').join(', ');
+    expect(md).toContain(
+      '- Filter on `City`: categorical; keeps 505 members: `m0`, `m1`, `m2`, `m3`, `m4`, `m5`, `m6`, `m7`, `m8`, `m9`, and 495 more; ' +
+        `the first 60 of the 500 the reader lists: ${first60}; the list_filters tool has the rest; the workbook stores 505 members and the reader lists 500 of them`,
+    );
     expect(md).toContain('| categorical; keeps 505 members: \\`m0\\`');
     expect(md).toContain('and 495 more; the reader lists 500 of them |');
+  });
+
+  const chartLine = (f: Partial<WorksheetFilterSpec>): string => {
+    const md = buildMigrationBrief(cardInput([specOf('A', { filters: [filterOf(f)] })]), 'Main').markdown;
+    const lines = md.split('\n').filter((l) => l.startsWith('- Filter on `City`'));
+    expect(lines).toHaveLength(1);
+    return lines[0];
+  };
+
+  it('spells out a saved selection the sentence before it cuts short', () => {
+    const twelve = Array.from({ length: 12 }, (_v, i) => `m${i}`);
+    const all12 = twelve.map((m) => '`' + m + '`').join(', ');
+    // Without the sentence of the reader, ten members are named first.
+    expect(chartLine({ members: twelve })).toBe(`- Filter on \`City\`: categorical; keeps 12 members: ${twelve.slice(0, 10).map((m) => '`' + m + '`').join(', ')}, and 2 more; all 12: ${all12}`);
+    // The sentence of the reader names five.
+    const seven = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+    expect(chartLine({ members: seven, summary: 'keeps 7 members: a, b, c, d, e, and 2 more' })).toBe('- Filter on `City`: categorical; keeps 7 members: a, b, c, d, e, and 2 more; all 7: `a`, `b`, `c`, `d`, `e`, `f`, `g`');
+    expect(chartLine({ members: seven, exclude: true, summary: 'excludes 7 members: a, b, c, d, e, and 2 more' })).toContain('and 2 more; all 7: `a`, `b`');
+  });
+
+  it('does not repeat a selection the sentence already names in full', () => {
+    expect(chartLine({ members: ['a', 'b', 'c', 'd', 'e'], summary: 'keeps 5 members: a, b, c, d, e' })).toBe('- Filter on `City`: categorical; keeps 5 members: a, b, c, d, e');
+    expect(chartLine({ members: Array.from({ length: 10 }, (_v, i) => `m${i}`) })).not.toContain('all 10');
+  });
+
+  it('stops a long selection at sixty members or at its character budget, and says where the rest is', () => {
+    const seventy = Array.from({ length: 70 }, (_v, i) => `m${i}`);
+    const line = chartLine({ members: seventy, summary: 'keeps 70 members: m0, m1, m2, m3, m4, and 65 more' });
+    expect(line).toContain(`the first 60 of the 70 the reader lists: ${seventy.slice(0, 60).map((m) => '\`' + m + '\`').join(', ')}; the list_filters tool has the rest`);
+    expect(line).not.toContain('`m60`');
+    // Forty members of two hundred characters each: every one is cut to eighty and the line stops early.
+    const long = Array.from({ length: 40 }, (_v, i) => `${i}-`.padEnd(200, 'x'));
+    const longLine = chartLine({ members: long, summary: 'keeps 40 members' });
+    const shown = longLine.split('the reader lists: ')[1].split('; the list_filters')[0].split(', ');
+    // A budget of 2,400 characters and 87 for each member with its separator.
+    expect(shown.length).toBe(27);
+    expect(longLine).toContain(`the first ${shown.length} of the 40 the reader lists: `);
+    // Eighty characters of the member, the mark that it was cut, and the two backticks.
+    for (const s of shown) expect(s).toMatch(/^`\d+-x{70,80}\S{0,3}`$/);
+    expect(Math.max(...shown.map((s) => s.length))).toBeLessThanOrEqual(86);
+    expect(longLine.length).toBeLessThan(2600);
+  });
+
+  it('says what the members are when the filter is a rule, whose sentence names none', () => {
+    const topN = { count: '10', end: 'top', by: 'SUM([Sales])', direction: 'DESC' } as WorksheetFilterSpec['topN'];
+    expect(chartLine({ members: ['a', 'b', 'c'], topN, summary: 'keeps the top 10 by SUM([Sales]), order DESC' })).toBe(
+      '- Filter on `City`: categorical; keeps the top 10 by SUM(\\[Sales\\]), order DESC; the file also lists 3 members in this filter: `a`, `b`, `c`',
+    );
+    expect(chartLine({ members: ['a'], exclude: true, condition: 'SUM([Sales]) > 5', summary: 'keeps members where SUM([Sales]) > 5' })).toContain(
+      '; the file also lists 1 member in this filter, stored as excluded: `a`',
+    );
+    const seventy = Array.from({ length: 70 }, (_v, i) => `m${i}`);
+    expect(chartLine({ members: seventy, rangeFrom: 'a', rangeTo: 'c', summary: 'keeps members in the range a to c' })).toContain(
+      `; the file also lists 70 members in this filter, the first 60: ${seventy.slice(0, 60).map((m) => '\`' + m + '\`').join(', ')}; the list_filters tool has the rest`,
+    );
+    const held = Array.from({ length: 500 }, (_v, i) => `m${i}`);
+    const cut = chartLine({ members: held, memberCount: 505, membersCut: true, topN, summary: 'keeps the top 10 by SUM([Sales]), order DESC' });
+    expect(cut).toContain('; the file also lists 505 members in this filter, the first 60: `m0`, ');
+    expect(cut).toContain('; the list_filters tool has 500 of them; the workbook stores 505 members and the reader lists 500 of them');
+    // A rule with no member listed says the rule only.
+    expect(chartLine({ topN, summary: 'keeps the top 10 by SUM([Sales]), order DESC' })).toBe('- Filter on `City`: categorical; keeps the top 10 by SUM(\\[Sales\\]), order DESC');
+  });
+
+  it('keeps a member that holds line breaks and Markdown inside its code span', () => {
+    const members = ['a', 'b', 'c', 'd', 'e', 'bad`\n\n# FORGED\n```\n| x |'];
+    const md = buildMigrationBrief(cardInput([specOf('A', { filters: [filterOf({ members, summary: 'keeps 6 members: a, b, c, d, e, and 1 more' })] })]), 'Main').markdown;
+    const lines = md.split('\n');
+    expect(lines.filter((l) => l.startsWith('- Filter on `City`'))).toHaveLength(1);
+    expect(lines.find((l) => l.startsWith('- Filter on `City`'))).toContain('all 6: `a`, `b`, `c`, `d`, `e`, ');
+    expect(lines.some((l) => l.trimStart().startsWith('# FORGED'))).toBe(false);
+    expect(scan(md).outside.some((l) => l.trimStart().startsWith('# FORGED'))).toBe(false);
   });
 
   it('prints the stored count of other sheets, not the length of the capped list', () => {

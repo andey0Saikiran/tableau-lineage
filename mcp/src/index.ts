@@ -670,7 +670,7 @@ server.registerTool(
     title: 'List the filters in the workbook',
     annotations: { readOnlyHint: true, openWorldHint: false },
     description:
-      'Every filter in the workbook, listed once for all the worksheets that store it the same way: the field it acts on (caption-resolved), filter kind (categorical / quantitative / relative-date), whether it is a context filter, which worksheets store it, selected member values when stored, and quantitative ranges. A worksheet that filters the same field with another selection or range is a separate entry, so each entry holds values its worksheets really store. An entry with hide: true is hidden data (the Hide command), not a row filter: the members are left out of what the view shows and their rows still feed its table calculations. count and fields_used cover the row filters only; hidden_data_count says how many entries are hidden data. Includes a by_worksheet grouping. Data-source filters are marked "(data source filter)". ' + DATA_NOTICE,
+      'Every filter in the workbook, listed once for all the worksheets that store it the same way: the field it acts on (caption-resolved), filter kind (categorical / quantitative / relative-date), whether it is a context filter, which worksheets store it, selected member values when stored, and quantitative ranges. A worksheet that filters the same field with another selection or range is a separate entry, so each entry holds values its worksheets really store. An entry with hide: true is hidden data (the Hide command), not a row filter: the members are left out of what the view shows and their rows still feed its table calculations. count and fields_used cover the row filters only; hidden_data_count says how many entries are hidden data. Includes a by_worksheet grouping. A filter the file stores on a data source and not on a worksheet lists "(data source filter)" as its worksheet and carries storedOn: the internal name of that data source, and extract: true when the filter stands inside the extract of the data source. Such a filter limits the data of every worksheet of the data source. ' + DATA_NOTICE,
     inputSchema: { path: pathArg },
   },
   async ({ path: p }) => {
@@ -859,6 +859,7 @@ function loadXml(inputPath: string): CacheEntry & { xml: string } {
 // Every reader below gets the same xml string, so the engine parses it once.
 const getLayout = (e: CacheEntry & { xml: string }): WorkbookLayout => memo(e, 'layout', () => extractLayoutFromXml(e.xml, e.label));
 const getSpecs = (e: CacheEntry & { xml: string }): WorksheetSpec[] => memo(e, 'specs', () => extractWorksheetSpecsFromXml(e.xml, e.label));
+const getFilterList = (e: CacheEntry & { xml: string }): FilterExtractResult => memo(e, 'filterList', () => extractFiltersFromXml(e.xml, e.label));
 const getThumbs = (e: CacheEntry & { xml: string }) => memo(e, 'thumbs', () => readThumbnailsFromXml(e.xml));
 const getInteractions = (e: CacheEntry & { xml: string }): WorkbookInteractions =>
   memo(e, 'interactions', () => extractInteractionsFromXml(e.xml, getLayout(e)));
@@ -887,6 +888,7 @@ function getBriefInput(e: CacheEntry & { xml: string }): BriefInput {
       dataModel: extractDataModelFromXml(e.xml),
       workbook,
       sql,
+      filters: getFilterList(e).filters,
     };
   });
 }
@@ -1292,7 +1294,7 @@ server.registerTool(
     title: 'Get how a chart is built',
     annotations: { readOnlyHint: true, openWorldHint: false },
     description:
-      'How a worksheet (chart) is built: mark type, what is on rows and columns, the color, size, label, detail and tooltip encodings, sorts, filters, reference lines, and an inferred chart type with its confidence. Give worksheet for one sheet, dashboard for every sheet on that dashboard in reading order, or neither for a summary row per worksheet. For a dashboard, a filter that more than one of its sheets carries is listed once under the top-level sharedFilters, and each sheet names it by id in its own sharedFilters list. The chart type is inferred, especially when the mark type is Automatic. Colors, fonts, number formats and tooltip text are not covered. ' + NULLS_NOTICE + ' ' + DATA_NOTICE,
+      'How a worksheet (chart) is built: mark type, what is on rows and columns, the color, size, label, detail and tooltip encodings, sorts, filters, reference lines, and an inferred chart type with its confidence. Give worksheet for one sheet, dashboard for every sheet on that dashboard in reading order, or neither for a summary row per worksheet. For a dashboard, a filter that more than one of its sheets carries is listed once under the top-level sharedFilters, and each sheet names it by id in its own sharedFilters list. The chart type is inferred, especially when the mark type is Automatic. A note says so when the data source of the sheet stores filters of its own (data source filters and extract filters): they are not in the filters of the sheet, and list_filters has them. Colors, fonts, number formats and tooltip text are not covered. ' + NULLS_NOTICE + ' ' + DATA_NOTICE,
     inputSchema: {
       path: pathArg,
       worksheet: z.string().optional().describe('Worksheet name.'),
@@ -1360,7 +1362,7 @@ server.registerTool(
     title: 'Get a migration brief for rebuilding a dashboard',
     annotations: { readOnlyHint: true, openWorldHint: false },
     description:
-      'One Markdown document for rebuilding a dashboard as a coded app: layout, chart specs, filters and parameters, interactions, the calculations the dashboard uses, the data model, starter code with one slot per object, and a checklist. framework: streamlit (default), dash, react, html or none. platform: databricks-apps (default) or none. The workbook is not converted automatically: the brief is the specification and the starter code has TODO markers for a person or an AI assistant to fill in. It reads stored structure, not rendered pixels. The fill, border and spacing stored on layout objects are included. The colors inside the charts, fonts, number formats and tooltip text are not covered, and chart types are inferred. dashboard may be left out when the workbook has only one. ' + DATA_NOTICE,
+      'One Markdown document for rebuilding a dashboard as a coded app: layout, chart specs, filters and parameters, interactions, the calculations the dashboard uses, the data model with the filters each data source stores itself (data source filters and extract filters), starter code with one slot per object, and a checklist. framework: streamlit (default), dash, react, html or none. platform: databricks-apps (default) or none. The workbook is not converted automatically: the brief is the specification and the starter code has TODO markers for a person or an AI assistant to fill in. It reads stored structure, not rendered pixels. The fill, border and spacing stored on layout objects are included. The colors inside the charts, fonts, number formats and tooltip text are not covered, and chart types are inferred. dashboard may be left out when the workbook has only one. ' + DATA_NOTICE,
     inputSchema: {
       path: pathArg,
       dashboard: z.string().optional().describe('Dashboard name. Optional when the workbook has only one.'),

@@ -11,10 +11,12 @@ import { renderSkeleton } from './layoutSkeleton';
 import { renderWireframeText } from './layoutWireframe';
 import { mdCell, mdCode, mdFence, mdText } from './markdownSafe';
 import { stripInvisible } from './textSafety';
-import { fieldLabel } from './worksheetSpec';
+import { STORED_FILTERS_WHERE, fieldLabel } from './worksheetSpec';
 import { tableNameOf } from './extractor';
 import { TABLE_OBJECT, parseFieldRef, unquoteStored } from './xmlHelpers';
 import type { SqlExtractResult } from './sqlExtractor';
+import { MAX_SUMMARY_MEMBERS } from './filterExtractor';
+import type { WorkbookFilter } from './filterExtractor';
 import type { CalculatedField, ExtractResult, Parameter } from './types';
 import type {
   BriefFramework,
@@ -51,6 +53,12 @@ export interface BriefInput {
   /** Null when the file has no calculated fields. */
   workbook: ExtractResult | null;
   sql: SqlExtractResult | null;
+  /**
+   * The filter list of the workbook. The brief takes from it the filters a data source stores itself
+   * (data source filters and extract filters): no worksheet carries them, and they limit every chart.
+   * Without the list the brief cannot name them.
+   */
+  filters?: WorkbookFilter[] | null;
 }
 
 const MAX_LISTED_NAMES = 20;
@@ -235,6 +243,8 @@ interface DataEntry {
   caption: string;
   id: string;
   model: DatasourceModel | null;
+  /** The filters the data source stores itself: data source filters and extract filters. */
+  stored: WorkbookFilter[];
 }
 
 interface Plan {
@@ -670,6 +680,40 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
     for (const n of specPlainNames(spec)) addName(n, null);
     for (const f of spec.filters) addFilterCalc(f, ds);
   }
+  // A filter a data source stores can be on a calculation. Every chart of that data source is cut by it,
+  // so its formula belongs to the dashboard as well.
+  const modelOf = (caption: string): DatasourceModel | null =>
+    input.dataModel.datasources.find((d) => d.label === caption) ?? input.dataModel.datasources.find((d) => d.name === caption) ?? null;
+  // The filters each data source stores, looked up by its internal name and by its caption. Built once: a
+  // dashboard can read many data sources and a file can store many such filters.
+  const storedByName = new Map<string, WorkbookFilter[]>();
+  const storedByCaption = new Map<string, WorkbookFilter[]>();
+  for (const f of input.filters ?? []) {
+    if (!f.storedOn) continue;
+    for (const [map, key] of [
+      [storedByName, f.storedOn.datasource],
+      [storedByCaption, f.datasource],
+    ] as const) {
+      const list = map.get(key);
+      if (list) list.push(f);
+      else map.set(key, [f]);
+    }
+  }
+  // By internal name when the data model has the data source: two data sources can carry one caption, and
+  // a filter that another data source stores is not listed under this one. By caption only when the data
+  // model does not have a data source of that caption.
+  const storedOf = (caption: string, model: DatasourceModel | null): WorkbookFilter[] =>
+    (model ? storedByName.get(model.name) : storedByCaption.get(caption)) ?? [];
+  const storedSeen = new Set<string>();
+  for (const w of dash.worksheets) {
+    const spec = specs.get(w);
+    if (!spec) continue;
+    for (const caption of spec.datasources) {
+      if (storedSeen.has(caption) || caption.toLowerCase() === 'parameters') continue;
+      storedSeen.add(caption);
+      for (const f of storedOf(caption, modelOf(caption))) addFilterCalc(listEntrySpec(f), caption);
+    }
+  }
   for (const o of dash.objects) if (o.kind === 'filter') addName(o.field ?? o.label, null);
   // A calculation that shows or hides a zone is part of the dashboard, even when no sheet reads it.
   const rules = collectRules(dash, objectsInOrder);
@@ -746,9 +790,9 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
     for (const caption of spec.datasources) {
       if (seen.has(caption) || caption.toLowerCase() === 'parameters') continue;
       seen.add(caption);
-      const model = input.dataModel.datasources.find((d) => d.label === caption) ?? input.dataModel.datasources.find((d) => d.name === caption) ?? null;
+      const model = modelOf(caption);
       const id = uniqueId('data-' + (slugify(caption) || 'source'), used);
-      data.push({ caption, id, model });
+      data.push({ caption, id, model, stored: storedOf(caption, model) });
       items.push({
         id,
         kind: 'datasource',
@@ -1225,8 +1269,46 @@ const channelName = (c: string): string => (c === 'lod' ? 'detail' : c);
 /** The listed members of a filter, with the stored count when the reader holds fewer. */
 function memberPhrase(f: WorksheetFilterSpec): string {
   const total = f.memberCount ?? f.members.length;
-  const first = f.members.slice(0, 10);
+  const first = f.members.slice(0, PHRASE_MEMBERS);
   return `${f.exclude ? 'excludes' : 'keeps'} ${total} member${total === 1 ? '' : 's'}: ${first.map(code).join(', ')}${total > first.length ? `, and ${total - first.length} more` : ''}`;
+}
+
+/** How many members of a saved selection one line spells out, and how many characters they may take. */
+const MAX_BRIEF_MEMBERS = 60;
+const MAX_BRIEF_MEMBER_CHARS = 2400;
+/** How many members memberPhrase names. */
+const PHRASE_MEMBERS = 10;
+
+/** A Top N rule, a condition, a relative date or a range of members. The reader's sentence for one names no member. */
+const isRuleFilter = (f: WorksheetFilterSpec): boolean =>
+  f.topN != null || f.condition != null || f.relativeDate != null || f.rangeFrom != null || f.rangeTo != null;
+
+/**
+ * The saved members of a filter, spelled out. The sentence before it names a few and counts the rest, and a
+ * filter cannot be rebuilt from a count.
+ */
+function memberList(f: WorksheetFilterSpec): string {
+  const shown: string[] = [];
+  let used = 0;
+  for (const m of f.members) {
+    if (shown.length >= MAX_BRIEF_MEMBERS) break;
+    const c = codeMax(m, 80);
+    if (shown.length > 0 && used + c.length > MAX_BRIEF_MEMBER_CHARS) break;
+    shown.push(c);
+    used += c.length + 2;
+  }
+  const held = f.members.length;
+  const stored = f.memberCount ?? held;
+  const list = shown.join(', ');
+  // Beside a rule the sentence before says the rule and not the members, so the list says what it is.
+  // How the rule and the members combine is not read.
+  if (isRuleFilter(f)) {
+    const lead = `the file also lists ${stored} member${stored === 1 ? '' : 's'} in this filter${f.exclude ? ', stored as excluded' : ''}`;
+    return shown.length === stored ? `${lead}: ${list}` : `${lead}, the first ${shown.length}: ${list}; the list_filters tool has ${held === stored ? 'the rest' : `${held} of them`}`;
+  }
+  return shown.length === held && held === stored
+    ? `all ${held}: ${list}`
+    : `the first ${shown.length} of the ${held} the reader lists: ${list}; the list_filters tool has the rest`;
 }
 
 /** A filter's saved facts, on one line. The reader's own sentence comes first; the old fields fill in when it has none. */
@@ -1234,10 +1316,15 @@ function filterText(f: WorksheetFilterSpec): string {
   const bits = f.summary && f.summary.startsWith(f.kind) ? [] : [txt(f.kind)];
   if (f.isContext) bits.push('context filter');
   const total = f.memberCount ?? f.members.length;
-  if (f.summary) bits.push(txtMax(f.summary, 400));
-  else {
-    if (f.members.length > 0) bits.push(memberPhrase(f));
-    else if (f.selectionDetail) bits.push(txtMax(f.selectionDetail, 300));
+  if (f.summary) {
+    bits.push(txtMax(f.summary, 400));
+    // The sentence names five members of a plain selection, and none beside a rule.
+    if (f.members.length > (isRuleFilter(f) ? 0 : MAX_SUMMARY_MEMBERS)) bits.push(memberList(f));
+  } else {
+    if (f.members.length > 0) {
+      bits.push(memberPhrase(f));
+      if (f.members.length > PHRASE_MEMBERS) bits.push(memberList(f));
+    } else if (f.selectionDetail) bits.push(txtMax(f.selectionDetail, 300));
     if (f.min != null || f.max != null) bits.push(`range ${f.min != null ? code(f.min) : 'open'} to ${f.max != null ? code(f.max) : 'open'}`);
   }
   if (f.membersCut) bits.push(`the workbook stores ${total} members and the reader lists ${f.members.length} of them`);
@@ -1401,7 +1488,8 @@ function sectionCharts(plan: Plan): string[] {
     if (spec.caption) lines.push(`- Caption: ${txtMax(spec.caption, TEXT_CLIP)}`);
     if (spec.titleInserts && spec.titleInserts.length > 0) lines.push(`- Title and caption inserts, filled in by Tableau: ${limited(spec.titleInserts.map(code), 10)}`);
     if (spec.fit) lines.push(`- Fit: ${txt(spec.fit)}`);
-    for (const n of spec.notes) lines.push(`- Note: ${txtMax(n, 400)}`);
+    // The note on the filters a data source stores points at the filter list. Here they are in the Data section.
+    for (const n of spec.notes) lines.push(`- Note: ${txtMax(n.replace(STORED_FILTERS_WHERE, 'The Data section of this brief lists them.'), 400)}`);
     lines.push('');
   }
   return lines;
@@ -2215,6 +2303,8 @@ function columnsRead(plan: Plan, input: BriefInput): Map<string, ColumnUse[]> {
       if (inner) addName(inner, here);
     }
   }
+  // A filter the data source stores reads its column in every query, whatever the sheets show.
+  for (const l of lookups) for (const f of l.entry.stored) addName(f.field, [l]);
   // Reads that only a filter expression or a stored sort order makes come after the sheets' own reads, so the list keeps its order of first use.
   for (const w of plan.dash.worksheets) {
     const spec = plan.specs.get(w);
@@ -2292,6 +2382,46 @@ function sectionGenerated(plan: Plan, input: BriefInput): string[] {
 /** A physical table name without its brackets, to compare with the display name. */
 const bareTable = (t: string): string => t.split('[').join('').split(']').join('');
 
+/** Most filters of one data source that the brief lists. */
+const MAX_STORED_FILTERS = 30;
+
+/** A filter list entry in the shape the filter lines of the brief are written from. */
+function listEntrySpec(f: WorkbookFilter): WorksheetFilterSpec {
+  return { ...f, isContext: f.is_context, exclude: f.exclude === true, min: f.range?.min ?? null, max: f.range?.max ?? null, sharedWith: [] };
+}
+
+/** How many filters a data source stores itself, in words: "2 data source filters and 1 extract filter". */
+function storedFilterCount(stored: WorkbookFilter[]): string {
+  const inExtract = stored.filter((f) => f.storedOn?.extract === true).length;
+  const onSource = stored.length - inExtract;
+  return [onSource > 0 ? `${onSource} data source filter${onSource === 1 ? '' : 's'}` : '', inExtract > 0 ? `${inExtract} extract filter${inExtract === 1 ? '' : 's'}` : '']
+    .filter((k) => k !== '')
+    .join(' and ');
+}
+
+/**
+ * The filters a data source stores itself. No worksheet carries them, so no chart section lists them,
+ * and a rebuild that leaves them out shows other numbers on every chart of the data source.
+ */
+function storedFilterLines(stored: WorkbookFilter[]): string[] {
+  if (stored.length === 0) return [];
+  const lines: string[] = [];
+  for (const f of stored.slice(0, MAX_STORED_FILTERS)) {
+    const spec = listEntrySpec(f);
+    lines.push(`- ${f.storedOn?.extract ? 'Extract filter' : 'Data source filter'} on ${filterSubject(spec)}: ${filterText(spec)}`);
+  }
+  if (stored.length > MAX_STORED_FILTERS) lines.push(`- and ${stored.length - MAX_STORED_FILTERS} more filters stored on this data source, not listed`);
+  const onSource = stored.some((f) => f.storedOn?.extract !== true);
+  const inExtract = stored.some((f) => f.storedOn?.extract === true);
+  if (onSource) {
+    lines.push('- The file stores a data source filter on the data source and not on a worksheet, so it is not among the filters of any chart above. Apply it to every query that reads this data source.');
+  }
+  if (inExtract) {
+    lines.push('- The file stores an extract filter inside the extract of the data source: it limits the rows the extract holds. Apply it as well when the app reads the table and not the extract.');
+  }
+  return lines;
+}
+
 function sectionData(plan: Plan, input: BriefInput): string[] {
   const lines = ['## Data', ''];
   if (plan.data.length === 0) {
@@ -2331,6 +2461,7 @@ function sectionData(plan: Plan, input: BriefInput): string[] {
       for (const u of m.unions) lines.push(`- Union: ${code(u)}`);
       for (const n of m.notes) lines.push(`- Note: ${txtMax(n, 400)}`);
     }
+    lines.push(...storedFilterLines(d.stored));
     lines.push('');
     const cols = columns.get(d.caption) ?? [];
     if (cols.length > 0) {
@@ -2623,8 +2754,11 @@ function sectionChecklist(plan: Plan): string[] {
     const closed = i.evidence === 'slot' ? closedBy.get(i.id) : undefined;
     return closed ? collapsedDetail(closed, code, txt) : txt(i.detail ?? '');
   };
+  // A data source that stores filters of its own says so on its line: they belong to every query on it.
+  const storedBy = new Map<string, string>();
+  for (const d of plan.data) if (d.stored.length > 0) storedBy.set(d.id, storedFilterCount(d.stored));
   const line = (i: ManifestItem): string =>
-    `- [ ] ${code(i.id)} (${i.kind}): ${txt(i.label)}${i.detail && (!i.required || (i.evidence === 'slot' && (shownBy.has(i.id) || closedBy.has(i.id) || drawnBlank.has(i.id)))) ? `, ${detailOf(i)}` : ''}`;
+    `- [ ] ${code(i.id)} (${i.kind}): ${txt(i.label)}${i.detail && (!i.required || (i.evidence === 'slot' && (shownBy.has(i.id) || closedBy.has(i.id) || drawnBlank.has(i.id)))) ? `, ${detailOf(i)}` : ''}${storedBy.has(i.id) ? `, with its ${storedBy.get(i.id)}` : ''}`;
   const lines = ['## Checklist', '', ...items.filter((i) => i.required).map(line), ''];
   const optional = items.filter((i) => !i.required);
   if (optional.length > 0) lines.push('### Optional', '', ...optional.map(line), '');

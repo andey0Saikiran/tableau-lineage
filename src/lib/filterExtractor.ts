@@ -18,6 +18,7 @@ import {
   childElements,
   descendants,
   firstChild,
+  hasAncestor,
   isWorkbookWorksheet,
   localName,
   parseFieldRef,
@@ -53,6 +54,13 @@ export interface WorkbookFilter extends FilterDetail {
   range: { included_values: string | null; min: string | null; max: string | null } | null;
   /** True when the filter excludes its members instead of keeping them. */
   exclude?: boolean;
+  /**
+   * Set for a filter the file stores on a data source and not on a sheet: the internal name of that data
+   * source, and whether the filter stands inside the data source's extract. An extract filter limits the
+   * rows the extract holds. `worksheets` is then ['(data source filter)'], and `datasource` is the caption
+   * of that data source.
+   */
+  storedOn?: { datasource: string; extract: boolean };
 }
 
 export interface FilterExtractResult {
@@ -83,7 +91,8 @@ const MAX_SLICE_ENTRIES = 200000;
 const MAX_TEXT = 500;
 const MAX_FORMULA = 4000;
 const MAX_EXPRESSION = 2000;
-const MAX_SUMMARY_MEMBERS = 5;
+/** How many members the one-line summary of a filter names before it counts the rest. */
+export const MAX_SUMMARY_MEMBERS = 5;
 /** Longest name read between brackets when captions are put into an expression. */
 const MAX_REF_LEN = 200;
 
@@ -305,9 +314,13 @@ export function filterShape(d: FilterDetail): string {
 
 /**
  * One string per filtered field: entries of the workbook list that filter the same field the same way
- * (same data source, date part, kind, scope, Top N or condition) share it, whatever each sheet selects.
- * The audit counts filters with it, so a field that ten sheets filter with ten selections is one filter there.
- * Two data source filters with different saved values stay two.
+ * (same data source, date part, kind, scope, Top N, condition or relative date) share it, whatever each
+ * sheet selects. The audit counts filters with it, so a field that ten sheets filter with ten selections
+ * is one filter there. A range of members is a selection too: the file stores a run of selected members
+ * by its first and its last member, on its own or beside single members. Two filters set to all sheets
+ * of a data source with different saved values stay two. The audit leaves a filter that a data source
+ * stores itself out before it asks for this string, so the string says nothing about where a filter is
+ * stored.
  */
 export function filterFieldKey(f: WorkbookFilter): string {
   return [
@@ -316,8 +329,10 @@ export function filterFieldKey(f: WorkbookFilter): string {
     f.derivation ?? '',
     f.kind,
     f.scope ?? '',
-    filterShape(f),
-    f.scope === 'datasource' ? JSON.stringify([f.members, f.exclude === true, f.range?.min ?? null, f.range?.max ?? null, f.range?.included_values ?? null]) : '',
+    JSON.stringify([f.topN, f.condition, f.relativeDate]),
+    f.scope === 'datasource'
+      ? JSON.stringify([f.members, f.exclude === true, f.range?.min ?? null, f.range?.max ?? null, f.range?.included_values ?? null, f.rangeFrom ?? null, f.rangeTo ?? null])
+      : '',
   ].join('\u0000');
 }
 
@@ -465,7 +480,13 @@ function createFilterReader(root: Element): FilterReader {
   return {
     read(f, scope, maxMembers) {
       const column = (attr(f, 'column') || '').trim();
-      const parsed = parseFieldRef(column);
+      let parsed = parseFieldRef(column);
+      // A filter stored on a data source names its column without the data source: the column is that
+      // data source's own, so its caption and its calculation are looked up there and nowhere else.
+      if (parsed.datasource == null && localName(scope) === 'datasource') {
+        const own = attr(scope, 'name');
+        if (own) parsed = { ...parsed, datasource: own };
+      }
       const inst = findInstance(parsed.token, parsed.datasource, scope);
       // The column instance is the authority for the base field and the derivation;
       // the token itself is only parsed when the file has no instance for it.
@@ -806,6 +827,9 @@ function extractFiltersFromRoot(root: Element, fileLabel: string): FilterExtract
     }
 
     const datasource = facts.dsLabel ?? (facts.dsInternal || fileLabel);
+    // A filter on a data source is that data source's, in its extract or not. Two data sources can carry
+    // one caption, so the internal name keeps their filters apart.
+    const storedOn = loc.type === 'datasource' ? { datasource: tidy(attr(loc.scope, 'name') ?? ''), extract: hasAncestor(f, 'extract', loc.scope) } : null;
     const selectionKey = storedSelectionKey(facts);
     const key = [
       datasource,
@@ -817,6 +841,7 @@ function extractFiltersFromRoot(root: Element, fileLabel: string): FilterExtract
       // One entry is one stored filter. A sheet that stores the same field with another selection, range or
       // context flag gets an entry of its own, so no entry reports a value that no sheet stores.
       selectionKey,
+      storedOn ? JSON.stringify([storedOn.datasource, storedOn.extract]) : '',
     ].join('\u0000');
     let pending = merged.get(key);
     if (!pending) {
@@ -830,8 +855,10 @@ function extractFiltersFromRoot(root: Element, fileLabel: string): FilterExtract
         range: null,
         exclude: facts.exclude,
         derivation: facts.derivation,
-        scope: loc.type === 'shared' ? 'datasource' : 'worksheet',
       };
+      // A filter the data source stores has no worksheet scope: `storedOn` says where it is.
+      if (storedOn) entry.storedOn = storedOn;
+      else entry.scope = loc.type === 'shared' ? 'datasource' : 'worksheet';
       if (loc.type === 'shared') entry.scopeDatasource = datasource;
       if (facts.calculation) entry.calculation = facts.calculation;
       if (facts.topN) entry.topN = facts.topN;

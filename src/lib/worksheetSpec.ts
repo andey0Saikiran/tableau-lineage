@@ -813,9 +813,98 @@ function usesMeasureNamesOrValues(fields: FieldRef[]): boolean {
 interface DocumentLookups {
   filters: WorkbookFilter[];
   filtersBySheet: Map<string, WorkbookFilter[]>;
+  /** What each data source stores as filters of its own (data source filters and extract filters), by internal name. */
+  storedOn: Map<string, StoredFilterFacts>;
   worksheetNames: Set<string>;
   fits: Map<string, string | null>;
   dashboards: Map<string, string[]>;
+}
+
+/** Most field names one note about the filters of a data source lists. */
+const MAX_NOTE_FIELDS = 8;
+/**
+ * Where the filters a data source stores can be read, as the note of a worksheet says it. A migration brief
+ * prints the note with a pointer to its own Data section in place of this sentence.
+ */
+export const STORED_FILTERS_WHERE = 'See the filter list of the workbook, or the data source in a migration brief.';
+
+/** The counts and the first field names of the filters one data source stores. Counted once for the document. */
+interface StoredFilterFacts {
+  onSource: number;
+  inExtract: number;
+  /** The first MAX_NOTE_FIELDS distinct field names, in the order of the filter list. */
+  fields: string[];
+  fieldCount: number;
+}
+
+/** Most data sources of one sheet that get a note of their own about the filters they store. */
+const MAX_STORED_NOTES = 4;
+
+function storedFilterFacts(filters: WorkbookFilter[]): Map<string, StoredFilterFacts> {
+  const out = new Map<string, StoredFilterFacts>();
+  const seen = new Map<string, Set<string>>();
+  for (const f of filters) {
+    if (!f.storedOn) continue;
+    const key = f.storedOn.datasource;
+    let facts = out.get(key);
+    let names = seen.get(key);
+    if (!facts || !names) {
+      facts = { onSource: 0, inExtract: 0, fields: [], fieldCount: 0 };
+      names = new Set<string>();
+      out.set(key, facts);
+      seen.set(key, names);
+    }
+    if (f.storedOn.extract) facts.inExtract++;
+    else facts.onSource++;
+    if (!names.has(f.field)) {
+      names.add(f.field);
+      facts.fieldCount++;
+      if (facts.fields.length < MAX_NOTE_FIELDS) facts.fields.push(f.field);
+    }
+  }
+  return out;
+}
+
+/**
+ * One note for each data source of the sheet that stores filters of its own. Such a filter limits the
+ * data of the sheet and is not among the sheet's filters, so a rebuild of one sheet would miss it.
+ */
+function storedFilterNotes(view: Element | null, index: FieldIndex, storedOn: Map<string, StoredFilterFacts>): string[] {
+  const out: string[] = [];
+  const list = view ? firstChild(view, 'datasources') : null;
+  if (!list || storedOn.size === 0) return out;
+  const seen = new Set<string>();
+  let left = 0;
+  for (const d of childElements(list, 'datasource')) {
+    const name = attr(d, 'name') || '';
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const facts = storedOn.get(name);
+    if (!facts) continue;
+    if (out.length >= MAX_STORED_NOTES) {
+      left++;
+      continue;
+    }
+    const label = attr(d, 'caption') || index.datasources.get(name)?.label || name;
+    const { onSource, inExtract } = facts;
+    const kinds = [
+      onSource > 0 ? `${onSource} data source filter${onSource === 1 ? '' : 's'}` : '',
+      inExtract > 0 ? `${inExtract} extract filter${inExtract === 1 ? '' : 's'}` : '',
+    ]
+      .filter((k) => k !== '')
+      .join(' and ');
+    const shown = facts.fields.map((f) => clip(f, 80));
+    const more = facts.fieldCount - shown.length;
+    const one = onSource + inExtract === 1;
+    // The statement comes first and the field names last, so a reader that cuts a long note keeps the statement.
+    out.push(
+      `The data source ${clip(label)} stores ${kinds} of its own. ` +
+        `${one ? 'It limits' : 'They limit'} the data of this sheet as well and ${one ? 'is' : 'are'} not among the filters of the sheet. ` +
+        `${STORED_FILTERS_WHERE} Filtered there: ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}.`,
+    );
+  }
+  if (left > 0) out.push(`${left} more data source${left === 1 ? '' : 's'} of this sheet store${left === 1 ? 's' : ''} filters of ${left === 1 ? 'its' : 'their'} own. ${STORED_FILTERS_WHERE}`);
+  return out;
 }
 
 function readWorksheet(ws: Element, index: FieldIndex, doc: DocumentLookups): WorksheetSpec {
@@ -882,6 +971,8 @@ function readWorksheet(ws: Element, index: FieldIndex, doc: DocumentLookups): Wo
   const title = formattedText(ws, 'title', ctx, inserts);
   const caption = formattedText(ws, 'caption', ctx, inserts);
 
+  for (const note of storedFilterNotes(view, index, doc.storedOn)) addNote(note);
+
   return {
     name,
     title,
@@ -920,9 +1011,11 @@ export function extractWorksheetSpecsFromXml(xmlString: string, fileLabel = 'Tab
     for (const ws of childElements(group, 'worksheet')) sheets.push(ws);
   }
   const names = new Set(sheets.map((s) => attr(s, 'name') || ''));
+  const storedOn = storedFilterFacts(filters);
   const doc: DocumentLookups = {
     filters,
     filtersBySheet: filtersBySheet(filters),
+    storedOn,
     worksheetNames: names,
     fits: readFits(root),
     dashboards: readDashboardPlacement(root),
