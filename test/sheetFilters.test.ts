@@ -33,7 +33,7 @@ describe('sheet filters from a shared view', () => {
 
   it('carries the calculation behind a shared filter on a calculated field', () => {
     const f = filtersOf('Sales Detail').find((x) => x.field === 'Order Year');
-    expect(f?.calculation).toEqual({ name: 'Order Year', internalName: 'Order Year', formula: 'YEAR([order_dt])' });
+    expect(f?.calculation).toEqual({ name: 'Order Year', internalName: 'Order Year', formula: 'YEAR([order_dt])', datasourceInternalName: 'federated.shop01' });
     expect(f?.members).toEqual(['2015']);
   });
 });

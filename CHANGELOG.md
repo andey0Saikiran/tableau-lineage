@@ -45,9 +45,10 @@ Changed and fixed in the tools that already existed:
 - The audit no longer lists what Tableau generates itself as an unused column. Neither of the two
   below is a column of the data, and both are left out of the list and out of the count the unused
   share is taken from.
-  - The row count of a table. The file stores it as a column of the data type `table` that is
-    named by the table's id. Tableau's help calls this field `TableName(Count)`. The audit listed
-    it under the column's caption, for example `netflix-titles.csv`: 123 entries in 66 workbooks.
+  - The row count of a table. The file stores the table as a column that is named by the table's
+    id; in the data source that column has the data type `table`. Tableau's help calls this field
+    `TableName(Count)`. The audit listed it under the column's caption, for example
+    `netflix-titles.csv`: 123 entries in 66 workbooks.
   - Measure Names, which the file stores as a column once it carries aliases: 4 entries in 4
     workbooks.
 - An unused parameter is listed once. A data source can hold a copy of a parameter, and the audit
@@ -61,6 +62,17 @@ Changed and fixed in the tools that already existed:
 - Known limit of the audit: it decides by the name Tableau shows. Two columns shown under the same
   name are judged together, so when one of them is in use the other is not listed. 2 unused
   columns in 1 of the test workbooks are not listed for this reason, and 1.0.1 listed them.
+- The other findings of the audit, compared with 1.0.1 on the same 280 workbooks:
+  - "Many filters on one worksheet" is reported in 23 workbooks, and in 12 with 1.0.1. The 23 are
+    the workbooks in which six or more filters apply to one worksheet, counted from the files.
+    1.0.1 did not read a filter set to "All Using This Data Source", and it counted hidden data.
+  - "No context filters" is reported in 72 workbooks, and in 52 with 1.0.1: newly in 21, no longer
+    in 1. It counts the filtered fields of the workbook. The two causes are the same.
+  - "Custom SQL data source" is reported 24 times, and 27 times with 1.0.1, because a query that
+    the file stores twice is one finding (see `list_sql_queries` below).
+  - Duplicate calculations: 16 findings in 16 workbooks are gone, and none is new. Each of the 16
+    paired a calculation with the copy of a parameter that a data source holds, or two such
+    copies with each other. A parameter is not a calculation of the data source.
 - A formula that counts the rows of a table names the table apart from the fields it depends on.
   The file writes the reference with an internal marker and the table's id,
   `COUNT([__tableau_internal_object_id__].[Orders_1A2B...])`, and the tools returned those as two
@@ -96,7 +108,17 @@ Changed and fixed in the tools that already existed:
   declaration now parses. `.twb` files with a byte-order mark failed in the MCP server before.
 - `list_sql_queries` and the SQL list on the site show a custom SQL query once. A newer file can
   store a query twice in one data source, inside the connection and again in the data model, and
-  it was listed twice: 3 repeated entries in 2 of the 11 test workbooks with custom SQL.
+  it was listed twice: 3 repeated entries in 2 of the 11 test workbooks with custom SQL. A stored
+  procedure with the same name and parameters is listed once in the same way. The audit, the
+  exports and Compare take their SQL from this list, so they changed with it.
+- A copy of a sheet that a story point or an extension holds is not a worksheet. A story point
+  stores the changed state of the sheet it shows, filters included, in a copy of the sheet's
+  element, and an extension can keep a worksheet element in its settings. `list_worksheets` listed
+  each copy as one more worksheet: 12 entries in 9 of the 283 test workbooks, one sheet name four
+  times. The filter selection a story point stores was read as a filter of that sheet: 7 stored
+  selections in 4 workbooks. 1.0.1 has both errors, and shows the members a story point selects
+  among those of the sheet's own filter. The findings of the audit on the test workbooks are the
+  same with and without the copies.
 - A file that holds one of the control characters U+0001, U+0002 or U+0003 is refused with a
   message, whether it is written as a character or as a character reference such as `&#2;`. XML
   allows none of them, but the parser the MCP server uses reads such a file. The reader uses
@@ -271,9 +293,20 @@ Fixed before release (found by testing the five new tools on 283 public workbook
   with an internal id as its name (10 test dashboards). A calculation that uses such a row count
   says that the name in its formula is a table, not a field. A formula the brief has only as the
   file stores it (a calculation behind a filter that is not in the workbook's list of
-  calculations) prints the row count with the table's name, not with the marker and the id. The
-  caption of a calculation typed on a shelf is printed as the file stores it. A column whose
-  table an extract stores as an internal id is listed with the table's name (2 test dashboards).
+  calculations) prints the row count with the table's name. The name is the one that the data
+  source holding the formula gives the table, also when two data sources carry one caption and
+  when the sheet uses two data sources. A table that no data source describes is printed by its
+  id without the 32-character code at the end, and by the whole id when the id is nothing but
+  that code. The caption of a calculation typed on a shelf is printed as the file stores it. A
+  column whose table an extract stores as an internal id is listed with the table's name (2 test
+  dashboards).
+- A story point that stores a filter selection of its own says so. `get_dashboard_layout` lists
+  the fields in `capturedFilters` of the story point. The brief of the story names them and says
+  that it lists the filters of a sheet as the sheet stores them. The selection itself is not
+  read. 6 of the 117 story points in the test workbooks store one. A story point without a
+  caption is printed as `(no caption)` in the brief.
+- A calculation behind a filter carries the internal name of its data source in
+  `datasourceInternalName` (`list_filters`, `get_worksheet_spec`).
 - The MCP Registry description is within the registry's 100 character limit, with a test for it.
   The test runner is vitest 4.1.12, which clears its advisory.
 

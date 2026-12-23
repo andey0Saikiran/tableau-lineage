@@ -55,7 +55,7 @@ describe('filters set to all sheets using a data source', () => {
     const year = find((f) => f.field === 'Order Year');
     expect(year.scope).toBe('datasource');
     expect(year.worksheets).toEqual(['Sales Detail']);
-    expect(year.calculation).toEqual({ name: 'Order Year', internalName: 'Order Year', formula: 'YEAR([order_dt])' });
+    expect(year.calculation).toEqual({ name: 'Order Year', internalName: 'Order Year', formula: 'YEAR([order_dt])', datasourceInternalName: 'federated.shop01' });
   });
 
   it('makes a dashboard filter card list every sheet it reaches', () => {

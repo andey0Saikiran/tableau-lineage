@@ -1,0 +1,314 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<!-- Hand-written fixture. Two things a reader must tell apart.
+     1. Which data source holds a formula that counts the rows of a table:
+        two data sources with one caption (Sales) that give one table id two names (Alpha, Beta);
+        a worksheet on two data sources (North first, South second) whose filter and whose
+        calculation typed on a shelf belong to the second;
+        a table whose element carries a feature-flag prefix that ends in false.
+     2. What is a worksheet of the workbook and what is only a copy of one:
+        a story point that stores its own filter selection for the sheet it shows;
+        a story point that stores a filter with no worksheet element around it;
+        a story point without a caption;
+        a worksheet element inside the settings of an extension. -->
+<workbook xmlns:user='http://www.tableausoftware.com/xml/user'>
+  <datasources>
+    <datasource caption='Sales' inline='true' name='federated.one'>
+      <connection class='federated'>
+        <named-connections>
+          <named-connection caption='order files' name='textscan.a1'><connection class='textscan' /></named-connection>
+        </named-connections>
+        <relation connection='textscan.a1' name='orders.csv' table='[orders#csv]' type='table'>
+          <columns>
+            <column datatype='string' name='order_id' ordinal='0' />
+            <column datatype='real' name='amount' ordinal='1' />
+          </columns>
+        </relation>
+      </connection>
+      <column caption='Order Id' datatype='string' name='[order_id]' role='dimension' type='nominal' />
+      <column caption='Amount' datatype='real' name='[amount]' role='measure' type='quantitative' />
+      <column caption='Alpha' datatype='table' name='[__tableau_internal_object_id__].[orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA]' role='measure' type='quantitative' />
+      <object-graph>
+        <objects>
+          <object caption='Alpha' id='orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'>
+            <properties context=''>
+              <relation connection='textscan.a1' name='orders.csv' table='[orders#csv]' type='table' />
+            </properties>
+          </object>
+        </objects>
+      </object-graph>
+    </datasource>
+    <datasource caption='Sales' inline='true' name='federated.two'>
+      <connection class='federated'>
+        <named-connections>
+          <named-connection caption='order files' name='textscan.a2'><connection class='textscan' /></named-connection>
+        </named-connections>
+        <relation connection='textscan.a2' name='orders.csv' table='[orders#csv]' type='table'>
+          <columns>
+            <column datatype='string' name='order_id' ordinal='0' />
+            <column datatype='real' name='amount' ordinal='1' />
+          </columns>
+        </relation>
+      </connection>
+      <column caption='Order Id' datatype='string' name='[order_id]' role='dimension' type='nominal' />
+      <column caption='Amount' datatype='real' name='[amount]' role='measure' type='quantitative' />
+      <column caption='Beta' datatype='table' name='[__tableau_internal_object_id__].[orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA]' role='measure' type='quantitative' />
+      <object-graph>
+        <objects>
+          <object caption='Beta' id='orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'>
+            <properties context=''>
+              <relation connection='textscan.a2' name='orders.csv' table='[orders#csv]' type='table' />
+            </properties>
+          </object>
+        </objects>
+      </object-graph>
+    </datasource>
+    <datasource caption='North' inline='true' name='federated.north'>
+      <connection class='federated'>
+        <named-connections>
+          <named-connection caption='visit files' name='textscan.v1'><connection class='textscan' /></named-connection>
+        </named-connections>
+        <relation connection='textscan.v1' name='visits.csv' table='[visits#csv]' type='table'>
+          <columns>
+            <column datatype='string' name='visit_id' ordinal='0' />
+            <column datatype='integer' name='visits' ordinal='1' />
+          </columns>
+        </relation>
+      </connection>
+      <column caption='Visit Id' datatype='string' name='[visit_id]' role='dimension' type='nominal' />
+      <column caption='Visits' datatype='integer' name='[visits]' role='measure' type='quantitative' />
+      <column caption='North Visits' datatype='table' name='[__tableau_internal_object_id__].[visits.csv_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB]' role='measure' type='quantitative' />
+      <object-graph>
+        <objects>
+          <object caption='North Visits' id='visits.csv_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB'>
+            <properties context=''>
+              <relation connection='textscan.v1' name='visits.csv' table='[visits#csv]' type='table' />
+            </properties>
+          </object>
+        </objects>
+      </object-graph>
+    </datasource>
+    <datasource caption='South' inline='true' name='federated.south'>
+      <connection class='federated'>
+        <named-connections>
+          <named-connection caption='visit files' name='textscan.v2'><connection class='textscan' /></named-connection>
+        </named-connections>
+        <relation connection='textscan.v2' name='visits.csv' table='[visits#csv]' type='table'>
+          <columns>
+            <column datatype='string' name='visit_id' ordinal='0' />
+            <column datatype='integer' name='visits' ordinal='1' />
+          </columns>
+        </relation>
+      </connection>
+      <column caption='Visit Id' datatype='string' name='[visit_id]' role='dimension' type='nominal' />
+      <column caption='Visits' datatype='integer' name='[visits]' role='measure' type='quantitative' />
+      <column caption='South Visits' datatype='table' name='[__tableau_internal_object_id__].[visits.csv_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB]' role='measure' type='quantitative' />
+      <object-graph>
+        <objects>
+          <object caption='South Visits' id='visits.csv_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB'>
+            <properties context=''>
+              <relation connection='textscan.v2' name='visits.csv' table='[visits#csv]' type='table' />
+            </properties>
+          </object>
+          <_.fcp.ObjectModelSharedDimensions.false...object caption='Old Stock' id='stock.csv_CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC'>
+            <properties context=''>
+              <relation connection='textscan.v2' name='stock.csv' table='[stock#csv]' type='table' />
+            </properties>
+          </_.fcp.ObjectModelSharedDimensions.false...object>
+        </objects>
+      </object-graph>
+    </datasource>
+  </datasources>
+  <shared-views>
+    <shared-view name='federated.one'>
+      <filter class='categorical' column='[federated.one].[none:order_id:nk]'>
+        <groupfilter function='member' level='[none:order_id:nk]' member='&quot;K-1&quot;' />
+      </filter>
+    </shared-view>
+  </shared-views>
+  <worksheets>
+    <worksheet name='One Sheet'>
+      <table>
+        <view>
+          <datasources>
+            <datasource caption='Sales' name='federated.one' />
+          </datasources>
+          <datasource-dependencies datasource='federated.one'>
+            <column caption='Amount' datatype='real' name='[amount]' role='measure' type='quantitative' />
+            <column caption='Order Id' datatype='string' name='[order_id]' role='dimension' type='nominal' />
+            <column caption='Ratio One' datatype='real' name='[Calculation_61]' role='measure' type='quantitative'>
+              <calculation class='tableau' formula='SUM([amount]) / COUNT([__tableau_internal_object_id__].[orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA])' />
+            </column>
+            <column-instance column='[order_id]' derivation='None' name='[none:order_id:nk]' pivot='key' type='nominal' />
+            <column-instance column='[Calculation_61]' derivation='User' name='[usr:Calculation_61:qk]' pivot='key' type='quantitative' />
+            <column-instance column='[__tableau_internal_object_id__].[orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA]' derivation='Count' name='[__tableau_internal_object_id__].[cnt:orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA:qk]' pivot='key' type='quantitative' />
+          </datasource-dependencies>
+          <filter class='quantitative' column='[federated.one].[usr:Calculation_61:qk]' included-values='in-range'>
+            <min>0.1</min>
+            <max>9.0</max>
+          </filter>
+          <slices>
+            <column>[federated.one].[usr:Calculation_61:qk]</column>
+            <column>[federated.one].[none:order_id:nk]</column>
+          </slices>
+        </view>
+        <panes>
+          <pane>
+            <mark class='Bar' />
+            <_.fcp.VizExtensions.true...add-in>
+              <type-settings>
+                <worksheet name='Inner Sheet'>
+                  <filter class='categorical' column='[federated.one].[none:order_id:nk]'>
+                    <groupfilter function='member' level='[none:order_id:nk]' member='&quot;X-9&quot;' />
+                  </filter>
+                  <slices>
+                    <column>[federated.one].[none:order_id:nk]</column>
+                  </slices>
+                </worksheet>
+              </type-settings>
+            </_.fcp.VizExtensions.true...add-in>
+          </pane>
+        </panes>
+        <rows>[federated.one].[__tableau_internal_object_id__].[cnt:orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA:qk]</rows>
+        <cols>[federated.one].[none:order_id:nk]</cols>
+      </table>
+    </worksheet>
+    <worksheet name='Two Sheet'>
+      <table>
+        <view>
+          <datasources>
+            <datasource caption='Sales' name='federated.two' />
+          </datasources>
+          <datasource-dependencies datasource='federated.two'>
+            <column caption='Amount' datatype='real' name='[amount]' role='measure' type='quantitative' />
+            <column caption='Order Id' datatype='string' name='[order_id]' role='dimension' type='nominal' />
+            <column caption='Ratio Two' datatype='real' name='[Calculation_62]' role='measure' type='quantitative'>
+              <calculation class='tableau' formula='SUM([amount]) / COUNT([__tableau_internal_object_id__].[orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA])' />
+            </column>
+            <column caption='COUNT([__tableau_internal_object_id__].[orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA]) * 2' datatype='integer' name='[Calculation_700]' role='measure' type='quantitative'>
+              <calculation class='tableau' formula='COUNT([__tableau_internal_object_id__].[orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA]) * 2' />
+            </column>
+            <column-instance column='[order_id]' derivation='None' name='[none:order_id:nk]' pivot='key' type='nominal' />
+            <column-instance column='[Calculation_62]' derivation='User' name='[usr:Calculation_62:qk]' pivot='key' type='quantitative' />
+            <column-instance column='[Calculation_700]' derivation='User' name='[usr:Calculation_700:qk]' pivot='key' type='quantitative' />
+            <column-instance column='[__tableau_internal_object_id__].[orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA]' derivation='Count' name='[__tableau_internal_object_id__].[cnt:orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA:qk]' pivot='key' type='quantitative' />
+          </datasource-dependencies>
+          <filter class='quantitative' column='[federated.two].[usr:Calculation_62:qk]' included-values='in-range'>
+            <min>0.3</min>
+            <max>7.0</max>
+          </filter>
+          <filter class='categorical' column='[federated.two].[none:order_id:nk]'>
+            <groupfilter function='union' user:ui-domain='relevant' user:ui-enumeration='inclusive' user:ui-marker='enumerate'>
+              <groupfilter function='member' level='[none:order_id:nk]' member='&quot;A-1&quot;' />
+              <groupfilter function='member' level='[none:order_id:nk]' member='&quot;A-2&quot;' />
+            </groupfilter>
+          </filter>
+          <slices>
+            <column>[federated.two].[usr:Calculation_62:qk]</column>
+            <column>[federated.two].[none:order_id:nk]</column>
+          </slices>
+        </view>
+        <panes>
+          <pane>
+            <mark class='Bar' />
+          </pane>
+        </panes>
+        <rows>[federated.two].[usr:Calculation_700:qk]</rows>
+        <cols>[federated.two].[none:order_id:nk]</cols>
+      </table>
+    </worksheet>
+    <worksheet name='Blend Sheet'>
+      <table>
+        <view>
+          <datasources>
+            <datasource caption='North' name='federated.north' />
+            <datasource caption='South' name='federated.south' />
+          </datasources>
+          <datasource-dependencies datasource='federated.north'>
+            <column caption='Visit Id' datatype='string' name='[visit_id]' role='dimension' type='nominal' />
+            <column-instance column='[visit_id]' derivation='None' name='[none:visit_id:nk]' pivot='key' type='nominal' />
+          </datasource-dependencies>
+          <datasource-dependencies datasource='federated.south'>
+            <column caption='Visits' datatype='integer' name='[visits]' role='measure' type='quantitative' />
+            <column caption='Visit Share' datatype='real' name='[Calculation_90]' role='measure' type='quantitative'>
+              <calculation class='tableau' formula='SUM([visits]) / COUNT([__tableau_internal_object_id__].[visits.csv_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB])' />
+            </column>
+            <column caption='COUNT([__tableau_internal_object_id__].[visits.csv_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB]) + COUNT([__tableau_internal_object_id__].[stock.csv_CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC])' datatype='integer' name='[Calculation_555]' role='measure' type='quantitative'>
+              <calculation class='tableau' formula='COUNT([__tableau_internal_object_id__].[visits.csv_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB]) + COUNT([__tableau_internal_object_id__].[stock.csv_CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC])' />
+            </column>
+            <column-instance column='[Calculation_90]' derivation='User' name='[usr:Calculation_90:qk]' pivot='key' type='quantitative' />
+            <column-instance column='[Calculation_555]' derivation='User' name='[usr:Calculation_555:qk]' pivot='key' type='quantitative' />
+          </datasource-dependencies>
+          <filter class='quantitative' column='[federated.south].[usr:Calculation_90:qk]' included-values='in-range'>
+            <min>0.2</min>
+            <max>3.0</max>
+          </filter>
+          <slices>
+            <column>[federated.south].[usr:Calculation_90:qk]</column>
+          </slices>
+        </view>
+        <panes>
+          <pane>
+            <mark class='Line' />
+          </pane>
+        </panes>
+        <rows>[federated.south].[usr:Calculation_555:qk]</rows>
+        <cols>[federated.north].[none:visit_id:nk]</cols>
+      </table>
+    </worksheet>
+  </worksheets>
+  <dashboards>
+    <dashboard name='Board'>
+      <size sizing-mode='automatic' />
+      <zones>
+        <zone h='100000' id='1' type-v2='layout-basic' w='100000' x='0' y='0'>
+          <zone h='100000' id='2' name='One Sheet' w='33000' x='0' y='0' />
+          <zone h='100000' id='3' name='Two Sheet' w='33000' x='33000' y='0' />
+          <zone h='100000' id='4' name='Blend Sheet' w='34000' x='66000' y='0' />
+        </zone>
+      </zones>
+    </dashboard>
+    <dashboard name='Tour' type='storyboard'>
+      <size maxheight='964' maxwidth='1016' minheight='964' minwidth='1016' />
+      <zones>
+        <zone h='100000' id='10' type-v2='layout-basic' w='100000' x='0' y='0'>
+          <zone h='100000' id='11' type-v2='flipboard' w='100000' x='0' y='0'>
+            <flipboard active-id='1' nav-type='caption' show-nav-arrows='true'>
+              <story-points>
+                <story-point caption='Big orders' captured-sheet='Two Sheet' id='1'>
+                  <capturedDeltas>
+                    <worksheet name='Two Sheet'>
+                      <filter class='categorical' column='[federated.two].[none:order_id:nk]'>
+                        <groupfilter function='union' user:ui-domain='relevant' user:ui-enumeration='inclusive' user:ui-marker='enumerate'>
+                          <groupfilter function='member' level='[none:order_id:nk]' member='&quot;B-7&quot;' />
+                          <groupfilter function='member' level='[none:order_id:nk]' member='&quot;B-8&quot;' />
+                          <groupfilter function='member' level='[none:order_id:nk]' member='&quot;B-9&quot;' />
+                        </groupfilter>
+                      </filter>
+                    </worksheet>
+                  </capturedDeltas>
+                </story-point>
+                <story-point caption='As saved' captured-sheet='One Sheet' id='2' />
+                <story-point caption='Loose state' captured-sheet='Board' id='3'>
+                  <capturedDeltas>
+                    <filter class='quantitative' column='[federated.two].[sum:amount:qk]' included-values='in-range'>
+                      <min>5</min>
+                      <max>50</max>
+                    </filter>
+                  </capturedDeltas>
+                </story-point>
+                <story-point captured-sheet='Blend Sheet' id='4' />
+              </story-points>
+            </flipboard>
+          </zone>
+        </zone>
+      </zones>
+    </dashboard>
+  </dashboards>
+  <windows>
+    <window class='worksheet' name='One Sheet' />
+    <window class='worksheet' name='Two Sheet' />
+    <window class='worksheet' name='Blend Sheet' />
+    <window class='dashboard' name='Board' />
+    <window class='dashboard' name='Tour' />
+  </windows>
+</workbook>

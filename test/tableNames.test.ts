@@ -195,6 +195,42 @@ describe('data models nested far deeper than a workbook has them', () => {
   });
 });
 
+describe('many formulas over one large data model', () => {
+  // 2,000 tables and 8,000 calculations, each counting one table. The tables of a data source are
+  // read once for all of its formulas. Measured on the machine this was written on: 0.3 s that way,
+  // 23 s when the tables are read again for every formula.
+  const tables = 2000;
+  const formulas = 8000;
+  const big =
+    `<workbook><datasources><datasource caption='Big' name='big'><object-graph><objects>` +
+    Array.from({ length: tables }, (_v, i) => `<object caption='T${i}' id='t_${i}' />`).join('') +
+    `</objects></object-graph>` +
+    Array.from({ length: formulas }, (_v, i) => `<column caption='C${i}' datatype='integer' name='[Calculation_${i}]'><calculation class='tableau' formula='COUNT([__tableau_internal_object_id__].[t_${i % tables}])' /></column>`).join('') +
+    `</datasource></datasources></workbook>`;
+
+  it('names every table and stays far from the time a reading per formula takes', () => {
+    const started = Date.now();
+    const result = extractFromXml(big, 'big.twb');
+    const took = Date.now() - started;
+    expect(result.fields).toHaveLength(formulas);
+    const last = result.fields.find((f) => f.field_name === `C${formulas - 1}`)!;
+    expect(last.formula).toBe(`COUNT([T${(formulas - 1) % tables}])`);
+    expect(last.table_row_counts).toEqual([`T${(formulas - 1) % tables}`]);
+    expect(took).toBeLessThan(5000);
+  }, 120000);
+});
+
+describe('a long table name', () => {
+  it('is clipped in the list of table ids of the data model', () => {
+    const model = extractDataModelFromXml(
+      `<workbook><datasources><datasource caption='D' name='d'><connection class='federated'><relation name='t' table='[t]' type='table' /></connection>
+        <object-graph><objects><object caption='${'T'.repeat(700)}' id='t_1'><properties><relation name='t' table='[t]' type='table' /></properties></object></objects></object-graph>
+      </datasource></datasources></workbook>`,
+    );
+    expect(model.datasources[0].tableIds).toEqual([{ id: 't_1', name: 'T'.repeat(500) }]);
+  });
+});
+
 describe('tableNameOf', () => {
   const own = new Map([['a_' + '1'.repeat(32), 'Own Name']]);
   const all = new Map([
@@ -279,31 +315,52 @@ describe('tableNamer', () => {
   const model: DataModel = extractDataModelFromXml(xml);
   const nameIn = tableNamer(model);
 
-  it('names a table as the data source does, given by caption or by internal name', () => {
-    expect(nameIn('Sales')(ORDERS)).toBe('Orders');
-    expect(nameIn('Sales by Region')(ORDERS)).toBe('Regional Orders');
-    expect(nameIn('federated.sales01 (copy)')(ORDERS)).toBe('Regional Orders');
-    expect(nameIn('Sales')(QUERY)).toBe('Custom SQL Query');
+  it('names a table as the data source does, given by internal name or by caption', () => {
+    expect(nameIn({ label: 'Sales' })(ORDERS)).toBe('Orders');
+    expect(nameIn({ label: 'Sales by Region' })(ORDERS)).toBe('Regional Orders');
+    expect(nameIn({ name: 'federated.sales01 (copy)' })(ORDERS)).toBe('Regional Orders');
+    expect(nameIn({ label: 'Sales' })(QUERY)).toBe('Custom SQL Query');
+  });
+
+  it('goes by the internal name when the caption says otherwise', () => {
+    expect(nameIn({ name: 'federated.sales01 (copy)', label: 'Sales' })(ORDERS)).toBe('Regional Orders');
+    expect(nameIn({ name: 'federated.sales01', label: 'Sales by Region' })(ORDERS)).toBe('Orders');
+  });
+
+  it('takes an internal name handed over as the label, and the caption when the internal name is unknown', () => {
+    expect(nameIn({ label: 'federated.sales01 (copy)' })(ORDERS)).toBe('Regional Orders');
+    expect(nameIn({ name: 'no.such.source', label: 'Sales by Region' })(ORDERS)).toBe('Regional Orders');
   });
 
   it('falls back to the first name in the file, then to the id without its code', () => {
-    expect(nameIn('Notes')(ORDERS)).toBe('Orders');
-    expect(nameIn(null)(ORDERS)).toBe('Orders');
-    expect(nameIn(undefined)(REVIEWS)).toBe('R_REVIEWS');
-    expect(nameIn('No Such Source')(QUERY)).toBe('Custom SQL Query');
-    expect(nameIn('Sales')('ghost.csv_' + 'E'.repeat(32))).toBe('ghost.csv');
-    expect(nameIn('Sales')(UNKNOWN_CODE)).toBe(UNKNOWN_CODE);
+    expect(nameIn({ label: 'Notes' })(ORDERS)).toBe('Orders');
+    expect(nameIn({})(ORDERS)).toBe('Orders');
+    expect(nameIn({ name: null, label: null })(REVIEWS)).toBe('R_REVIEWS');
+    expect(nameIn({ name: undefined, label: undefined })(REVIEWS)).toBe('R_REVIEWS');
+    expect(nameIn({ label: 'No Such Source' })(QUERY)).toBe('Custom SQL Query');
+    expect(nameIn({ label: 'Sales' })('ghost.csv_' + 'E'.repeat(32))).toBe('ghost.csv');
+    expect(nameIn({ label: 'Sales' })(UNKNOWN_CODE)).toBe(UNKNOWN_CODE);
+  });
+
+  it('takes the first name in the file when two data sources carry the caption', () => {
+    const source = (name: string, label: string, table: string): DatasourceModel => ({ name, label, published: false, tables: [], joins: [], relationships: [], unions: [], notes: [], tableIds: [{ id: ORDERS, name: table }] });
+    const twice = tableNamer({ datasources: [source('x', 'Other', 'First'), source('a', 'Twice', 'Second'), source('b', 'Twice', 'Third')] });
+    expect(twice({ label: 'Twice' })(ORDERS)).toBe('First');
+    expect(twice({ name: 'a', label: 'Twice' })(ORDERS)).toBe('Second');
+    expect(twice({ name: 'b', label: 'Twice' })(ORDERS)).toBe('Third');
+    expect(twice({ label: 'Other' })(ORDERS)).toBe('First');
   });
 
   it('works on a data model that carries no table ids', () => {
     const bare = tableNamer({ datasources: [{ name: 'd', label: 'D', published: false, tables: [], joins: [], relationships: [], unions: [], notes: [] }] });
-    expect(bare('D')(ORDERS)).toBe('orders.csv');
-    expect(tableNamer({ datasources: [] })(null)('PLAN_LINES')).toBe('PLAN_LINES');
+    expect(bare({ label: 'D' })(ORDERS)).toBe('orders.csv');
+    expect(bare({ name: 'd' })(ORDERS)).toBe('orders.csv');
+    expect(tableNamer({ datasources: [] })({})('PLAN_LINES')).toBe('PLAN_LINES');
   });
 });
 
 describe('a stored formula printed with the names of a data source', () => {
-  const nameOf = tableNamer(extractDataModelFromXml(xml))('Sales by Region');
+  const nameOf = tableNamer(extractDataModelFromXml(xml))({ label: 'Sales by Region' });
 
   it('names each table through the function it is given', () => {
     expect(showTableCounts(`SUM([amount]) / COUNT(${M}.[${ORDERS}])`, nameOf)).toBe('SUM([amount]) / COUNT([Regional Orders])');
@@ -365,6 +422,19 @@ describe('custom SQL and stored procedures that a file stores more than once', (
       'x.twb',
     );
     expect(sql.custom_sql).toEqual([{ datasource: 'One', relation_name: 'Custom SQL Query', connection: { class: 'postgres', server: 'db.example', dbname: 'shop' }, sql: 'select a from t' }]);
+  });
+
+  it('takes the connection of a stored procedure from the copy that names one', () => {
+    const proc = (connection: string): string => `<relation ${connection}name='usp_report' type='stored-proc'><column name='@year' value='2024' /></relation>`;
+    const sql = extractSqlFromXml(
+      wb(`<datasource caption='One' name='one'><connection class='federated'>${conn}${proc('')}</connection>
+        <object-graph><objects><object caption='usp_report' id='p_1'><properties>${proc("connection='pg.1' ")}</properties></object></objects></object-graph>
+        </datasource>`),
+      'x.twb',
+    );
+    expect(sql.stored_procedures).toEqual([
+      { datasource: 'One', name: 'usp_report', connection: { class: 'postgres', server: 'db.example', dbname: 'shop' }, parameters: [{ name: '@year', value: '2024' }] },
+    ]);
   });
 
   it('lists a stored procedure once, and twice when its parameters differ', () => {

@@ -18,12 +18,14 @@ import {
   childElements,
   descendants,
   firstChild,
+  isWorkbookWorksheet,
   localName,
   parseFieldRef,
   pseudoFieldLabel,
   resolveField,
   stripBrackets,
   unquoteStored,
+  workbookWorksheets,
   type ColumnInstance,
   type FieldIndex,
 } from './xmlHelpers';
@@ -549,6 +551,7 @@ function createFilterReader(root: Element): FilterReader {
           name: tidy(def.caption || baseColumn),
           internalName: tidy(baseColumn),
           formula: tidy(def.formula, MAX_FORMULA),
+          ...(parsed.datasource ? { datasourceInternalName: tidy(parsed.datasource) } : {}),
         };
       }
       facts.summary = summarizeFilter(facts);
@@ -659,12 +662,20 @@ type Location =
   | { type: 'datasource'; name: string; scope: Element }
   | { type: 'shared'; name: string; scope: Element };
 
-/** Nearest enclosing worksheet, dashboard, data source or shared view; null when none (skip). */
+/**
+ * Nearest enclosing worksheet, dashboard, data source or shared view; null when none (skip).
+ * A story point keeps the changed state of its sheet, filters included, in a <worksheet> element of its
+ * own, and an extension can hold a <worksheet> element in its settings. Neither is a worksheet of the
+ * workbook, so a filter inside one is the state of that story point or extension and is skipped.
+ */
 function filterLocation(el: Element): Location | null {
   for (let p = el.parentNode as Element | null; p; p = p.parentNode as Element | null) {
     if (p.nodeType !== 1) continue;
     const tag = localName(p).toLowerCase();
-    if (tag === 'worksheet') return { type: 'sheet', name: p.getAttribute('name') || 'Unnamed worksheet', scope: p };
+    if (tag === 'worksheet') {
+      return isWorkbookWorksheet(p) ? { type: 'sheet', name: p.getAttribute('name') || 'Unnamed worksheet', scope: p } : null;
+    }
+    if (tag === 'story-point') return null;
     if (tag === 'dashboard') return { type: 'sheet', name: p.getAttribute('name') || 'Dashboard', scope: p };
     if (tag === 'datasource') return { type: 'datasource', name: DATASOURCE_FILTER_MARKER, scope: p };
     if (tag === 'shared-view') return { type: 'shared', name: p.getAttribute('name') || '', scope: p };
@@ -676,7 +687,7 @@ function filterLocation(el: Element): Location | null {
 function sheetsBySlice(root: Element): Map<string, string[]> {
   const out = new Map<string, string[]>();
   let entries = 0;
-  for (const ws of descendants(root, 'worksheet')) {
+  for (const ws of workbookWorksheets(root)) {
     const name = attr(ws, 'name') || 'Unnamed worksheet';
     for (const slices of descendants(ws, 'slices')) {
       for (const col of childElements(slices, 'column')) {
@@ -935,7 +946,8 @@ export function extractWorksheetsFromXml(
   }
 
   const out: WorksheetUsage[] = [];
-  const worksheets = root.getElementsByTagName('worksheet');
+  // Only the worksheets of the workbook: a story point's copy of a sheet is not another worksheet.
+  const worksheets = workbookWorksheets(root);
   for (let i = 0; i < worksheets.length; i++) {
     const ws = worksheets[i];
     const name = ws.getAttribute('name') || `Worksheet ${i + 1}`;

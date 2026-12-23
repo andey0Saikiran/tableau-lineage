@@ -13,7 +13,7 @@ import { mdCell, mdCode, mdFence, mdText } from './markdownSafe';
 import { stripInvisible } from './textSafety';
 import { fieldLabel } from './worksheetSpec';
 import { tableNameOf } from './extractor';
-import { TABLE_OBJECT, unquoteStored } from './xmlHelpers';
+import { TABLE_OBJECT, parseFieldRef, unquoteStored } from './xmlHelpers';
 import type { SqlExtractResult } from './sqlExtractor';
 import type { CalculatedField, ExtractResult, Parameter } from './types';
 import type {
@@ -285,29 +285,45 @@ function innerName(label: string): string | null {
 /** Names a table from its id when the data model is not at hand: the id without its trailing code. */
 const bareTableName = (id: string): string => tableNameOf(id);
 
+/** A data source as a reference gives it: its internal name when the reference stores one, and its caption. */
+export interface DatasourceKey {
+  /** Internal name, e.g. "federated.0abc123". It identifies the data source. */
+  name?: string | null;
+  /** Caption. Used only when no internal name is at hand and one data source alone carries it. */
+  label?: string | null;
+}
+
 /**
- * For a data source, given by its caption or its internal name, the function that names a table
- * of the data model from the id a stored formula uses. The data source's own names come first,
- * then those of the other data sources, as in the calculation tools.
+ * For a data source, the function that names a table of the data model from the id a stored formula
+ * uses. The data source's own names come first, then those of the other data sources, as in the
+ * calculation tools. The data source is found by its internal name. A caption finds it only when one
+ * data source alone has that caption: two data sources can share a caption and name a table differently.
  */
-export function tableNamer(model: DataModel): (datasource: string | null | undefined) => (id: string) => string {
+export function tableNamer(model: DataModel): (datasource: DatasourceKey) => (id: string) => string {
   const all = new Map<string, string>();
-  const byLabel = new Map<string, Map<string, string>>();
   const byName = new Map<string, Map<string, string>>();
+  // null: more than one data source carries the caption, so it identifies none.
+  const byLabel = new Map<string, Map<string, string> | null>();
   for (const d of model.datasources) {
-    if (!d.tableIds || d.tableIds.length === 0) continue;
     const own = new Map<string, string>();
-    for (const t of d.tableIds) {
+    for (const t of d.tableIds ?? []) {
       if (!own.has(t.id)) own.set(t.id, t.name);
       if (!all.has(t.id)) all.set(t.id, t.name);
     }
-    if (!byLabel.has(d.label)) byLabel.set(d.label, own);
     if (!byName.has(d.name)) byName.set(d.name, own);
+    byLabel.set(d.label, byLabel.has(d.label) ? null : own);
   }
-  return (datasource) => {
-    const own = datasource == null ? null : byLabel.get(datasource) ?? byName.get(datasource) ?? null;
+  return ({ name, label }) => {
+    // The internal name identifies a data source. A caption does when one data source alone carries it.
+    // A reader that has no caption for a data source hands its internal name over as the label.
+    const own = (name != null ? byName.get(name) : undefined) ?? (label != null ? byLabel.get(label) ?? byName.get(label) : undefined) ?? null;
     return (id) => tableNameOf(id, own, all);
   };
+}
+
+/** Internal name of the data source a stored field reference names, or null when it names none. */
+function refDatasourceName(ref: FieldRef): string | null {
+  return parseFieldRef(ref.raw).datasource;
 }
 
 /**
@@ -590,7 +606,7 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
   };
   const tableNameIn = tableNamer(input.dataModel);
   // A calculation typed on a shelf has no column in the data source list. Follow the names inside its caption.
-  const addAdhoc = (name: string, datasource: string | null, sheet: string, via?: 'filter' | 'sort'): void => {
+  const addAdhoc = (name: string, datasource: string | null, sheet: string, via?: 'filter' | 'sort', dsName: string | null = null): void => {
     const key = `${datasource ?? ''}\u0000${name}`;
     if (extraKey.has(key) || extra.length >= MAX_ADHOC) return;
     extraKey.add(key);
@@ -600,7 +616,7 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
         datasource: datasource ?? '',
         field_name: name,
         formula: '',
-        ...adhocDependencies(name, tableNameIn(datasource)),
+        ...adhocDependencies(name, tableNameIn({ name: dsName, label: datasource })),
         parameter_dependencies: [],
         field_type: 'calculated',
         is_table_calc: false,
@@ -621,8 +637,8 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
     if (extraKey.has(key) || extra.length >= MAX_ADHOC) return;
     extraKey.add(key);
     for (const n of bracketNames(c.formula)) addName(n, datasource);
-    // The filter's own data source names its tables; a copy of a data source can name them otherwise.
-    const nameOf = tableNameIn(f.scopeDatasource ?? datasource);
+    // The data source that holds the calculation names its tables; a copy of a data source can name them otherwise.
+    const nameOf = tableNameIn({ name: c.datasourceInternalName, label: f.scopeDatasource ?? datasource });
     extra.push({
       field: {
         datasource: f.scopeDatasource ?? datasource ?? '',
@@ -645,11 +661,11 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
     const ds = spec.datasources.find((d) => d.toLowerCase() !== 'parameters') ?? null;
     for (const ref of specFieldRefs(spec)) {
       if (ref.source !== 'calculation') continue;
-      if (!addName(ref.field, ref.datasource)) addAdhoc(ref.field, ref.datasource ?? ds, w);
+      if (!addName(ref.field, ref.datasource)) addAdhoc(ref.field, ref.datasource ?? ds, w, undefined, refDatasourceName(ref));
     }
     for (const { ref, via } of specExtraRefs(spec)) {
       if (ref.source !== 'calculation') continue;
-      if (!addName(ref.field, ref.datasource, { kind: via, sheet: w })) addAdhoc(ref.field, ref.datasource ?? ds, w, via);
+      if (!addName(ref.field, ref.datasource, { kind: via, sheet: w })) addAdhoc(ref.field, ref.datasource ?? ds, w, via, refDatasourceName(ref));
     }
     for (const n of specPlainNames(spec)) addName(n, null);
     for (const f of spec.filters) addFilterCalc(f, ds);
@@ -1035,8 +1051,20 @@ function sectionLayout(plan: Plan, framework: BriefFramework): string[] {
   const lines = ['## Layout', ''];
   if (dash.isStory) {
     lines.push('This is a Tableau story. Its story points:');
-    for (const sp of dash.storyPoints) lines.push(`- ${txt(sp.caption)}${sp.sheet ? ` (shows ${txt(sp.sheet)})` : ''}`);
+    let captures = false;
+    for (const sp of dash.storyPoints) {
+      const own = sp.capturedFilters ?? [];
+      if (own.length > 0) captures = true;
+      // A story point can have no caption; the line then says so and does not start with a blank.
+      lines.push(`- ${sp.caption.trim() ? txt(sp.caption) : '(no caption)'}${sp.sheet ? ` (shows ${txt(sp.sheet)})` : ''}${own.length > 0 ? `; stores its own filter selection on ${limited(own.map((f) => txt(f)), 10)}` : ''}`);
+    }
     if (dash.storyPoints.length === 0) lines.push('- none stored');
+    if (captures) {
+      lines.push('');
+      lines.push(
+        'A story point can store its own filter selection for the sheet it shows. Only the fields are listed above. The filters in this brief are those the sheet itself stores, so open the workbook for the selection of each story point.',
+      );
+    }
     lines.push('');
   }
   // The wireframe's own object list repeats the table below, so it is left out.

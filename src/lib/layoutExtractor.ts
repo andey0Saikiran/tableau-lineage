@@ -14,6 +14,7 @@ import {
   descendants,
   firstChild,
   formattedRunsText,
+  localName,
   parseFieldRef,
   parseRoot,
   plainText,
@@ -75,6 +76,8 @@ const MAX_NUMBER = 1e7;
 const MAX_THUMBNAIL_SIDE = 4000;
 const MAX_SHORT = 500;
 const MAX_STORY_POINTS = 200;
+/** Most fields listed for the filter selections that one story point stores. */
+const MAX_CAPTURED_FILTERS = 50;
 const MAX_DEVICE_LAYOUTS = 20;
 const MAX_TOGGLES = 50;
 const MAX_THUMBNAIL_CHARS = 2_000_000;
@@ -941,14 +944,40 @@ function objectFor(
 
 // ── Dashboards ───────────────────────────────────────────────────────────────
 
-function readStoryPoints(zonesEl: Element | null): StoryPoint[] {
+/**
+ * The fields of the filter elements a story point holds. A story point keeps the changed state of its
+ * sheet, filters included, in a copy of the sheet's element. The walk does not enter a story point
+ * nested in this one, so every element is read for one story point only.
+ */
+function capturedFilterFields(sp: Element, index: FieldIndex): string[] {
+  const fields: string[] = [];
+  const stack: Element[] = [sp];
+  while (stack.length > 0 && fields.length < MAX_CAPTURED_FILTERS) {
+    const el = stack.pop() as Element;
+    const kids = childElements(el);
+    for (let i = kids.length - 1; i >= 0; i--) {
+      if (localName(kids[i]) !== 'story-point') stack.push(kids[i]);
+    }
+    if (el === sp || localName(el) !== 'filter') continue;
+    const column = attr(el, 'column');
+    if (!column) continue;
+    const name = clip(resolveField(parseFieldRef(column), index).field, MAX_SHORT);
+    if (!fields.includes(name)) fields.push(name);
+  }
+  return fields;
+}
+
+function readStoryPoints(zonesEl: Element | null, index: FieldIndex): StoryPoint[] {
   const out: StoryPoint[] = [];
   if (!zonesEl) return out;
   for (const flip of descendants(zonesEl, 'flipboard')) {
     for (const sp of descendants(flip, 'story-point')) {
       if (out.length >= MAX_STORY_POINTS) return out;
       const captured = attr(sp, 'captured-sheet');
-      out.push({ caption: clip(attr(sp, 'caption') ?? '', MAX_SHORT), sheet: captured != null ? clip(captured, MAX_SHORT) : null });
+      const point: StoryPoint = { caption: clip(attr(sp, 'caption') ?? '', MAX_SHORT), sheet: captured != null ? clip(captured, MAX_SHORT) : null };
+      const fields = capturedFilterFields(sp, index);
+      if (fields.length > 0) point.capturedFilters = fields;
+      out.push(point);
     }
   }
   return out;
@@ -1072,7 +1101,7 @@ export function extractLayoutFromXml(xmlString: string, fileLabel = 'Tableau Wor
       }
 
       const isStory = attr(d, 'type') === 'storyboard';
-      const storyPoints = isStory ? readStoryPoints(zonesEl) : [];
+      const storyPoints = isStory ? readStoryPoints(zonesEl, index) : [];
       for (const sp of storyPoints) if (sp.sheet) captured.add(sp.sheet);
 
       const worksheets: string[] = [];

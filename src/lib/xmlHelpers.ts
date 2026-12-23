@@ -6,7 +6,7 @@
 
 import { TableauExtractionError, isTopLevelDatasource, localName, parseXmlDocument, tableNameOf, tableNamesIn } from './extractor';
 
-// Defined in the extractor, which imports nothing; every other reader takes it from here.
+// Defined in the extractor, which imports no other module of this project; every other reader takes it from here.
 export { localName };
 
 export function parseRoot(xmlString: string): Element {
@@ -112,6 +112,27 @@ export function hasAncestor(el: Element, tag: string, stopAt?: Element | null): 
     if (p.nodeType === 1 && localName(p) === tag) return true;
   }
   return false;
+}
+
+/**
+ * The worksheets of the workbook: the children of its worksheet list. A <worksheet> element anywhere
+ * else is not one of them. A story point keeps the changed state of its sheet in a <worksheet> element
+ * of its own, filters included, and an extension can hold one in its settings.
+ */
+export function workbookWorksheets(root: Element): Element[] {
+  const out: Element[] = [];
+  for (const list of childElements(root, 'worksheets')) {
+    for (const ws of childElements(list, 'worksheet')) out.push(ws);
+  }
+  return out;
+}
+
+/** True for a <worksheet> element that is a child of the workbook's worksheet list. */
+export function isWorkbookWorksheet(el: Element): boolean {
+  const list = el.parentNode as Element | null;
+  if (!list || list.nodeType !== 1 || localName(list) !== 'worksheets') return false;
+  const top = list.parentNode as Element | null;
+  return top != null && top.nodeType === 1 && top === el.ownerDocument?.documentElement;
 }
 
 /** Text content with runs of whitespace collapsed and the ends trimmed. */

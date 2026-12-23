@@ -358,6 +358,12 @@ export interface StoryPoint {
   caption: string;
   /** Sheet or dashboard the story point shows, when the file names it. */
   sheet: string | null;
+  /**
+   * Fields for which the story point stores a filter selection of its own, for the sheet it shows (at
+   * most 50). Only the fields are read, not the selection: the filter tools list the filters of a
+   * sheet as the sheet stores them. Absent when the story point stores none.
+   */
+  capturedFilters?: string[];
 }
 
 export interface DashboardLayout extends LayoutVariant {
@@ -700,8 +706,12 @@ export interface FilterDetail {
   scope?: 'worksheet' | 'datasource';
   /** Caption of the data source, when scope is "datasource". */
   scopeDatasource?: string;
-  /** The calculation behind the filtered field, when the field is a calculated field. */
-  calculation?: { name: string; internalName: string; formula: string };
+  /**
+   * The calculation behind the filtered field, when the field is a calculated field. `formula` is the
+   * formula as stored. `datasourceInternalName` is the internal name of the data source that holds the
+   * calculation, when the filter's column reference names one.
+   */
+  calculation?: { name: string; internalName: string; formula: string; datasourceInternalName?: string };
   topN?: FilterTopN;
   /** Condition filter expression as stored. */
   condition?: string;

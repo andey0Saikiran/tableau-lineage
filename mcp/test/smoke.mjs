@@ -955,9 +955,34 @@ try {
     const deepMs = Date.now() - deepStarted;
     check('20,000 nested data models are read in one pass by the calculation tools',
       deepCalcs.isError !== true && jsonOf(deepCalcs).fields?.[0]?.formula === `COUNT([T${levels - 1}])` && deepMs < 10000, `${deepMs} ms`);
+    // The dashboard tools turn that file down before they read its data model. This check guards
+    // the refusal and says nothing about the speed of the data model reader.
     const deepBrief = await call('list_dashboards', { path: deepModels });
     check('the same file is turned down in a plain sentence by the dashboard tools, and the server is still up',
       deepBrief.isError === true && /nested too deeply/.test(textOf(deepBrief)) && (await call('list_parameters', { path: demoTwbx })).isError !== true, textOf(deepBrief).slice(0, 80));
+
+    // This one reaches the data model reader: 1,200 data models, each inside a table of the one
+    // before and holding 10 more tables, under a dashboard the brief can describe. The reader
+    // takes each data model once. Measured when this was written: 0.3 s that way, about 15 s when
+    // the inner data models are taken again for every outer one.
+    const nestedModels = path.join(probeDir, 'nested-models.twb');
+    const nest = 1200;
+    fs.writeFileSync(nestedModels, `<workbook><datasources><datasource caption='Deep' name='d'>`
+      + Array.from({ length: nest }, (_v, i) => '<object-graph>' + Array.from({ length: 10 }, (_w, j) => `<object caption='T${i}_${j}' id='t_${i}_${j}' />`).join('') + `<object caption='N${i}' id='n_${i}'>`).join('')
+      + '</object></object-graph>'.repeat(nest)
+      + `<column caption='Amount' datatype='real' name='[amount]' role='measure' type='quantitative' />`
+      + `<column caption='Share' datatype='real' name='[Calculation_1]' role='measure' type='quantitative'><calculation class='tableau' formula='SUM([amount]) / COUNT([__tableau_internal_object_id__].[t_0_3])' /></column>`
+      + `</datasource></datasources>`
+      + `<worksheets><worksheet name='S'><table><view><datasources><datasource caption='Deep' name='d' /></datasources><datasource-dependencies datasource='d'>`
+      + `<column caption='Share' datatype='real' name='[Calculation_1]' role='measure' type='quantitative'><calculation class='tableau' formula='SUM([amount]) / COUNT([__tableau_internal_object_id__].[t_0_3])' /></column>`
+      + `<column-instance column='[Calculation_1]' derivation='User' name='[usr:Calculation_1:qk]' pivot='key' type='quantitative' /></datasource-dependencies></view>`
+      + `<panes><pane><mark class='Bar' /></pane></panes><rows>[d].[usr:Calculation_1:qk]</rows><cols /></table></worksheet></worksheets>`
+      + `<dashboards><dashboard name='Board'><size sizing-mode='automatic' /><zones><zone h='100000' id='1' type-v2='layout-basic' w='100000' x='0' y='0'><zone h='100000' id='2' name='S' w='100000' x='0' y='0' /></zone></zones></dashboard></dashboards></workbook>`);
+    const nestStarted = Date.now();
+    const nestBrief = await call('get_migration_brief', { path: nestedModels, dashboard: 'Board', framework: 'none', platform: 'none' });
+    const nestMs = Date.now() - nestStarted;
+    check('1,200 nested data models under a dashboard are read once each by the brief',
+      nestBrief.isError !== true && textOf(nestBrief).includes('SUM([Amount]) / COUNT([T0_3])') && textOf(nestBrief).includes('- Tables: `T0_0`, `T0_1`') && nestMs < 2500, `${nestMs} ms`);
   } finally {
     fs.rmSync(probeDir, { recursive: true, force: true });
   }
@@ -1093,6 +1118,55 @@ try {
   check('a custom SQL query the file stores twice is listed once, in the tool and in the brief',
     nameSql.custom_sql?.length === 1 && nameSql.summary?.custom_sql_queries === 1 && nameBrief.split('select region_id from regions').length === 2,
     JSON.stringify(nameSql.summary));
+
+  // A story point keeps the changed state of the sheet it shows, filters included, in a copy of
+  // the sheet's element, and an extension can keep a worksheet element in its settings. Neither
+  // is a worksheet of the workbook. The same hand-written workbook has two data sources with one
+  // caption that give one table two names, and a sheet on two data sources.
+  const storyFixture = path.join(here, '..', '..', 'test', 'fixtures', 'same-caption-and-story-points.twb');
+  const storySheets = jsonOf(await rpc('tools/call', { name: 'list_worksheets', arguments: { path: storyFixture } })).worksheets ?? [];
+  check('list_worksheets lists the worksheets of the workbook, not the copy a story point or an extension holds',
+    JSON.stringify(storySheets.map((w) => w.name)) === '["Blend Sheet","One Sheet","Two Sheet"]'
+    && JSON.stringify(storySheets.find((w) => w.name === 'Two Sheet')?.filters.map((f) => f.field)) === '["Order Id","Ratio Two"]',
+    JSON.stringify(storySheets.map((w) => [w.name, w.filters.length])));
+  const storyFilters = jsonOf(await rpc('tools/call', { name: 'list_filters', arguments: { path: storyFixture } }));
+  const storyMembers = (storyFilters.filters ?? []).flatMap((f) => f.members ?? []);
+  check('list_filters leaves out the selection a story point stores and the filter in the settings of an extension',
+    storyFilters.count === 5 && !storyMembers.includes('B-7') && !storyMembers.includes('X-9')
+    && !(storyFilters.filters ?? []).some((f) => f.worksheets.includes('Inner Sheet') || f.worksheets.includes('Tour'))
+    && Object.keys(storyFilters.by_worksheet ?? {}).sort().join() === 'Blend Sheet,One Sheet,Two Sheet',
+    `${storyFilters.count} filters; sheets ${Object.keys(storyFilters.by_worksheet ?? {}).join()}`);
+  const storyAudit = jsonOf(await rpc('tools/call', { name: 'audit_workbook', arguments: { path: storyFixture } }));
+  const storyContext = (storyAudit.performance ?? []).find((p) => p.rule === 'no-context-filter');
+  check('audit_workbook counts the five filtered fields of the worksheets, not those of the story point or the extension',
+    Array.isArray(storyAudit.performance) && !storyAudit.performance.some((p) => p.rule === 'many-filters') && storyContext?.detail.startsWith('5 filters and none are context filters'),
+    storyContext?.detail.slice(0, 60));
+  const storyLayout = jsonOf(await rpc('tools/call', { name: 'get_dashboard_layout', arguments: { path: storyFixture, dashboard: 'Tour' } }));
+  check('get_dashboard_layout names the fields of the filter selection a story point stores',
+    JSON.stringify(storyLayout.storyPoints) === JSON.stringify([
+      { caption: 'Big orders', sheet: 'Two Sheet', capturedFilters: ['Order Id'] },
+      { caption: 'As saved', sheet: 'One Sheet' },
+      { caption: 'Loose state', sheet: 'Board', capturedFilters: ['Amount'] },
+      { caption: '', sheet: 'Blend Sheet' },
+    ]),
+    JSON.stringify(storyLayout.storyPoints).slice(0, 160));
+  const tourBrief = textOf(await rpc('tools/call', { name: 'get_migration_brief', arguments: { path: storyFixture, dashboard: 'Tour', framework: 'none', platform: 'none' } }));
+  check('the brief of the story says which story points store a filter selection of their own, and does not print it',
+    tourBrief.includes('- Big orders (shows Two Sheet); stores its own filter selection on Order Id')
+    && tourBrief.includes('The filters in this brief are those the sheet itself stores') && !tourBrief.includes('B-7') && tourBrief.includes('- (no caption) (shows Blend Sheet)'),
+    tourBrief.slice(0, 80));
+  const boardBrief = textOf(await rpc('tools/call', { name: 'get_migration_brief', arguments: { path: storyFixture, dashboard: 'Board', framework: 'none', platform: 'none' } }));
+  check('the brief names a counted table by the data source that holds the formula, with two data sources of one caption and on a blended sheet',
+    boardBrief.includes('SUM([amount]) / COUNT([Alpha])') && boardBrief.includes('SUM([amount]) / COUNT([Beta])')
+    && boardBrief.includes('SUM([visits]) / COUNT([South Visits])') && !boardBrief.includes('COUNT([North Visits])')
+    && boardBrief.includes('`South Visits`, `Old Stock` in the formula are tables of the data model') && !boardBrief.includes('B-7') && !boardBrief.includes('X-9'),
+    boardBrief.slice(0, 80));
+  const storySpec = jsonOf(await rpc('tools/call', { name: 'get_worksheet_spec', arguments: { path: storyFixture, worksheet: 'Two Sheet' } }));
+  const specFilters = storySpec.filters ?? storySpec.spec?.filters ?? storySpec.worksheet?.filters ?? [];
+  check('get_worksheet_spec lists each filter of the sheet once, with the data source of a calculation behind a filter',
+    specFilters.length === 2 && specFilters.filter((f) => f.field === 'Order Id').length === 1
+    && specFilters.find((f) => f.field === 'Ratio Two')?.calculation?.datasourceInternalName === 'federated.two',
+    JSON.stringify(specFilters.map((f) => [f.field, f.members])).slice(0, 160));
 } catch (e) {
   console.error('  ❌ FATAL:', e.message);
   failures++;
