@@ -28,9 +28,10 @@ converted automatically. You build the app, and the tools tell you what is still
    objects that are placed, still marked to do, or missing, with file names and line numbers.
 6. Fix what is missing or still to do, then run `check_migration` again. Repeat until nothing
    is missing or marked to do.
-7. Tell the user what the brief does not cover: colors, fonts, number formats and tooltip
-   text are not read, the data connection and permissions need setting up by hand, and the
-   result has not been compared with the original by eye.
+7. Tell the user what the brief does not cover: the colors inside the charts, fonts, number
+   formats and tooltip text are not read (the fill, border and spacing stored on layout objects
+   are), the data connection and permissions need setting up by hand, and the result has not
+   been compared with the original by eye.
 
 ## Rules
 

@@ -251,7 +251,7 @@ describe('FAQ and page head', () => {
     const page = text(renderToStaticMarkup(createElement(SeoContent)));
     expect(page).not.toContain('no way at all');
     expect(page).toContain("Tableau's own unused-field check only runs from inside Tableau");
-    expect(page).toContain('colors, fonts');
+    expect(page).toContain('The colors inside the charts, fonts, number formats and tooltip text are not covered.');
   });
   it('is a light-only page and the sitemap date is current', () => {
     expect(read('index.html')).toContain('<meta name="color-scheme" content="light" />');

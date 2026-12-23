@@ -208,7 +208,8 @@ tools exist for that job:
 - `list_dashboards` and `get_dashboard_layout` give the canvas size, the stored position and
   size of every object, which ones float, the container nesting, what shows an object that
   the file stores as hidden or with no size (a parameter or calculation, a show/hide button,
-  or a sheet swap), and a text wireframe.
+  or a sheet swap), the fill, border and spacing the file stores on objects and containers, and
+  a text wireframe.
 - `get_worksheet_spec` gives how each chart is built: mark type, rows and columns, encodings,
   sorts, filters and reference lines.
 - `get_migration_brief` puts layout, chart specs, filters, parameters, interactions,
@@ -221,8 +222,9 @@ Streamlit app for Databricks Apps. Start with get_migration_brief, keep every sl
 check_migration until nothing is missing."
 
 Limits: it does not convert a workbook automatically. It reads the structure stored in the file,
-not rendered pixels, so colors, fonts, number formats and tooltip text are not covered. When a
-mark type is Automatic, the chart type is inferred and the brief says so. `check_migration`
+not rendered pixels. The fill, border and spacing stored on layout objects and the dashboard
+background are returned. The colors inside the charts, fonts, number formats and tooltip text are
+not covered. When a mark type is Automatic, the chart type is inferred and the brief says so. `check_migration`
 shows that an id is present in the code, not that the chart shows the right data. It does not run
 the app. Everything still runs on your machine.
 

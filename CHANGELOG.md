@@ -8,7 +8,8 @@ Databricks Apps with Streamlit, Dash or React). The server now has 16 tools.
 - `list_dashboards`: every dashboard with canvas size, object counts, worksheets, phone and
   tablet layouts and stories, plus worksheets that are on no dashboard.
 - `get_dashboard_layout`: stored position and size of every object on one dashboard, floating
-  objects, container nesting, a text wireframe and the embedded thumbnail when there is one.
+  objects, container nesting, the fill, border and spacing stored on objects and containers, the
+  dashboard background, a text wireframe and the embedded thumbnail when there is one.
 - `get_worksheet_spec`: mark type, rows and columns, encodings, sorts, filters, reference
   lines and an inferred chart type with its confidence.
 - `get_migration_brief`: one Markdown document with layout, chart specs, filters, parameters,
@@ -19,8 +20,9 @@ Databricks Apps with Streamlit, Dash or React). The server now has 16 tools.
 - New FAQ entry on the site about moving a dashboard to Databricks Apps or another tool.
 
 Limits: nothing is converted automatically. The tools read the structure stored in the file,
-not rendered pixels, so colors, fonts, number formats and tooltip text are not covered. The
-chart type is inferred when the mark type is Automatic. `check_migration` shows that an id is
+not rendered pixels. The fill, border and spacing stored on layout objects and the dashboard
+background are returned. The colors inside the charts, fonts, number formats and tooltip text are
+not covered. The chart type is inferred when the mark type is Automatic. `check_migration` shows that an id is
 present in the code, not that the result is correct.
 
 Changed and fixed in the tools that already existed:
@@ -145,6 +147,45 @@ Fixed before release (found by testing the five new tools on 283 public workbook
   2.3 seconds now. The worksheet reader walked every dashboard once per worksheet.
 - The MCP server depends on zod 4. `npm audit` reported no known vulnerabilities on the release
   date.
+- `list_filters` lists one entry per stored filter. Worksheets that store the same filter share an
+  entry. A worksheet that filters the same field with another selection, range or context setting
+  gets its own entry. An entry used to join the members or the bounds of several worksheets into a
+  value that none of them stores.
+- Hidden data is no longer read as a filter. Tableau's Hide command stores the hidden members in a
+  filter element marked `hide`. 19 of them sit in 9 of the 283 test workbooks, 12 on worksheets
+  with table calculations. They were reported as exclude filters, so a rebuild would have removed
+  the rows and changed a running total, a difference from the previous value or a percent of
+  total. `list_filters`, `list_worksheets` and `get_worksheet_spec` mark them with `hide: true`,
+  the brief says to keep the rows in the data and leave the members out of what is drawn, and a
+  filter card is no longer said to control them. A worksheet with a filter and hidden data on the
+  same field reports each from its own element.
+- The audit does not count hidden data as a filter in its "Many filters on one worksheet" and "No
+  context filters" findings.
+- Compare tells more filter changes apart: keep against exclude, hidden data, Top N, conditions,
+  relative dates, a selection of the whole level, and whether null values are included. A year
+  filter and a month filter on one date field of one worksheet are compared separately. One used
+  to overwrite the other.
+- The Filters panel on the site and the Markdown handover say `excludes` for an exclude filter and
+  `hides` for hidden data. Both used to print the members after an equals sign.
+- A worksheet whose dashboard zone is stored as type `worksheet` or `NONE` lists the dashboards
+  that place it. 4 of the 283 test workbooks store zones that way.
+- String parameter values and list values are returned as plain text, without the quotes and
+  backslashes the file stores, by every tool and on the site.
+- The fill color, border, margin and padding that the file stores on objects and containers, and
+  the dashboard background, are now returned. 544 objects and containers in 52 of the 283 test
+  workbooks store a fill, 211 store a border, and 71 of the 428 dashboards store a background
+  color. The readers kept these and no tool returned them. `get_dashboard_layout` gives them as
+  `style` and `background`, the brief lists them under Layout, and the HTML, React and Dash
+  starters write them, with one box behind the objects for each container that stores a fill or a
+  border. A floating object or a container box is drawn inside its stored margin. The Streamlit
+  starter writes `border=True` for a stored border and says in a comment what else the file
+  stores, because Streamlit needs custom CSS for a fill. Every value is checked before it goes
+  into generated code.
+- Every blank object has a checklist item. One that stores a fill or a border is a required item,
+  because authors use them as colored panels and divider lines. A blank object that only takes up
+  space stays optional.
+- The MCP Registry description is within the registry's 100 character limit, with a test for it.
+  The test runner is vitest 4.1.12, which clears its advisory.
 
 ## Earlier versions
 
