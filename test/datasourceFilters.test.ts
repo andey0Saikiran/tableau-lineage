@@ -117,6 +117,18 @@ const otherHasBase = (text: string): string =>
     "<column caption='Location' datatype='string' name='[site]' role='dimension' type='nominal' />\n      <filter class='categorical' column='[site]'>",
     "<column caption='Location' datatype='string' name='[site]' role='dimension' type='nominal' />\n      <column caption='Base' datatype='integer' name='[base]' role='measure' type='quantitative' />\n      <filter class='categorical' column='[site]'>",
   );
+/** The file lists the second data source called Visits before the first. Nothing else changes. */
+const otherFiledFirst = (text: string): string => {
+  const block = (name: string): string => {
+    const from = text.indexOf(`    <datasource caption='Visits' inline='true' name='${name}'>`);
+    expect(from, `no data source ${name}`).toBeGreaterThan(0);
+    return text.slice(from, text.indexOf('    </datasource>\n', from) + '    </datasource>\n'.length);
+  };
+  const north = block('federated.north');
+  const other = block('federated.other');
+  expect(text.indexOf(north)).toBeLessThan(text.indexOf(other));
+  return swap(swap(swap(text, north, '<held />'), other, north), '<held />', other);
+};
 /** In the workbook that reads both, the sheets Visits By Site and Old Visits change places on the dashboard: Old Visits comes first. */
 const oldVisitsFirst = (text: string): string =>
   swap(swap(swap(text, "id='2' name='Visits By Site'", "id='2' name='?'"), "id='4' name='Old Visits'", "id='4' name='Visits By Site'"), "id='2' name='?'", "id='2' name='Old Visits'");
@@ -805,7 +817,7 @@ describe('the brief', () => {
       }
     });
 
-    it('is listed under the first data source in the order of the sheets that has it, among those the file gives the caption, when none is shown under the caption', () => {
+    it('is listed under the first data source in the reading order of the sheets that has it, among those the file gives the caption, when none is shown under the caption', () => {
       // The file calls both data sources Visits. Their sheets show the first as Footfall and the second as Depot: under two
       // captions, so neither says that it shares one.
       const neither = shownAs(shownAsFootfall(busyReadsExtra(readsBoth), 'federated.north'), 'federated.other', 'Depot');
@@ -814,7 +826,7 @@ describe('the brief', () => {
         expect(columnsOf(text, 'data-footfall')).toEqual(VISITS);
         expect(columnsOf(text, 'data-depot')).toEqual(['| `Location`']);
       }
-      // Both have it, and neither prints a note about a shared caption: one of them takes it, the first in the order of the sheets.
+      // Both have it, and neither prints a note about a shared caption: one of them takes it, the first in the reading order of the sheets.
       // That is the order of the Data section. In the file the data source shown as Footfall comes first in both cases.
       const both = otherHasExtra(neither);
       expect(briefOf(both)).not.toContain(TWIN);
@@ -822,6 +834,53 @@ describe('the brief', () => {
       expect(columnsOf(briefOf(both), 'data-depot')).toEqual(['| `Location`']);
       expect(columnsOf(briefOf(oldVisitsFirst(both)), 'data-depot')).toEqual(['| `Location`', '| `Extra`']);
       expect(columnsOf(briefOf(oldVisitsFirst(both)), 'data-footfall')).toEqual(['| `Site`', '| `Count`', '| `Kind`']);
+    });
+
+    it('takes the order of the data sources from where the sheets stand on the dashboard and from the list each sheet keeps, not from the order of the zones, the worksheets or the data sources in the file', () => {
+      // The file calls both data sources Visits, their sheets show them as Footfall and Depot, and both have the column: the
+      // first of the two in the Data section takes it.
+      const both = otherHasExtra(shownAs(shownAsFootfall(busyReadsExtra(readsBoth), 'federated.north'), 'federated.other', 'Depot'));
+      const footfallFirst = (text: string): void => {
+        const brief = briefOf(text);
+        expect(dataIds(brief)).toEqual(['data-footfall', 'data-stock', 'data-depot']);
+        expect(columnsOf(brief, 'data-footfall')).toEqual(VISITS);
+        expect(columnsOf(brief, 'data-depot')).toEqual(['| `Location`']);
+      };
+      const depotFirst = (text: string): void => {
+        const brief = briefOf(text);
+        expect(dataIds(brief)).toEqual(['data-depot', 'data-stock', 'data-footfall']);
+        expect(columnsOf(brief, 'data-depot')).toEqual(['| `Location`', '| `Extra`']);
+        expect(columnsOf(brief, 'data-footfall')).toEqual(['| `Site`', '| `Count`', '| `Kind`']);
+      };
+      footfallFirst(both);
+      const visitsZone = "<zone h='100000' id='2' name='Visits By Site' w='50000' x='0' y='0' />";
+      const oldZone = "<zone h='50000' id='4' name='Old Visits' w='50000' x='50000' y='50000' />";
+      // Old Visits moves to the top left and Visits By Site to the bottom right. The file lists the zones in the order it did.
+      const moved = swap(swap(both, visitsZone, "<zone h='50000' id='2' name='Visits By Site' w='50000' x='50000' y='50000' />"), oldZone, "<zone h='100000' id='4' name='Old Visits' w='50000' x='0' y='0' />");
+      expect(moved.indexOf("name='Visits By Site' w=")).toBeLessThan(moved.indexOf("name='Old Visits' w="));
+      depotFirst(moved);
+      // The file lists the zone of Old Visits before the zone of Visits By Site, and both stand where they did.
+      const zonesTurned = swap(swap(swap(both, visitsZone, '<held />'), oldZone, visitsZone), '<held />', oldZone);
+      expect(zonesTurned.indexOf(oldZone)).toBeLessThan(zonesTurned.indexOf(visitsZone));
+      footfallFirst(zonesTurned);
+      // The file defines the worksheet Old Visits before the other worksheets.
+      const oldSheet = shownAs(oldVisits, 'federated.other', 'Depot');
+      const sheetFirst = swap(swap(both, oldSheet, ''), '<worksheets>', `<worksheets>${oldSheet}`);
+      expect(sheetFirst.indexOf("<worksheet name='Old Visits'>")).toBeLessThan(sheetFirst.indexOf("<worksheet name='Visits By Site'>"));
+      footfallFirst(sheetFirst);
+      // The file lists the data source shown as Depot before the one shown as Footfall.
+      footfallFirst(otherFiledFirst(both));
+      depotFirst(otherFiledFirst(moved));
+      // One sheet lists both, the first sheet of the dashboard: the order of its own list decides between the two.
+      const footfall = "<datasource caption='Footfall' name='federated.north' />";
+      const depot = "<datasource caption='Depot' name='federated.other' />";
+      const listsBoth = (first: string, second: string): string => briefOf(swap(both, footfall, first + second));
+      expect(dataIds(listsBoth(footfall, depot))).toEqual(['data-footfall', 'data-depot', 'data-stock']);
+      expect(columnsOf(listsBoth(footfall, depot), 'data-footfall')).toEqual(VISITS);
+      expect(columnsOf(listsBoth(footfall, depot), 'data-depot')).toEqual(['| `Location`']);
+      expect(dataIds(listsBoth(depot, footfall))).toEqual(['data-depot', 'data-footfall', 'data-stock']);
+      expect(columnsOf(listsBoth(depot, footfall), 'data-depot')).toEqual(['| `Location`', '| `Extra`']);
+      expect(columnsOf(listsBoth(depot, footfall), 'data-footfall')).toEqual(['| `Site`', '| `Count`', '| `Kind`']);
     });
 
     it('is not taken from another data source when the name is a calculation of the data source shown under the caption', () => {
@@ -921,7 +980,7 @@ describe('the brief', () => {
                     if (got.stock) problems.push(`${where}: listed under Stock`);
                     if (got.second && !fitsShown && !fitsFiled) problems.push(`${where}: listed under a data source the caption does not fit`);
                     // What the rule says: the data sources shown under the caption first. Then, among those the file gives the
-                    // caption, the first one in the order of the sheets that has the column, with the other one when both are
+                    // caption, the first one in the reading order of the sheets that has the column, with the other one when both are
                     // shown under one caption.
                     const firstShownUnder = firstShown === firstFiled;
                     const rule = firstShownUnder

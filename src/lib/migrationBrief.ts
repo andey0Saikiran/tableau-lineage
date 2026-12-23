@@ -2385,10 +2385,11 @@ function columnsRead(plan: Plan, input: BriefInput): Map<string, ColumnUse[]> {
   // and each of them says so (`sectionData`). A worksheet can show a data source under another caption than
   // the file gives it. So a name that none of them knows, as a column, a calculation or a parameter, is
   // looked up among the data sources that the data model gives the caption: in the first of them that
-  // knows the name, in the order of the Data section (the order in which the sheets of the dashboard read
-  // their data sources, not the order of the file), and in every other one of them that the dashboard
-  // shows under one caption with it: they say that they share a caption as well. Where the caption fits
-  // no data source of the dashboard in either way, the name is looked up in every one of them.
+  // knows the name, in the order of the Data section (sheet by sheet: the sheets in their reading order
+  // on the dashboard, the data sources of a sheet in the order the sheet lists them, and not the order of
+  // the data sources in the file), and in every other one of them that the dashboard shows under one
+  // caption with it: they say that they share a caption as well. Where the caption fits no data source
+  // of the dashboard in either way, the name is looked up in every one of them.
   const knows = (l: (typeof lookups)[number], name: string): boolean => l.notPlain.has(name) || l.byCaption.has(name) || l.byName.has(name);
   for (const c of plan.calcs) {
     const caption = c.field.datasource;
