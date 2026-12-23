@@ -12,7 +12,7 @@ import {
 import { TableauExtractionError } from '../src/lib/extractor';
 import type { DashboardLayout, LayoutObject, WorkbookLayout } from '../src/lib/layoutTypes';
 import { isPartOfDashboard } from '../src/lib/layoutTypes';
-import { imageFitWords } from '../src/lib/layoutCore';
+import { imageFitWords, zoneCss, zoneIsDrawn, zoneLookWords } from '../src/lib/layoutCore';
 
 const ROOT = path.join(__dirname, '..');
 const FIXTURES = path.join(__dirname, 'fixtures');
@@ -899,5 +899,47 @@ describe('a sheet swap as real workbooks store it', () => {
     const b = extractLayoutFromXml(xml, 'x').dashboards[0].objects.find((o) => o.sheet === 'B');
     expect(b?.collapsed).toBeUndefined();
     expect(b ? isPartOfDashboard(b) : null).toBe(false);
+  });
+});
+
+describe('stored styling', () => {
+  const styled = (rule: string, value: string, zones = '<zone h="100000" id="1" name="Sheet One" w="100000" x="0" y="0"/>') =>
+    extractLayoutFromXml(
+      `<?xml version="1.0"?><workbook><worksheets><worksheet name="Sheet One"/></worksheets><dashboards><dashboard name="D">` +
+        `<style><style-rule element="dash-title"><format attr="background-color" value="#ff0000"/></style-rule>` +
+        `<style-rule element="${rule}"><format attr="color" value="#00ff00"/><format attr="background-color" value="${value}"/></style-rule></style>` +
+        `<size maxheight="800" maxwidth="1000" minheight="800" minwidth="1000"/><zones>${zones}</zones></dashboard></dashboards></workbook>`,
+    ).dashboards[0];
+
+  it('reads the background color of the dashboard from its own style rules, with the rule that holds it', () => {
+    expect(styled('table', '#1b1b1b').background).toEqual({ color: '#1b1b1b', rule: 'table' });
+    expect(styled('dashboard', '#f5f5f580').background).toEqual({ color: '#f5f5f580', rule: 'dashboard' });
+  });
+
+  it('reports no background when the file stores none, a transparent one, or something that is not a color', () => {
+    expect(inline('<zone h="100000" id="1" name="Sheet One" w="100000" x="0" y="0"/>').background).toBeUndefined();
+    expect(styled('table', '#ffffff00').background).toBeUndefined();
+    expect(styled('table', 'red; x').background).toBeUndefined();
+    expect(styled('dash-text', '#1b1b1b').background).toBeUndefined();
+  });
+
+  it('keeps the stored style of an object and of a container', () => {
+    const d = inline(
+      '<zone h="100000" id="1" type-v2="layout-flow" param="vert" w="100000" x="0" y="0">' +
+        '<zone h="50000" id="2" name="Sheet One" w="100000" x="0" y="0"><zone-style><format attr="border-color" value="#4e79a7"/><format attr="border-style" value="solid"/><format attr="border-width" value="1"/><format attr="margin" value="4"/><format attr="background-color" value="#f3faf9"/></zone-style></zone>' +
+        '<zone h="50000" id="3" type-v2="empty" w="100000" x="0" y="50000"><zone-style><format attr="border-style" value="none"/><format attr="border-width" value="0"/><format attr="background-color" value="#ff0000"/></zone-style></zone>' +
+        '<zone-style><format attr="background-color" value="#ffffff"/><format attr="padding" value="6"/></zone-style></zone>',
+    );
+    expect(zoneCss(byId(d, '2').style)).toEqual([
+      ['background-color', '#f3faf9'],
+      ['border', '1px solid #4e79a7'],
+      ['margin', '4px'],
+    ]);
+    const blank = byId(d, '3');
+    expect([blank.kind, zoneIsDrawn(blank.style), zoneLookWords(blank.style)]).toEqual(['blank', true, 'fill #ff0000']);
+    expect(zoneCss(d.containers[0].style)).toEqual([
+      ['background-color', '#ffffff'],
+      ['padding', '6px'],
+    ]);
   });
 });

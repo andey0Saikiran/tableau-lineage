@@ -95,6 +95,88 @@ export function canBeSheetZone(rawType: string | null): boolean {
   return !has(LEGEND_ZONE_TYPES) && !has(SIMPLE_ZONE_KINDS);
 }
 
+// ── What a zone's stored style draws ─────────────────────────────────────────
+
+const STORED_COLOR = /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/;
+const BORDER_STYLES = new Set(['solid', 'dashed', 'dotted']);
+const BOX_SIDES = ['top', 'right', 'bottom', 'left'];
+
+/**
+ * A stored color that a page can use as written: #rrggbb, or #rrggbbaa with transparency (the form the
+ * file writes; all 2,906 zone colors of the 283 test workbooks have one of the two). Null for anything
+ * else, and for a color that is fully transparent, which draws nothing.
+ */
+export function storedColor(v: string | null | undefined): string | null {
+  if (v == null || !STORED_COLOR.test(v)) return null;
+  if (v.length === 9 && v.slice(7) === '00') return null;
+  return v;
+}
+
+/** A stored size in pixels: a whole number from 0 to 9999. Null for anything else. */
+function storedPx(v: string | undefined): number | null {
+  return v != null && /^[0-9]{1,4}$/.test(v) ? Number(v) : null;
+}
+
+/**
+ * What the stored style of a zone draws, as CSS declarations in a fixed order: background-color, border,
+ * margin and its sides, padding and its sides. It holds only what the file stores, and only values that
+ * pass a strict check, because the workbook is untrusted and these strings go into generated code. A
+ * border with the style "none" or the width 0 draws nothing and is left out.
+ *
+ * Tableau calls margin the outer padding and padding the inner padding. The fill color and the border
+ * sit between the two, inside the stored box of the zone.
+ */
+export function zoneCss(style: Record<string, string>): [string, string][] {
+  const out: [string, string][] = [];
+  const get = (k: string): string | undefined => (Object.prototype.hasOwnProperty.call(style, k) ? style[k] : undefined);
+  const fill = storedColor(get('background-color'));
+  if (fill) out.push(['background-color', fill]);
+  const borderStyle = get('border-style');
+  const borderWidth = storedPx(get('border-width'));
+  if (borderStyle != null && BORDER_STYLES.has(borderStyle) && borderWidth != null && borderWidth > 0) {
+    const color = storedColor(get('border-color'));
+    out.push(['border', color ? `${borderWidth}px ${borderStyle} ${color}` : `${borderWidth}px ${borderStyle}`]);
+  }
+  for (const prop of ['margin', 'padding']) {
+    const all = storedPx(get(prop));
+    if (all != null) out.push([prop, `${all}px`]);
+    for (const side of BOX_SIDES) {
+      const v = storedPx(get(`${prop}-${side}`));
+      if (v != null) out.push([`${prop}-${side}`, `${v}px`]);
+    }
+  }
+  return out;
+}
+
+/** True when the stored style draws something of its own: a fill color or a border. */
+export function zoneIsDrawn(style: Record<string, string>): boolean {
+  return zoneCss(style).some(([k]) => k === 'background-color' || k === 'border');
+}
+
+/**
+ * The same facts in words, for the brief and for comments in the starter code:
+ * "fill #e6e6e6; border 1px solid #000000; margin 4px (top 8px); padding 6px". Empty when the file stores none.
+ */
+export function zoneLookWords(style: Record<string, string>): string {
+  const css = new Map(zoneCss(style));
+  const bits: string[] = [];
+  const fill = css.get('background-color');
+  if (fill) bits.push(`fill ${fill}`);
+  const border = css.get('border');
+  if (border) bits.push(`border ${border}`);
+  for (const prop of ['margin', 'padding']) {
+    const all = css.get(prop);
+    const sides: string[] = [];
+    for (const side of BOX_SIDES) {
+      const v = css.get(`${prop}-${side}`);
+      if (v != null) sides.push(`${side} ${v}`);
+    }
+    if (all != null) bits.push(sides.length > 0 ? `${prop} ${all} (${sides.join(', ')})` : `${prop} ${all}`);
+    else if (sides.length > 0) bits.push(`${prop} ${sides.join(', ')}`);
+  }
+  return bits.join('; ');
+}
+
 /**
  * Pixel box on the reference canvas, or null when the canvas has no pixel size.
  * Edges are rounded rather than sizes, so two zones that share an edge in

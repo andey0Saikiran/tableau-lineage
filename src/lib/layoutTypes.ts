@@ -368,6 +368,12 @@ export interface DashboardLayout extends LayoutVariant {
   /** Worksheets placed on this dashboard, in reading order, each once. */
   worksheets: string[];
   devices: DeviceLayout[];
+  /**
+   * The background color that the dashboard's own style rules store, as written (#rrggbb, or #rrggbbaa with
+   * transparency), and the name of the rule that holds it: "table" in most files, "dashboard" in some.
+   * Absent when the file stores none.
+   */
+  background?: { color: string; rule: string };
 }
 
 export interface WorkbookLayout {

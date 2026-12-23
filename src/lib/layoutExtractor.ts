@@ -29,6 +29,7 @@ import {
   finishVariant,
   hiddenWarnings,
   isHiddenWarning,
+  storedColor,
 } from './layoutCore';
 import type { RawLayoutContainer, RawLayoutObject } from './layoutCore';
 import { LAYOUT_UNITS, canBeShown } from './layoutTypes';
@@ -60,6 +61,8 @@ export { TableauExtractionError };
 const MAX_ZONES = 3000;
 const MAX_DEPTH = 40;
 const MAX_STYLE_PAIRS = 24;
+/** Most style rules, and most formats in one rule, read from a dashboard's own style. */
+const MAX_STYLE_RULES = 200;
 const MAX_TEXT = 5000;
 const MAX_LABEL = 60;
 const MAX_NAME = 80;
@@ -337,6 +340,26 @@ function readStyle(zone: Element): Record<string, string> {
     n++;
   }
   return out;
+}
+
+/**
+ * The background color a dashboard's own style rules store. Real files hold it in the rule "table"
+ * (57 dashboards of the test workbooks) or in the rule "dashboard" (18), never in both.
+ */
+function readDashBackground(d: Element): { color: string; rule: string } | undefined {
+  const style = firstChild(d, 'style');
+  if (!style) return undefined;
+  let found: { color: string; rule: string } | undefined;
+  for (const rule of childElements(style, 'style-rule').slice(0, MAX_STYLE_RULES)) {
+    const element = attr(rule, 'element');
+    if (element !== 'table' && element !== 'dashboard') continue;
+    for (const f of childElements(rule, 'format').slice(0, MAX_STYLE_RULES)) {
+      if (attr(f, 'attr') !== 'background-color') continue;
+      const color = storedColor(attr(f, 'value'));
+      if (color && (!found || element === 'table')) found = { color, rule: element };
+    }
+  }
+  return found;
 }
 
 const OPTION_ATTRS = ['values', 'show-apply', 'show-all', 'custom-title', 'show-domain', 'show-null-ctrls'];
@@ -1060,7 +1083,8 @@ export function extractLayoutFromXml(xmlString: string, fileLabel = 'Tableau Wor
           worksheets.push(o.sheet);
         }
       }
-      dashboards.push({ ...base, name: dashName, isStory, storyPoints, worksheets, devices });
+      const background = readDashBackground(d);
+      dashboards.push({ ...base, name: dashName, isStory, storyPoints, worksheets, devices, ...(background ? { background } : {}) });
     });
   }
 

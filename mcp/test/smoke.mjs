@@ -714,6 +714,25 @@ try {
     const junkRes = await call('list_dashboards', { path: junk });
     check('a file that is not a workbook still says so', junkRes.isError === true && /Not a readable Tableau workbook/.test(textOf(junkRes)), textOf(junkRes).slice(0, 80));
 
+    // Colors, borders and spacing the file stores on the layout.
+    const styledPath = path.join(probeDir, 'styled.twb');
+    fs.writeFileSync(styledPath, `<?xml version='1.0'?><workbook><worksheets><worksheet name='Chart'/></worksheets><dashboards><dashboard name='Styled'>`
+      + `<style><style-rule element='table'><format attr='background-color' value='#1b1b1b'/></style-rule></style>`
+      + `<size maxheight='600' maxwidth='800' minheight='600' minwidth='800'/><zones><zone h='100000' id='1' param='vert' type-v2='layout-flow' w='100000' x='0' y='0'>`
+      + `<zone h='100000' id='2' name='Chart' w='100000' x='0' y='0'><zone-style><format attr='border-color' value='#4e79a7'/><format attr='border-style' value='solid'/>`
+      + `<format attr='border-width' value='1'/><format attr='margin' value='4'/><format attr='background-color' value='#f3faf9'/></zone-style></zone>`
+      + `<zone-style><format attr='border-style' value='none'/><format attr='border-width' value='0'/><format attr='background-color' value='#ffffff'/></zone-style></zone></zones></dashboard></dashboards></workbook>`);
+    const styledLayout = JSON.parse(textOf(await call('get_dashboard_layout', { path: styledPath })));
+    const styledChart = styledLayout.objects?.find((o) => o.slot === 'sheet-chart');
+    check('layout returns the fill, border and margin the file stores on an object and a container, and the dashboard background',
+      styledLayout.background?.color === '#1b1b1b' && styledLayout.background?.rule === 'table'
+      && JSON.stringify(styledChart?.style) === JSON.stringify({ 'background-color': '#f3faf9', border: '1px solid #4e79a7', margin: '4px' })
+      && JSON.stringify(styledLayout.containers?.[0]?.style) === JSON.stringify({ 'background-color': '#ffffff' }),
+      JSON.stringify([styledLayout.background, styledChart?.style, styledLayout.containers?.[0]?.style]));
+    const plainLayout = JSON.parse(textOf(await call('get_dashboard_layout', { path: probe, dashboard: 'Sales ' })));
+    check('layout leaves style and background out when the file stores none',
+      plainLayout.background === undefined && plainLayout.objects.every((o) => o.style === undefined), JSON.stringify(plainLayout.background));
+
     // Names that are also Object.prototype members must behave like any other name.
     const protoFilters = await call('list_filters', { path: probe });
     check('a worksheet named constructor does not break list_filters',

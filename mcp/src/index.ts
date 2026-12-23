@@ -39,6 +39,7 @@ import { extractWorksheetSpecsFromXml } from '../../src/lib/worksheetSpec';
 import { extractInteractionsFromXml } from '../../src/lib/interactions';
 import { extractDataModelFromXml } from '../../src/lib/dataModel';
 import { renderWireframeText } from '../../src/lib/layoutWireframe';
+import { zoneCss } from '../../src/lib/layoutCore';
 import { buildManifest, buildMigrationBrief } from '../../src/lib/migrationBrief';
 import type { BriefInput } from '../../src/lib/migrationBrief';
 import { checkMigration } from '../../src/lib/migrationCheck';
@@ -966,6 +967,18 @@ function showHideJson(objects: LayoutObject[]): {
   };
 }
 
+/**
+ * The stored fill color, border, margin and padding of a zone as CSS declarations, or undefined when the
+ * file stores none. The keys are the fixed property names zoneCss writes, never workbook text.
+ */
+function styleJson(style: Record<string, string>): Record<string, string> | undefined {
+  const css = zoneCss(style);
+  if (css.length === 0) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of css) out[k] = v;
+  return out;
+}
+
 function objectJson(o: LayoutObject, arranged: boolean) {
   return {
     slot: o.slot,
@@ -1000,6 +1013,7 @@ function objectJson(o: LayoutObject, arranged: boolean) {
     collapsed: o.collapsed,
     itemName: o.itemName,
     options: o.options,
+    style: styleJson(o.style),
   };
 }
 
@@ -1016,6 +1030,7 @@ function containerJson(c: LayoutContainer, arranged: boolean) {
     visibleWhen: c.visibleWhen,
     shownWhile: c.shownWhile,
     name: c.name,
+    style: styleJson(c.style),
     ...(arranged ? { px: c.px } : {}),
   };
 }
@@ -1090,7 +1105,7 @@ server.registerTool(
     title: 'Get the layout of a dashboard',
     annotations: { readOnlyHint: true, openWorldHint: false },
     description:
-      'The stored position and size of every object on one dashboard (charts, filters, parameter controls, legends, text, images, buttons) in pixels and percentages, which objects float, hidden objects, the field or parameter (shownWhile) or the show/hide button (toggledBy) that shows and hides an object, which makes it part of the dashboard even when it is stored as hidden, worksheets stored with no height or width (collapsed: the closed side of a sheet swap, with the objects that share its container), the container nesting with the names the author gave containers, the actions that start from or act on the dashboard (kind, trigger, source, targets, fields), a text wireframe, and the thumbnail image the workbook embeds for the dashboard when it has one. Each object carries a stable slot id to put on the matching element in the rebuilt app. Text objects return the stored text, with textCutAt and textLength when it was cut. device selects a phone or tablet layout by name: an automatic stack layout returns the stacking order and fixed heights, because positions are not stored for it. Reads stored structure, not rendered pixels, so colors, fonts and number formats are not covered. dashboard may be left out when the workbook has only one. ' + NULLS_NOTICE + ' ' + DATA_NOTICE,
+      'The stored position and size of every object on one dashboard (charts, filters, parameter controls, legends, text, images, buttons) in pixels and percentages, which objects float, hidden objects, the field or parameter (shownWhile) or the show/hide button (toggledBy) that shows and hides an object, which makes it part of the dashboard even when it is stored as hidden, worksheets stored with no height or width (collapsed: the closed side of a sheet swap, with the objects that share its container), the container nesting with the names the author gave containers, the fill color, border, margin and padding the file stores on each object and container (style, as CSS; margin is what Tableau calls outer padding and sits inside the stored box, around the fill and the border), the background color the dashboard stores (background), the actions that start from or act on the dashboard (kind, trigger, source, targets, fields), a text wireframe, and the thumbnail image the workbook embeds for the dashboard when it has one. Each object carries a stable slot id to put on the matching element in the rebuilt app. Text objects return the stored text, with textCutAt and textLength when it was cut. device selects a phone or tablet layout by name: an automatic stack layout returns the stacking order and fixed heights, because positions are not stored for it. Reads stored structure, not rendered pixels, so the colors inside the charts, fonts and number formats are not covered. dashboard may be left out when the workbook has only one. ' + NULLS_NOTICE + ' ' + DATA_NOTICE,
     inputSchema: {
       path: pathArg,
       dashboard: z.string().optional().describe('Dashboard name. Optional when the workbook has only one.'),
@@ -1129,6 +1144,7 @@ server.registerTool(
         workbook: e.label,
         dashboard: dash.name,
         isStory: dash.isStory,
+        background: dash.background,
         device: dev ? { name: dev.name, arrangement: dev.arrangement, autoGenerated: dev.autoGenerated } : null,
         ...(stacked && dev
           ? {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { baseSlot, col12Span, coverage, readingOrder, slugify, toPxRect } from '../src/lib/layoutCore';
+import { baseSlot, col12Span, coverage, readingOrder, slugify, storedColor, toPxRect, zoneCss, zoneIsDrawn, zoneLookWords } from '../src/lib/layoutCore';
 import { demoDashboard, makeCanvas, makeVariant } from './helpers/layoutFactory';
 
 describe('slot ids', () => {
@@ -107,5 +107,72 @@ describe('diagnostics', () => {
     expect(w).toMatch(/Automatic sizing/);
     expect(floatOnly.objects[0].px).toBeNull();
     expect(floatOnly.objects[0].pct).toEqual({ x: 1, y: 1, w: 50, h: 8 });
+  });
+});
+
+describe('what the stored style of a zone draws', () => {
+  const full = { 'border-color': '#000000', 'border-style': 'solid', 'border-width': '2', margin: '4', 'margin-top': '8', padding: '6', 'background-color': '#e6e6e6' };
+
+  it('writes the fill, a drawn border and the stored spacing as CSS in a fixed order', () => {
+    expect(zoneCss(full)).toEqual([
+      ['background-color', '#e6e6e6'],
+      ['border', '2px solid #000000'],
+      ['margin', '4px'],
+      ['margin-top', '8px'],
+      ['padding', '6px'],
+    ]);
+    expect(zoneCss({ 'border-style': 'dashed', 'border-width': '1' })).toEqual([['border', '1px dashed']]);
+    expect(zoneCss({ margin: '0' })).toEqual([['margin', '0px']]);
+  });
+
+  it('leaves out a border that draws nothing and a fill that is fully transparent', () => {
+    expect(zoneCss({ 'border-style': 'none', 'border-width': '0', 'border-color': '#000000', 'background-color': '#ffffff00' })).toEqual([]);
+    expect(zoneCss({ 'border-style': 'solid', 'border-width': '0' })).toEqual([]);
+    expect(zoneCss({ 'border-style': 'none', 'border-width': '3' })).toEqual([]);
+    expect(zoneCss({})).toEqual([]);
+  });
+
+  it('keeps a color with transparency as the file writes it', () => {
+    expect(storedColor('#4998946d')).toBe('#4998946d');
+    expect(storedColor('#ECECEC')).toBe('#ECECEC');
+    expect(storedColor('#00000000')).toBeNull();
+    expect(storedColor(null)).toBeNull();
+  });
+
+  it('refuses anything that is not a color, a known border style or a whole number of pixels', () => {
+    const hostile = {
+      'background-color': 'red; } body { display: none',
+      'border-style': 'solid; background: url(x)',
+      'border-width': '1; x',
+      'border-color': 'javascript:alert(1)',
+      margin: '4px',
+      padding: '-3',
+      'margin-left': '1e3',
+      'padding-top': '12345',
+    };
+    expect(zoneCss(hostile)).toEqual([]);
+    expect(zoneLookWords(hostile)).toBe('');
+    for (const v of ['#fff', '#12345', '#1234567', '#gggggg', 'rgb(0,0,0)', ' #ffffff', '#ffffff\n', '']) expect(storedColor(v), JSON.stringify(v)).toBeNull();
+    expect(zoneCss({ 'border-style': 'solid', 'border-width': '1', 'border-color': 'red' })).toEqual([['border', '1px solid']]);
+  });
+
+  it('reads only its own keys, so a style named like an Object property changes nothing', () => {
+    const odd = Object.create({ 'background-color': '#ff0000' }) as Record<string, string>;
+    expect(zoneCss(odd)).toEqual([]);
+    expect(zoneCss({ constructor: '#ff0000', toString: '4' } as unknown as Record<string, string>)).toEqual([]);
+  });
+
+  it('calls a zone drawn when it has a fill or a border, not for spacing alone', () => {
+    expect(zoneIsDrawn(full)).toBe(true);
+    expect(zoneIsDrawn({ 'background-color': '#ff0000' })).toBe(true);
+    expect(zoneIsDrawn({ 'border-style': 'dotted', 'border-width': '1' })).toBe(true);
+    expect(zoneIsDrawn({ margin: '4', padding: '6' })).toBe(false);
+    expect(zoneIsDrawn({ 'border-style': 'none', 'border-width': '0', 'border-color': '#000000' })).toBe(false);
+  });
+
+  it('says the same in words', () => {
+    expect(zoneLookWords(full)).toBe('fill #e6e6e6; border 2px solid #000000; margin 4px (top 8px); padding 6px');
+    expect(zoneLookWords({ 'margin-top': '8', 'margin-left': '2' })).toBe('margin top 8px, left 2px');
+    expect(zoneLookWords({ 'border-style': 'none', 'border-width': '0' })).toBe('');
   });
 });
