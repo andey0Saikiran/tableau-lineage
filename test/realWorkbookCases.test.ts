@@ -167,6 +167,13 @@ describe('a column the author renamed, on a data source built on a file', () => 
     expect(dead).toContain('Shop: buyer_name');
     expect(audit.dead.find((d) => d.name === 'Old Code')?.hidden).toBe(true);
   });
+
+  it('does not list the row count Tableau generates for a table as a column, used or not', () => {
+    expect(result.allColumns.filter((c) => c.internal_name.includes('__tableau_internal_object_id__'))).toEqual([]);
+    expect(shop.map((c) => c.name)).not.toContain('buyers.csv');
+    expect(dead).not.toContain('Shop: buyers.csv');
+    expect(dead).not.toContain('Shop: Sales');
+  });
 });
 
 describe('stored SQL that names a renamed column by its database name', () => {
@@ -193,8 +200,12 @@ describe('a formula that counts the rows of a table', () => {
   it('reads the two bracket groups as one reference, to the table as Tableau names it', () => {
     const f = calc('Average Sale');
     expect(f.formula).toBe('SUM([Net Amount]) / COUNT([Sales])');
-    expect(f.ingredients).toEqual(['Net Amount', 'Sales']);
-    expect(f.table_counts).toEqual(['Sales']);
+    expect(f.table_row_counts).toEqual(['Sales']);
+  });
+
+  it('does not list the table among the fields the formula depends on', () => {
+    expect(calc('Average Sale').ingredients).toEqual(['Net Amount']);
+    expect(calc('Unknown Table Rows').ingredients).toEqual([]);
   });
 
   it('gives no dependency that is a marker or an id ending in a 32-character code', () => {
@@ -205,24 +216,24 @@ describe('a formula that counts the rows of a table', () => {
         expect(name).not.toMatch(/_[0-9A-F]{32}$/);
       }
     }
-    expect(result.rawFields).toEqual(['Net Amount', 'Sales', 'returns.csv']);
+    expect(result.rawFields).toEqual(['Net Amount']);
   });
 
   it('names a table the file does not describe by its id without the code', () => {
     const f = calc('Unknown Table Rows');
     expect(f.formula).toBe('COUNT([returns.csv])');
-    expect(f.table_counts).toEqual(['returns.csv']);
+    expect(f.table_row_counts).toEqual(['returns.csv']);
   });
 
   it('does not count a table that is only named inside a comment', () => {
     const f = calc('Rows Noted');
     expect(f.formula).toBe('1 // COUNT([buyers.csv])');
     expect(f.ingredients).toEqual([]);
-    expect(f.table_counts).toBeUndefined();
+    expect(f.table_row_counts).toBeUndefined();
   });
 
   it('leaves the key out of a calculation that counts no table', () => {
     const plain = extractFromXml(fixture('spec-sheets.twb'), 'spec-sheets.twb');
-    for (const f of plain.fields) expect('table_counts' in f).toBe(false);
+    for (const f of plain.fields) expect('table_row_counts' in f).toBe(false);
   });
 });

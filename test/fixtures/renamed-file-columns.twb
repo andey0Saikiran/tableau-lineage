@@ -4,8 +4,10 @@
      brackets, and the data source's element for a column the author renamed comes
      after it. Also here: a logical table shown under another name than the file it
      holds, a formula that counts the rows of a table, the same reference inside a
-     comment, a query whose SQL names a renamed column by its database name, and an
-     extract that stores a column's table as the logical table's id. -->
+     comment, a query whose SQL names a renamed column by its database name, an
+     extract that stores a column's table as the logical table's id, and the row
+     count Tableau generates for a table, stored once as a plain column and once
+     under a feature prefix. -->
 <workbook xmlns:user='http://www.tableausoftware.com/xml/user'>
   <datasources>
     <datasource caption='Shop' inline='true' name='federated.shop9'>
@@ -87,6 +89,7 @@
         <calculation class='tableau' formula='COUNT([__tableau_internal_object_id__].[returns.csv_2123456789ABCDEF0123456789ABCDEF])' />
       </column>
       <_.fcp.ObjectModelTableType.true...column caption='Sales' datatype='table' name='[__tableau_internal_object_id__].[sales.csv_0123456789ABCDEF0123456789ABCDEF]' role='measure' type='quantitative' />
+      <column caption='buyers.csv' datatype='table' name='[__tableau_internal_object_id__].[buyers.csv_1123456789ABCDEF0123456789ABCDEF]' role='measure' type='quantitative' />
       <_.fcp.ObjectModelEncapsulateLegacy.true...object-graph>
         <objects>
           <object caption='Sales' id='sales.csv_0123456789ABCDEF0123456789ABCDEF'>

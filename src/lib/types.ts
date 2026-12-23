@@ -9,13 +9,14 @@ export interface CalculatedField {
   datasource: string;
   field_name: string;
   formula: string;
+  /** The fields the formula names, calculated or not. Parameters and tables are listed apart. */
   ingredients: string[];
   /**
-   * Names in `ingredients` that are not fields: each is a table of the data model, and the formula
-   * uses the row count Tableau generates for it ("Orders (Count)", written COUNT([Orders])).
-   * Left out when the formula uses none.
+   * Tables of the data model whose rows the formula counts. Tableau generates a row count for each
+   * table ("Orders (Count)") and a formula writes it COUNT([Orders]). A table is not a field, so it
+   * is not in `ingredients`. Left out when the formula counts none.
    */
-  table_counts?: string[];
+  table_row_counts?: string[];
   parameter_dependencies: string[];
   field_type: FieldType;
   is_table_calc: boolean;

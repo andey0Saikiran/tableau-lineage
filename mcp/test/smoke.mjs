@@ -777,13 +777,48 @@ try {
       !renamedDead.includes('Sold On') && !renamedDead.includes('sold_on') && !renamedDead.includes('Net Amount') && !renamedDead.includes('net_amt')
       && !renamedDead.includes('Stock Id') && renamedDead.includes('Old Code') && !renamedDead.includes('legacy_code') && renamedDead.includes('Shelf'),
       JSON.stringify(renamedDead));
+    check('audit_workbook: the row count Tableau generates for a table is not listed as an unused column',
+      !renamedDead.includes('buyers.csv') && !renamedDead.includes('Sales'), JSON.stringify(renamedDead));
     const renamedCalcs = JSON.parse(textOf(await call('list_calculated_fields', { path: renamedPath }))).fields;
     const avgSale = renamedCalcs.find((f) => f.field_name === 'Average Sale');
-    check('list_calculated_fields: the row count of a table is one dependency, named as Tableau names the table',
-      avgSale?.formula === 'SUM([Net Amount]) / COUNT([Sales])' && JSON.stringify(avgSale.depends_on_fields) === '["Net Amount","Sales"]'
+    check('list_calculated_fields: the row count of a table is named apart from the fields, as Tableau names the table',
+      avgSale?.formula === 'SUM([Net Amount]) / COUNT([Sales])' && JSON.stringify(avgSale.depends_on_fields) === '["Net Amount"]'
       && JSON.stringify(avgSale.depends_on_table_row_counts) === '["Sales"]'
       && renamedCalcs.every((f) => !JSON.stringify(f).includes('__tableau_internal_object_id__')),
       JSON.stringify(avgSale));
+
+    // What stands in a formula in brackets and is not a field: a table, another data source, Parameters.
+    const blendPath = path.join(fixtures, 'table-count-and-blend.twb');
+    const blendOverview = JSON.parse(textOf(await call('analyze_workbook', { path: blendPath })));
+    check('analyze_workbook: raw_fields holds fields only, no table and no data source',
+      JSON.stringify(blendOverview.raw_fields) === '["Amount","Order Id","Target Amount"]' && blendOverview.stats?.raw_fields === 3,
+      JSON.stringify(blendOverview.raw_fields));
+    const perId = JSON.parse(textOf(await call('get_field', { path: blendPath, field: 'Orders Per Id' })));
+    const perIdField = perId.matches?.[0] ?? perId.field ?? perId;
+    check('get_field: a counted table is in table_row_counts and not in ingredients',
+      JSON.stringify(perIdField.ingredients) === '["Order Id"]' && JSON.stringify(perIdField.table_row_counts) === '["Orders"]'
+      && perIdField.formula === 'COUNT([Orders]) / COUNTD([Order Id])', JSON.stringify(perId).slice(0, 400));
+    const perIdTrace = JSON.parse(textOf(await call('trace_dependencies', { path: blendPath, field: 'Orders Per Id' })));
+    const upstream = perIdTrace.upstream ?? perIdTrace;
+    check('trace_dependencies: the table is on the node, and only the field is under depends_on',
+      JSON.stringify(upstream.table_row_counts) === '["Orders"]'
+      && JSON.stringify((upstream.depends_on ?? []).map((d) => [d.field, d.kind])) === '[["Order Id","raw"]]', JSON.stringify(perIdTrace).slice(0, 400));
+    const blendGraph = JSON.parse(textOf(await call('get_lineage_graph', { path: blendPath })));
+    const graphIds = blendGraph.nodes.map((n) => n.id);
+    check('get_lineage_graph: no node for a table or a data source, and the calculation says which table it counts',
+      !graphIds.includes('Orders') && !graphIds.includes('federated.om1') && !graphIds.includes('Orders Model')
+      && JSON.stringify(blendGraph.nodes.find((n) => n.id === 'Orders Per Id')?.table_row_counts) === '["Orders"]'
+      && blendGraph.edges.every((e) => graphIds.includes(e.source) && graphIds.includes(e.target)), JSON.stringify(blendGraph.nodes));
+    const gap = JSON.parse(textOf(await call('list_calculated_fields', { path: blendPath, filter: 'Gap' }))).fields[0];
+    check('list_calculated_fields: a field of another data source is one dependency, shown with that data source by its caption',
+      gap?.formula === 'SUM([Target Amount]) - SUM([Orders Model].[Amount])' && JSON.stringify(gap.depends_on_fields) === '["Amount","Target Amount"]',
+      JSON.stringify(gap));
+    const blendAudit = JSON.parse(textOf(await call('audit_workbook', { path: blendPath })));
+    const blendDead = blendAudit.unused.map((u) => `${u.datasource}: ${u.name} (${u.confidence})`);
+    check('audit_workbook: tables, data sources and quoted SQL names are told apart from fields',
+      JSON.stringify(blendDead) === JSON.stringify(['Ledger: memo (unused)', 'Orders Model: Old Rate Calc (unused)', 'Orders Model: Orders (unused)',
+        'Orders Model: Rate (unused)', 'Orders Model: Return Ref (unused)', 'Parameters: Rate (likely-unused)', 'Targets: Orders Model (unused)']),
+      JSON.stringify(blendDead));
     const renamedBrief = textOf(await call('get_migration_brief', { path: renamedPath }));
     check('get_migration_brief: each table is listed once with its logical name, and no internal id is printed',
       renamedBrief.includes('- Tables: `sales.csv` = `[sales#csv]` (logical table `Sales`), `buyers.csv` = `[buyers#csv]`')

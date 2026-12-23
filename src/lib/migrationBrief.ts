@@ -281,26 +281,51 @@ function innerName(label: string): string | null {
   return label.slice(open + 1, -1);
 }
 
-/** Names written as [Name] inside text, such as the caption of a calculation typed on a shelf. Bounded, no pattern matching. */
-function bracketNames(text: string, max = 50): string[] {
-  const out: string[] = [];
+/**
+ * Names written as [Name] inside text, such as the caption of a calculation typed on a shelf.
+ * `fields` are the names that can be fields. `tables` are tables whose row count the text uses,
+ * written [__tableau_internal_object_id__].[Orders_1A2B...]: the first group is a marker and the
+ * second is the table's id, which ends in a 32-character code. A group in front of a dot names
+ * where the next one comes from (a data source, or Parameters) and is left out.
+ * Bounded, no pattern matching.
+ */
+export function bracketRefs(text: string, max = 50): { fields: string[]; tables: string[] } {
+  const fields: string[] = [];
+  const tables: string[] = [];
   let at = text.indexOf('[');
-  // The row count of a table is written [__tableau_internal_object_id__].[Orders_1A2B...]: the first
-  // group is a marker and the second is the table's id, which ends in a 32-character code.
   let tableId = false;
-  while (at >= 0 && out.length < max) {
+  while (at >= 0 && fields.length + tables.length < max) {
     const end = text.indexOf(']', at + 1);
     if (end < 0) break;
     const name = text.slice(at + 1, end);
-    if (name === TABLE_OBJECT) tableId = true;
-    else {
-      const shown = tableId ? name.replace(/_[0-9A-Fa-f]{32}$/, '') : name;
-      tableId = false;
-      if (shown !== '' && shown.length <= 200) out.push(shown);
+    // Is the next thing after this group a dot and another group?
+    let k = end + 1;
+    while (k < text.length && k < end + 64 && (text[k] === ' ' || text[k] === '\t' || text[k] === '\r' || text[k] === '\n')) k++;
+    let qualifies = false;
+    if (text[k] === '.') {
+      k++;
+      while (k < text.length && k < end + 128 && (text[k] === ' ' || text[k] === '\t' || text[k] === '\r' || text[k] === '\n')) k++;
+      qualifies = text[k] === '[';
     }
+    if (name === TABLE_OBJECT) tableId = true;
+    else if (tableId) {
+      tableId = false;
+      const shown = name.replace(/_[0-9A-Fa-f]{32}$/, '');
+      if (shown !== '' && shown.length <= 200 && tables.indexOf(shown) < 0) tables.push(shown);
+    } else if (!qualifies && name !== '' && name.length <= 200) fields.push(name);
     at = text.indexOf('[', end + 1);
   }
-  return out;
+  return { fields, tables };
+}
+
+function bracketNames(text: string, max = 50): string[] {
+  return bracketRefs(text, max).fields;
+}
+
+/** The dependency keys of a calculation the reader knows only by its text. */
+function adhocDependencies(text: string): { ingredients: string[]; table_row_counts?: string[] } {
+  const refs = bracketRefs(text);
+  return refs.tables.length > 0 ? { ingredients: refs.fields, table_row_counts: refs.tables } : { ingredients: refs.fields };
 }
 
 const PSEUDO_NAMES = new Set(['Measure Names', 'Measure Values', ':Measure Names', ':Measure Values']);
@@ -506,7 +531,7 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
         datasource: datasource ?? '',
         field_name: name,
         formula: '',
-        ingredients: bracketNames(name),
+        ...adhocDependencies(name),
         parameter_dependencies: [],
         field_type: 'calculated',
         is_table_calc: false,
@@ -532,7 +557,7 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
         datasource: f.scopeDatasource ?? datasource ?? '',
         field_name: c.name,
         formula: c.formula,
-        ingredients: bracketNames(c.formula),
+        ...adhocDependencies(c.formula),
         parameter_dependencies: [],
         field_type: 'calculated',
         is_table_calc: false,
@@ -1916,7 +1941,7 @@ function sectionCalcs(plan: Plan, input: BriefInput): string[] {
       return code(n) + (hit ? ` (${code(hit.id)})` : '');
     });
     if (deps.length > 0) lines.push(`- Depends on: ${limited(deps, 20)}`);
-    const counted = f.table_counts ?? [];
+    const counted = f.table_row_counts ?? [];
     if (counted.length > 0) {
       lines.push(
         `- ${limited(counted.map(code), 10)} in the formula ${counted.length === 1 ? 'is a table of the data model, not a field' : 'are tables of the data model, not fields'}: COUNT of a table is the row count Tableau generates for it.`,

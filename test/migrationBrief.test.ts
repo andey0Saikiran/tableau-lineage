@@ -2675,8 +2675,8 @@ describe('brief of a workbook whose logical tables carry other names than the fi
     expect(lines.filter((l) => l.startsWith('- Tables:'))).toHaveLength(1);
   });
 
-  it('says that a table named in a formula is a table, not a field', () => {
-    expect(lines).toContain('- Depends on: `Net Amount`, `Sales`');
+  it('says that a table named in a formula is a table, not a field, and keeps it out of the fields it depends on', () => {
+    expect(lines).toContain('- Depends on: `Net Amount`');
     expect(lines).toContain('- `Sales` in the formula is a table of the data model, not a field: COUNT of a table is the row count Tableau generates for it.');
   });
 

@@ -63,7 +63,7 @@ Requires Node.js 18+.
 | `audit_workbook` | Unused fields and parameters (graded by confidence, with reasons), duplicate calculations, and performance findings with severities and fixes |
 | `diff_workbooks` | Semantic diff of two versions: calculations added, removed, renamed or edited (each edit with the downstream fields it affects), plus parameters, filters, sheets, dashboards, data sources and SQL |
 | `analyze_workbook` | Overview: stats, data sources, calculated fields by type, parameters, raw fields |
-| `list_calculated_fields` | Every calculation with formula, type, and direct dependencies (a table whose rows the formula counts is named apart from the fields); optional substring filter |
+| `list_calculated_fields` | Every calculation with formula, type, and direct dependencies (a table whose rows the formula counts is named apart from the fields, in `depends_on_table_row_counts`); optional substring filter |
 | `get_field` | One field in full detail, including everything that directly uses it |
 | `trace_dependencies` | Upstream tree (down to raw columns and parameters) plus transitive downstream impact |
 | `list_parameters` | Parameters with values, datatypes, allowed values, and which fields use them |
@@ -92,6 +92,8 @@ Every tool takes a `path` to a local `.twbx` or `.twb` file, except `diff_workbo
 - The workbook XML may be up to 150 MB and 500,000 XML elements (a `.twbx` is read as a whole and only the XML inside it is decompressed). A larger one is refused with a message that names the limit. The site accepts a file up to 500 MB.
 - A `.twbx` may be up to 2 GB. For a larger one, unzip it and pass the `.twb` inside.
 - A tool result over 400,000 characters is not returned. The answer says how large it would have been and how to ask for less.
+- `audit_workbook` decides by the name Tableau shows. When two columns are shown under the same name and one is in use, the other is not listed as unused. What Tableau generates itself (the row count of a table, Measure Names) is not counted as a column.
+- `get_lineage_graph` and `trace_dependencies` match fields by name, without regard to capital letters and outer spaces. When a column or a parameter has the same name as a calculation that uses it, the graph draws the calculation as depending on itself. Two calculations of the same name in different data sources are one node of the graph.
 
 ## Privacy Policy
 

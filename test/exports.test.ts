@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { extractFromTwbx } from '../src/lib/extractor';
+import { extractFromTwbx, extractFromXml } from '../src/lib/extractor';
 import { extractFiltersFromTwbx, extractWorksheetsFromTwbx } from '../src/lib/filterExtractor';
 import { extractSqlFromTwbx } from '../src/lib/sqlExtractor';
 import {
@@ -88,6 +88,41 @@ describe('markdown handover document', () => {
     expect(withSql).toContain('## Stored SQL');
     expect(withSql).toContain('```sql');
     expect(withSql).toContain('sp_monthly_sales');
+  });
+});
+
+describe('a calculation that counts the rows of a table, and one that reads another data source', () => {
+  const FILE = 'table-count-and-blend.twb';
+  const xml = fs.readFileSync(path.join(__dirname, 'fixtures', FILE), 'utf8');
+  const bundle: AnalysisBundle = { result: extractFromXml(xml, FILE) };
+  const md = buildMarkdown(bundle).split('\n');
+  const csv = buildCsv(bundle).split('\r\n');
+  const after = (heading: string) => md.slice(md.indexOf(heading), md.indexOf(heading) + 9);
+
+  it('names the table on its own line in the document, not among the fields', () => {
+    const block = after('#### Orders Per Id');
+    expect(block).toContain('COUNT([Orders]) / COUNTD([Order Id])');
+    expect(block).toContain('- Depends on: Order Id');
+    expect(block).toContain('- Counts the rows of table: Orders');
+  });
+
+  it('writes no such line for a calculation that counts no table', () => {
+    expect(after('#### Gap').some((l) => l.startsWith('- Counts the rows of'))).toBe(false);
+    expect(md.filter((l) => l.startsWith('- Counts the rows of'))).toHaveLength(1);
+  });
+
+  it('shows the other data source by its caption and lists its field once', () => {
+    const block = after('#### Gap');
+    expect(block).toContain('SUM([Target Amount]) - SUM([Orders Model].[Amount])');
+    expect(block).toContain('- Depends on: Amount, Target Amount');
+  });
+
+  it('keeps the table and the data source out of the field dependencies of the CSV', () => {
+    const row = (name: string) => csv.find((l) => l.includes(`"${name}"`))!;
+    expect(row('Orders Per Id')).toContain('"COUNT([Orders]) / COUNTD([Order Id])","Order Id",""');
+    expect(row('Gap')).toContain('"Amount, Target Amount",""');
+    expect(csv.join('\n')).not.toContain('federated.om1');
+    expect(csv.join('\n')).not.toContain('__tableau_internal_object_id__');
   });
 });
 

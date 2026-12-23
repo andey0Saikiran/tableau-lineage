@@ -62,6 +62,12 @@ const LOD_RE = /\{\s*(FIXED|INCLUDE|EXCLUDE)\b/i;
 // `[Parameters].[X]`) so they stay distinguishable from a same-named field
 // reference. Stripped from the stored formula before output.
 const PARAM_TAG = String.fromCharCode(1); // U+0001, cannot appear in a real caption
+const TABLE_TAG = String.fromCharCode(2); // U+0002, marks a table whose generated row count a formula uses
+const DS_TAG = String.fromCharCode(3); // U+0003, marks the data source written in front of another data source's field
+/** Tableau writes this in front of a table's id where a formula or a column means the table's row count. */
+const TABLE_ROW_COUNT_PREFIX = '[__tableau_internal_object_id__].';
+/** The stored name of Measure Names, the field Tableau generates to hold the names of the measures. */
+const MEASURE_NAMES = '[:Measure Names]';
 
 /**
  * True only for a real workbook-level <datasource>.
@@ -138,6 +144,7 @@ interface ExtractState {
   fieldNames: Set<string>;
   /** Tables of the newer data model: the id the file uses for one -> the name Tableau shows. */
   tableCaptions: Map<string, string>;
+  dataSources: Map<string, NamedDataSource>; // internal name -> what a formula needs of it
 }
 
 function newState(): ExtractState {
@@ -150,6 +157,7 @@ function newState(): ExtractState {
     calculatedFields: [],
     fieldNames: new Set(),
     tableCaptions: new Map(),
+    dataSources: new Map(),
   };
 }
 
@@ -312,6 +320,36 @@ function collectTableCaptions(root: Element, s: ExtractState): void {
   }
 }
 
+interface NamedDataSource {
+  /** The name Tableau shows for the data source. */
+  caption: string;
+  el: Element;
+  /** False for the empty copy of a data source that a worksheet holds. */
+  hasColumns: boolean;
+  /** Its own column captions, read the first time a formula names it. */
+  own?: DsCaptions;
+}
+
+/**
+ * The data sources by the name the file uses for them. A formula in one data source reads a field
+ * of another one (a blend) as [federated.0abc...].[Sales]: the first group is that name.
+ * The file repeats a data source as an empty element inside each worksheet, so the element that
+ * holds the columns is the one kept.
+ */
+function collectDataSources(root: Element, s: ExtractState): void {
+  const all = root.getElementsByTagName('datasource');
+  for (let i = 0; i < all.length; i++) {
+    const el = all[i];
+    const name = el.getAttribute('name');
+    if (!name || name.toLowerCase() === 'parameters') continue;
+    const had = s.dataSources.get(name);
+    if (had && had.hasColumns) continue;
+    const hasColumns = el.getElementsByTagName('column').length > 0;
+    if (had && !hasColumns) continue;
+    s.dataSources.set(name, { caption: el.getAttribute('caption') || name, el, hasColumns });
+  }
+}
+
 /** The name Tableau shows for a table id; an id the file does not describe loses only its trailing code. */
 function tableCaption(id: string, s: ExtractState): string {
   return s.tableCaptions.get(id) ?? id.replace(/_[0-9A-Fa-f]{32}$/, '');
@@ -369,24 +407,22 @@ function extractCalculatedFields(root: Element, s: ExtractState): void {
       const fieldName = col.getAttribute('caption') || trimBrackets(rawName);
       const rawFormula = calc.getAttribute('formula') || '';
 
-      // `tagged` carries PARAM_TAG markers on resolved parameter refs; `formula`
-      // is the clean, human-readable version stored on the field. Dependencies
-      // are read from a copy with comments and string literals blanked out, so
-      // a commented-out reference never counts as real usage.
-      const counted = new Set<string>();
-      const tagged = replaceFieldNames(rawFormula, s, scoped, counted);
-      const formula = untagParameters(tagged, s);
-      const { ingredients, paramDeps } = extractDependencies(stripNonCode(tagged));
+      // `tagged` carries PARAM_TAG markers on resolved parameter refs and TABLE_TAG
+      // markers on table row counts; `formula` is the clean, human-readable version
+      // stored on the field. Dependencies are read from a copy with comments and
+      // string literals blanked out, so a commented-out reference never counts as
+      // real usage.
+      const tagged = replaceFieldNames(rawFormula, s, scoped);
+      const formula = untagReferences(tagged, s);
+      const { ingredients, paramDeps, tableRowCounts } = extractDependencies(stripNonCode(tagged));
       const { fieldType, isTableCalc, lodType } = determineFieldType(formula);
-      // A table named only inside a comment or a quoted string is not a dependency.
-      const tableCounts = [...counted].filter((n) => ingredients.has(n)).sort();
 
       s.calculatedFields.push({
         datasource: dsName,
         field_name: fieldName,
         formula,
         ingredients: [...ingredients].sort(),
-        ...(tableCounts.length > 0 ? { table_counts: tableCounts } : {}),
+        ...(tableRowCounts.size > 0 ? { table_row_counts: [...tableRowCounts].sort() } : {}),
         parameter_dependencies: [...paramDeps].sort(),
         field_type: fieldType,
         is_table_calc: isTableCalc,
@@ -397,18 +433,19 @@ function extractCalculatedFields(root: Element, s: ExtractState): void {
 }
 
 /**
- * The formula as a person reads it: parameter markers removed. A parameter
- * whose caption is also a field's caption keeps its [Parameters]. qualifier,
- * otherwise the two cannot be told apart. Every other reference is unchanged.
+ * The formula as a person reads it: parameter, table and data source markers
+ * removed. A parameter whose caption is also a field's caption keeps its
+ * [Parameters]. qualifier, otherwise the two cannot be told apart. A table's
+ * row count reads [Orders], as Tableau shows it. Every other reference is unchanged.
  */
-function untagParameters(tagged: string, s: ExtractState): string {
-  if (tagged.indexOf(PARAM_TAG) < 0) return tagged;
-  return tagged.replace(/\[\u0001([^\]]*)\]/g, (_m, name: string) =>
-    s.fieldNames.has(name) ? '[Parameters].[' + name + ']' : '[' + name + ']',
+function untagReferences(tagged: string, s: ExtractState): string {
+  if (tagged.indexOf(PARAM_TAG) < 0 && tagged.indexOf(TABLE_TAG) < 0 && tagged.indexOf(DS_TAG) < 0) return tagged;
+  return tagged.replace(/\[([\u0001\u0002\u0003])([^\]]*)\]/g, (_m, tag: string, name: string) =>
+    tag === PARAM_TAG && s.fieldNames.has(name) ? '[Parameters].[' + name + ']' : '[' + name + ']',
   );
 }
 
-function replaceFieldNames(formula: string, s: ExtractState, scoped?: DsCaptions, tablesCounted?: Set<string>): string {
+function replaceFieldNames(formula: string, s: ExtractState, scoped?: DsCaptions): string {
   // FIX 1: resolve any [Parameters].[X] reference (X may be caption or name),
   // drop the [Parameters]. qualifier, and stamp it as a parameter so it survives
   // as a param dependency (no phantom "Parameters" token).
@@ -434,24 +471,43 @@ function replaceFieldNames(formula: string, s: ExtractState, scoped?: DsCaptions
   // The row count of a table is written with two bracket groups,
   // [__tableau_internal_object_id__].[Orders_1A2B...]. Read as two references it
   // gives two dependencies that are not fields. It is one reference, to the
-  // table, and it is resolved in this same pass so nothing rewrites it again.
-  return formula.replace(/\[__tableau_internal_object_id__\]\s*\.\s*\[([^\]]+)\]|\[([^\]]+)\]/g, (whole, tableId: string | undefined, inner: string) => {
+  // table: it is resolved in this same pass so nothing rewrites it again, and it
+  // is stamped as a table so it is never taken for a field of that name.
+  //
+  // A field of another data source (a blend) is also written with two groups,
+  // [federated.0abc...].[Sales]. The first group names the data source: it is
+  // not a dependency, it is shown by the data source's caption as Tableau shows
+  // it, and the field after it is resolved with that data source's own captions.
+  let other: DsCaptions | null = null; // set by a data source in front of a dot, used by the next reference
+  return formula.replace(/\[__tableau_internal_object_id__\]\s*\.\s*\[([^\]]+)\]|\[([^\]]+)\]/g, (whole, tableId: string | undefined, inner: string, offset: number) => {
     if (tableId !== undefined) {
-      const table = tableCaption(tableId, s);
-      tablesCounted?.add(table);
-      return '[' + table + ']';
+      other = null;
+      return '[' + TABLE_TAG + tableCaption(tableId, s) + ']';
     }
-    if (inner.startsWith(PARAM_TAG)) return whole; // already resolved above
+    if (inner.startsWith(PARAM_TAG) || inner.startsWith(TABLE_TAG) || inner.startsWith(DS_TAG)) {
+      other = null;
+      return whole; // already resolved
+    }
+    const named = s.dataSources.get(inner);
+    if (named && QUALIFIES_NEXT.test(formula.slice(offset + whole.length, offset + whole.length + 64))) {
+      other = named.own ?? (named.own = ownCaptions(named.el));
+      return '[' + DS_TAG + named.caption + ']';
+    }
+    const scope = other ?? scoped;
+    other = null;
     const key = '[' + inner + ']';
-    const own = scoped?.captions.get(key);
+    const own = scope?.captions.get(key);
     if (own) return '[' + own + ']';
     // Owned but uncaptioned: the internal name is the display name. Consulting
     // the global map here would import another data source's rename.
-    if (scoped?.owned.has(key)) return whole;
+    if (scope?.owned.has(key)) return whole;
     const global = s.fieldMap.get(key);
     return global ? '[' + global + ']' : whole;
   });
 }
+
+/** What follows a bracket group that names something else: a dot, then the next group. */
+const QUALIFIES_NEXT = /^\s*\.\s*\[/;
 
 /**
  * Blank out comments and string literals so they cannot produce phantom
@@ -526,18 +582,22 @@ export function stripNonCode(formula: string): string {
 function extractDependencies(taggedFormula: string): {
   ingredients: Set<string>;
   paramDeps: Set<string>;
+  tableRowCounts: Set<string>;
 } {
   const ingredients = new Set<string>();
   const paramDeps = new Set<string>();
+  const tableRowCounts = new Set<string>();
   const matches = taggedFormula.matchAll(/\[([^\]]+)\]/g);
   for (const m of matches) {
     const token = m[1];
-    // FIX 3: classify by ORIGIN (the PARAM_TAG marker), not by name membership,
-    // so a field and a parameter that share a name don't collide and drop edges.
+    // FIX 3: classify by ORIGIN (the marker), not by name membership, so a field
+    // and a parameter, or a field and a table, that share a name don't collide.
     if (token.startsWith(PARAM_TAG)) paramDeps.add(token.slice(PARAM_TAG.length));
+    else if (token.startsWith(TABLE_TAG)) tableRowCounts.add(token.slice(TABLE_TAG.length));
+    else if (token.startsWith(DS_TAG)) continue; // names a data source, which is not a dependency of its own
     else ingredients.add(token);
   }
-  return { ingredients, paramDeps };
+  return { ingredients, paramDeps, tableRowCounts };
 }
 
 function determineFieldType(formula: string): {
@@ -577,6 +637,13 @@ function collectAllColumns(root: Element): WorkbookColumn[] {
     for (const col of ownColumns(ds)) {
       const internalName = col.getAttribute('name') || '';
       if (!internalName) continue;
+      // The row count Tableau generates for each table of the data model ("Orders (Count)") is
+      // stored as a column named by the table's id. It is not a column of the data, and its
+      // caption is the table's name, so listing it would call a table an unused column.
+      if (internalName.startsWith(TABLE_ROW_COUNT_PREFIX)) continue;
+      // Measure Names is generated by Tableau too. The file stores a column element for it once
+      // it carries aliases or a sort. It is not a column of the data either.
+      if (internalName === MEASURE_NAMES) continue;
       const caption = col.getAttribute('caption') || '';
       const cleanInternal = trimBrackets(internalName);
       const key = `${dsName}\0${cleanInternal.toLowerCase()}`;
@@ -666,6 +733,7 @@ export function extractFromXml(xmlString: string, fileLabel = 'Tableau Workbook'
   buildFieldMappings(root, s);
   collectFieldNames(root, s);
   collectTableCaptions(root, s);
+  collectDataSources(root, s);
   extractCalculatedFields(root, s);
   identifyRawFields(s);
 

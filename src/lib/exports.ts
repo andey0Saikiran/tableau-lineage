@@ -341,6 +341,11 @@ export function buildMarkdown(bundle: AnalysisBundle): string {
       L.push('');
       const deps = [...f.ingredients, ...f.parameter_dependencies];
       if (deps.length) L.push(`- Depends on: ${deps.map(mdEscape).join(', ')}`);
+      // A table whose rows the formula counts is not a field, so it has its own line.
+      const counted = f.table_row_counts ?? [];
+      if (counted.length) {
+        L.push(`- Counts the rows of ${counted.length === 1 ? 'table' : 'tables'}: ${counted.map(mdEscape).join(', ')}`);
+      }
       const used = sheetsOf.get(f.field_name);
       if (used?.length) L.push(`- Used on: ${used.map(mdEscape).join(', ')}`);
       if (f.lod_type) L.push(`- LOD: ${f.lod_type}`);

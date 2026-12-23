@@ -5,7 +5,26 @@ import {
   namesFoundInSql,
 } from '../src/lib/sqlNameScan';
 
-// The test builds the old pattern itself: it is the reference the scan must agree with.
+// The reference the scan must agree with, written the slow and plain way: the name occurs, and an
+// end of it that is a word character has no word character next to it.
+const isWord = (ch: string | undefined) => ch !== undefined && /^[A-Za-z0-9_]$/.test(ch);
+function reference(name: string, sql: string): boolean {
+  if (name === '') return /[A-Za-z0-9_]/.test(sql);
+  const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(esc, 'gi');
+  for (let m = re.exec(sql); m; m = re.exec(sql)) {
+    const start = m.index;
+    const end = start + m[0].length;
+    const leftOk = !(isWord(name[0]) && isWord(sql[start - 1]));
+    const rightOk = !(isWord(name[name.length - 1]) && isWord(sql[end]));
+    if (leftOk && rightOk) return true;
+    re.lastIndex = start + 1;
+  }
+  return false;
+}
+
+// The first version of the scan used this pattern. Where both ends of a name are word characters
+// the two rules are the same rule.
 function oldTest(name: string, sql: string): boolean {
   const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp('\\b' + esc + '\\b', 'i').test(sql);
@@ -26,7 +45,7 @@ const ALPHABET = [
 ];
 
 describe('namesFoundInSql', () => {
-  it('matches the old regular expression on generated cases', () => {
+  it('agrees with the plain reference on generated cases, and with the first version where a name starts and ends with a word character', () => {
     const next = rng(12345);
     const pick = () => ALPHABET[Math.floor(next() * ALPHABET.length)];
     const word = (max: number) => {
@@ -36,6 +55,7 @@ describe('namesFoundInSql', () => {
       return w;
     };
     let cases = 0;
+    let wordEnded = 0;
     for (let round = 0; round < 1500; round++) {
       const names: string[] = [];
       const count = 1 + Math.floor(next() * 6);
@@ -54,14 +74,20 @@ describe('namesFoundInSql', () => {
       const got = namesFoundInSql(names, sqls);
       expect(got.limited).toBe(false);
       for (const name of new Set(names)) {
-        const want = sqls.some((q) => oldTest(name, q));
+        const want = sqls.some((q) => reference(name, q));
         if (got.found.has(name) !== want) {
           throw new Error(`mismatch for ${JSON.stringify(name)} in ${JSON.stringify(sqls)}: want ${want}`);
+        }
+        if (isWord(name[0]) && isWord(name[name.length - 1])) {
+          const old = sqls.some((q) => oldTest(name, q));
+          if (old !== want) throw new Error(`the two rules differ for ${JSON.stringify(name)} in ${JSON.stringify(sqls)}`);
+          wordEnded++;
         }
         cases++;
       }
     }
     expect(cases).toBeGreaterThan(3000);
+    expect(wordEnded).toBeGreaterThan(500);
   });
 
   it('handles an empty name list and an empty SQL list', () => {
@@ -80,9 +106,27 @@ describe('namesFoundInSql', () => {
     expect([...r.found].sort()).toEqual(['SALES', 'Sales']);
   });
 
-  it('needs a word character before a name that starts with a non-word character', () => {
-    expect(namesFoundInSql(['[x'], ['select [x]']).found.size).toBe(oldTest('[x', 'select [x]') ? 1 : 0);
-    expect(namesFoundInSql(['[x'], ['a[x']).found.size).toBe(oldTest('[x', 'a[x') ? 1 : 0);
+  it('finds a name that ends in a bracket or a sign when the SQL quotes it', () => {
+    // The first version asked for a word character right after such a name, so it found none of these.
+    const names = ['Cost (USD)', '_id (topic_modelling)', 'Margin %', 'Qty #'];
+    const sql = 'select cost as "Cost (USD)", `t`.`_id` AS `_id (topic_modelling)`, [Margin %], "Qty #" from t';
+    expect([...namesFoundInSql(names, [sql]).found].sort()).toEqual([...names].sort());
+    for (const n of names) expect(oldTest(n, sql)).toBe(false);
+  });
+
+  it('finds a name that starts with a bracket or a sign, whatever stands before it', () => {
+    expect(namesFoundInSql(['(net)'], ['select "(net)" from t']).found.has('(net)')).toBe(true);
+    expect(namesFoundInSql(['[x'], ['select [x]']).found.has('[x')).toBe(true);
+    expect(namesFoundInSql(['[x'], ['a[x']).found.has('[x')).toBe(true);
+    expect(namesFoundInSql(['#tmp'], ['select * from #tmp']).found.has('#tmp')).toBe(true);
+  });
+
+  it('still asks for a word boundary at an end of the name that is a word character', () => {
+    // "Cost (USD)" starts with a word character: it is not found inside "TotalCost (USD)".
+    expect(namesFoundInSql(['Cost (USD)'], ['select "TotalCost (USD)" from t']).found.size).toBe(0);
+    // "(net" ends with a word character: it is not found in "(netto)".
+    expect(namesFoundInSql(['(net'], ['select (netto) from t']).found.size).toBe(0);
+    expect(namesFoundInSql(['(net'], ['select (net) from t']).found.has('(net')).toBe(true);
   });
 
   it('marks the result limited for a name that is too long, and keeps going', () => {

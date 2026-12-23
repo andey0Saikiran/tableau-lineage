@@ -2,10 +2,15 @@
 // columns x query length and built patterns from workbook text. One Aho-Corasick automaton over the
 // names runs once over each text, so the time is linear in the names plus the texts.
 //
-// Meaning kept from the old test, new RegExp('\\b' + escaped name + '\\b', 'i').test(sql):
-//  - case folds per UTF-16 unit through toUpperCase, as a RegExp without the u flag does: a unit whose
-//    upper case is longer than one unit, or a non-ASCII unit whose upper case is ASCII, stays as it is;
-//  - \b is a boundary between an ASCII word character [A-Za-z0-9_] and anything else, or a text end.
+// What counts as a mention:
+//  - case folds per UTF-16 unit through toUpperCase, as a RegExp with the i flag and without the u flag
+//    does: a unit whose upper case is longer than one unit, or a non-ASCII unit whose upper case is
+//    ASCII, stays as it is;
+//  - the name must not be part of a longer word. Where the name starts with an ASCII word character
+//    [A-Za-z0-9_], the character before it must not be one, and the same at its end. An end of the name
+//    that is not a word character needs nothing next to it: `Sales ($)` is found in "Sales ($)".
+//    The first version used \b at both ends, which asks for a word character next to such an end and
+//    so missed every quoted name that ends in a bracket or a sign.
 // Folding never moves a unit across the ASCII boundary, so word tests on folded units are the same.
 
 export interface SqlNameScan {
@@ -196,10 +201,11 @@ export function namesFoundInSql(names: readonly string[], sqls: readonly string[
         if (state === 0) break;
         state = fail[state];
       }
-      // Every name ending here ends in this same unit, so the right-hand boundary is one test.
+      // Every name ending here ends in this same unit, so the right-hand test is one test:
+      // a word character at the end of the name must not be followed by another one.
       const lastWord = isWordCode(ch);
       const nextWord = i + 1 < n && isWordCode(fold[sql.charCodeAt(i + 1)]);
-      if (lastWord === nextWord) continue;
+      if (lastWord && nextWord) continue;
       let t = resolve(terminal[state] ? state : dict[state]);
       while (t !== 0) {
         if (--budget < 0) {
@@ -208,7 +214,7 @@ export function namesFoundInSql(names: readonly string[], sqls: readonly string[
         }
         const startAt = i + 1 - depth[t];
         const prevWord = startAt > 0 && isWordCode(fold[sql.charCodeAt(startAt - 1)]);
-        if (prevWord !== (firstWord[t] === 1)) {
+        if (!(prevWord && firstWord[t] === 1)) {
           for (const nm of namesAt.get(t)!) found.add(nm);
           skip[t] = dict[t];
           if (--remaining === 0) return { found, limited };

@@ -39,7 +39,10 @@ promise (there is no server to send it to).
 - **Dead weight**: every field, parameter and calculation nothing uses, graded by
   confidence (`unused`, `likely-unused`, `referenced-in-comment`) with the reason spelled
   out. Reported as candidates rather than certainties, because a workbook file cannot
-  prove a field is unreferenced everywhere.
+  prove a field is unreferenced everywhere. The audit decides by the name Tableau shows:
+  when two columns are shown under the same name and one is in use, the other is not
+  listed. What Tableau generates itself (the row count of a table, Measure Names) is not
+  counted as a column.
 - **Duplicate calculations**: identical formulas under different names, and the more
   dangerous case of the same name carrying different formulas.
 - **Performance lint**: 15 static rules over what the file actually contains. Heavy and

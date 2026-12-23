@@ -27,23 +27,69 @@ present in the code, not that the result is correct.
 
 Changed and fixed in the tools that already existed:
 
-- The unused-field audit no longer lists a renamed column as unused when it is used. A data source
-  built on a CSV or Excel file stores the file's columns first, under their names in the file,
-  and after them the column as the author renamed it. The audit kept the file's name, which no
-  worksheet uses. In the 283 test workbooks it listed 717 columns as unused that a worksheet or a
-  formula names, and the unused share was too high in 130 workbooks (two read 79% and 76% and
-  are 0%). A column is now listed once, under the name Tableau shows, with the role and the hidden
-  flag the data source stores. The audit on the website had the same error and is corrected with
-  this release. 1.0.1 and earlier are affected.
-- A renamed column that custom SQL names by its database name counts as used, as a column that
-  was not renamed already did. The audit searched the SQL for the display name only, so a column
-  shown as `Channel Id` was listed as unused although the query selects `CHANNEL_ID`. 74 columns
-  in 8 of the test workbooks.
-- A formula that counts the rows of a table, which Tableau shows as `COUNT([Orders])`, is read as
-  one reference to that table. The file writes it with an internal marker and the table's id, and
-  the tools returned those as two dependencies that are not fields. `list_calculated_fields`
-  names such a table in `depends_on_table_row_counts`, `get_field` in `table_counts`, and the
-  formula is printed as Tableau shows it.
+- The unused-field audit listed fields as unused that are in use. Measured against 1.0.1 on the
+  280 of the 283 test workbooks that 1.0.1 can read, it did so for 797 fields in 131 workbooks: a
+  worksheet, a formula, a filter or a relationship names 733 of them, and custom SQL names the
+  other 64. Three workbooks read 79%, 76% and 60% unused and are 0%. The audit on the website had the
+  same errors and is corrected with this release. 1.0.1 and earlier are affected. The causes:
+  - A data source built on a CSV or Excel file stores the file's columns first, under their names
+    in the file, and after them the column as the author renamed it. The audit kept the file's
+    name, which no worksheet uses. A column is now listed once, under the name Tableau shows, with
+    the role and the hidden flag the data source stores.
+  - A renamed column that custom SQL names by its database name counts as used, as a column that
+    was not renamed already did. The audit searched the SQL for the display name only, so a column
+    shown as `Channel Id` was listed as unused although the query selects `CHANNEL_ID`.
+  - A column whose name starts or ends with a bracket or a sign, such as `Cost (USD)`, is found
+    when custom SQL quotes it. The search asked for a letter or a digit next to such a name, so it
+    missed the name between quotes.
+- The audit no longer lists what Tableau generates itself as an unused column. Neither of the two
+  below is a column of the data, and both are left out of the list and out of the count the unused
+  share is taken from.
+  - The row count of a table. Tableau generates one for every table of a data source with
+    relationships ("Orders (Count)") and stores it as a column named by the table's id, with the
+    table's name as its caption. The audit listed it under the table's name, for example
+    `netflix-titles.csv`: 123 entries in 66 workbooks.
+  - Measure Names, which the file stores as a column once it carries aliases: 4 entries in 4
+    workbooks.
+- An unused parameter is listed once. A data source can hold a copy of a parameter, and the audit
+  listed that copy a second time, as a calculation of the data source: 13 entries in 9 workbooks.
+- What these audit fixes add up to on the 280 workbooks: the unused list went from 5,353 entries
+  to 4,418. The unused share is lower in 156 workbooks, by 10 points or more in 98 of them. It is
+  higher by 1 to 3 points in 9, where a generated field that was counted as in use left the
+  count. 1,266 unused columns are listed as before, now under the name Tableau shows. 4 unused
+  columns are newly listed: 1.0.1 knew each by its name in the file, and a field in use has that
+  name too (in one workbook apart from capital letters).
+- Known limit of the audit: it decides by the name Tableau shows. Two columns shown under the same
+  name are judged together, so when one of them is in use the other is not listed. 2 unused
+  columns in 1 of the test workbooks are not listed for this reason, and 1.0.1 listed them.
+- A formula that counts the rows of a table, which Tableau shows as `COUNT([Orders])`, names the
+  table apart from the fields it depends on. The file writes the reference with an internal marker
+  and the table's id, and the tools returned those as two dependencies that are not fields. The
+  table is now in `depends_on_table_row_counts` (`list_calculated_fields`) and in
+  `table_row_counts` (`get_field`, and on the nodes of `trace_dependencies` and
+  `get_lineage_graph`). It is not in `depends_on_fields`, it is not a node of the graph and it is
+  not counted in `raw_fields`. The formula is printed as Tableau shows it.
+- A field of another data source in a formula (a blend) is one dependency. The file writes it as
+  `[federated.0abc].[Sales]`, with the internal name of the other data source in front, and the
+  tools returned that name as a field. The formula now shows the data source by its caption, as
+  Tableau does, and the field by its name in that data source (8 references in 1 of the 283 test
+  workbooks).
+- Names in the older tools, compared with 1.0.1 on the same 280 workbooks:
+  - A calculated field without a caption is named without the brackets of its stored name,
+    `Number of Records` and not `[Number of Records]`: 195 fields in 110 workbooks.
+  - `list_worksheets` names a column by the caption it has in the data source the sheet uses.
+    1.0.1 took the caption from any data source that stores a column of that name (13 sheets in 6
+    workbooks), and in 3 workbooks it listed a renamed column on 25 sheets that only use a
+    calculation carrying the column's old name.
+  - The row count of a table on a shelf is named by the table. 1.0.1 printed the internal marker
+    and the table's id (35 sheets in 14 workbooks).
+  - A parameter that has the same name as a field keeps its prefix in a formula,
+    `[Parameters].[State]`, so the two can be told apart.
+- Known limit of `get_lineage_graph` and `trace_dependencies`: fields are matched by name, without
+  regard to capital letters and outer spaces. When a column or a parameter has the same name as a
+  calculation that uses it, the graph draws the calculation as depending on itself: 22 edges in 20
+  of the 283 test workbooks, and 19 with 1.0.1. `trace_dependencies` does the same for a column.
+  Two calculations of the same name in different data sources are one node of the graph.
 - A workbook that starts with a byte-order mark, blank lines or a pasted note before the XML
   declaration now parses. `.twb` files with a byte-order mark failed in the MCP server before.
 - `list_parameters` returns the bounds and step of a range parameter.
@@ -206,7 +252,7 @@ Fixed before release (found by testing the five new tools on 283 public workbook
   site and in the Markdown handover follows the same rule.
 - The brief lists each table of a data source once. A workbook with relationships stores a table
   under the file's name and again as a logical table, and the brief printed both, so a data source
-  with 4 files read as 8 tables. The data section of 14 of the 428 test dashboards listed more
+  with 4 files read as 8 tables. The data section of 10 of the 428 test dashboards listed more
   tables than the data source has. A table now carries the name of its logical table beside it,
   and the brief says which of the two names the relationships and the column list use.
 - The brief no longer lists the row count Tableau generates for a table as a column of the data,

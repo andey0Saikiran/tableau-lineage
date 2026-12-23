@@ -217,6 +217,8 @@ function isParameter(r: ExtractResult, name: string): boolean {
 interface TraceNode {
   field: string;
   kind: 'calculated' | 'lod' | 'table_calc' | 'raw' | 'parameter' | 'unknown';
+  /** Tables whose rows this calculation counts. A table is not a field, so it is not under depends_on. */
+  table_row_counts?: string[];
   depends_on?: TraceNode[];
 }
 
@@ -234,10 +236,13 @@ function traceUpstream(r: ExtractResult, name: string, seen: Set<string>, depth:
   if (!matches.length || depth <= 0 || seen.has(key)) return node;
   seen.add(key);
   const deps: TraceNode[] = [];
+  const counted = new Set<string>();
   for (const m of matches) {
     for (const ing of m.ingredients) deps.push(traceUpstream(r, ing, seen, depth - 1));
     for (const p of m.parameter_dependencies) deps.push({ field: p, kind: 'parameter' });
+    for (const t of m.table_row_counts ?? []) counted.add(t);
   }
+  if (counted.size > 0) node.table_row_counts = [...counted].sort();
   if (deps.length) node.depends_on = deps;
   return node;
 }
@@ -453,7 +458,7 @@ server.registerTool(
           is_table_calc: f.is_table_calc,
           formula: f.formula,
           depends_on_fields: f.ingredients,
-          depends_on_table_row_counts: f.table_counts,
+          depends_on_table_row_counts: f.table_row_counts,
           depends_on_parameters: f.parameter_dependencies,
         }));
       return ok({ workbook: r.fileLabel, count: fields.length, fields });
@@ -469,7 +474,7 @@ server.registerTool(
     title: 'Get one field in full detail',
     annotations: { readOnlyHint: true, openWorldHint: false },
     description:
-      'Full detail for a single field by name (brackets optional, case-insensitive): formula, type, direct dependencies, and every field that directly uses it. ' + DATA_NOTICE,
+      'Full detail for a single field by name (brackets optional, case-insensitive): formula, type, direct dependencies, and every field that directly uses it. table_row_counts, when present, names the tables whose rows the formula counts, written COUNT([Table]); a table is not a field and is not in ingredients. ' + DATA_NOTICE,
     inputSchema: {
       path: pathArg,
       field: z.string().describe('Field name, e.g. "Profit Ratio" or "[Profit Ratio]"'),
@@ -518,7 +523,7 @@ server.registerTool(
     title: 'Trace a field’s lineage',
     annotations: { readOnlyHint: true, openWorldHint: false },
     description:
-      'Trace what a field is built from (upstream, recursive tree down to raw columns and parameters) and everything that would be affected if it changed (downstream, transitive). The impact-analysis tool: use before editing a calculation. ' + DATA_NOTICE,
+      'Trace what a field is built from (upstream, recursive tree down to raw columns and parameters) and everything that would be affected if it changed (downstream, transitive). The impact-analysis tool: use before editing a calculation. A node with table_row_counts counts the rows of those tables; a table is not a field and is not under depends_on. ' + DATA_NOTICE,
     inputSchema: {
       path: pathArg,
       field: z.string().describe('Field name, e.g. "Profit Ratio" or "[Profit Ratio]"'),
@@ -583,14 +588,20 @@ server.registerTool(
     title: 'Get the full lineage graph',
     annotations: { readOnlyHint: true, openWorldHint: false },
     description:
-      'The complete dependency graph as JSON: one node per field/parameter (with type) and one directed edge per dependency (source feeds target). Suitable for rendering or graph analysis. ' + DATA_NOTICE,
+      'The complete dependency graph as JSON: one node per field/parameter (with type) and one directed edge per dependency (source feeds target). Suitable for rendering or graph analysis. A node with table_row_counts is a calculation that counts the rows of those tables; tables are not nodes. ' + DATA_NOTICE,
     inputSchema: { path: pathArg },
   },
   async ({ path: p }) => {
     try {
       const r = loadWorkbook(p);
-      const nodes = new Map<string, { id: string; type: string }>();
-      for (const f of r.fields) nodes.set(norm(f.field_name), { id: f.field_name, type: f.field_type });
+      const nodes = new Map<string, { id: string; type: string; table_row_counts?: string[] }>();
+      for (const f of r.fields) {
+        nodes.set(norm(f.field_name), {
+          id: f.field_name,
+          type: f.field_type,
+          ...(f.table_row_counts ? { table_row_counts: f.table_row_counts } : {}),
+        });
+      }
       for (const prm of r.parameters) {
         if (!nodes.has(norm(prm.name))) nodes.set(norm(prm.name), { id: prm.name, type: 'parameter' });
       }

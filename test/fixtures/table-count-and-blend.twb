@@ -1,0 +1,174 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<!-- Hand-written fixture. What stands in a formula in brackets and is not a field:
+     the row count Tableau generates for a table of the data model, the data source
+     written in front of another data source's field (a blend), and Parameters.
+     Also here: the generated row count stored as a plain column, a real field with
+     the same name as a table, a column with the same name as a parameter, a column
+     with the same name as a data source, custom SQL that names a column whose
+     name ends in a bracket, and Measure Names stored as a column because it carries
+     aliases: once in a data source where a sheet filters on it, once where nothing
+     uses it. -->
+<workbook xmlns:user='http://www.tableausoftware.com/xml/user'>
+  <datasources>
+    <datasource hasconnection='false' inline='true' name='Parameters' version='18.1'>
+      <column caption='Rate' datatype='real' name='[Parameter 1]' param-domain-type='range' role='measure' type='quantitative' value='1.5'>
+        <calculation class='tableau' formula='1.5' />
+        <range max='3.0' min='0.5' />
+      </column>
+    </datasource>
+    <datasource caption='Orders Model' inline='true' name='federated.om1'>
+      <connection class='federated'>
+        <named-connections>
+          <named-connection caption='order files' name='textscan.o1'><connection class='textscan' /></named-connection>
+        </named-connections>
+        <_.fcp.ObjectModelEncapsulateLegacy.true...relation type='collection'>
+          <relation connection='textscan.o1' name='orders.csv' table='[orders#csv]' type='table'>
+            <columns>
+              <column datatype='string' name='order_id' ordinal='0' />
+              <column datatype='real' name='amount' ordinal='1' />
+              <column datatype='integer' name='orders_n' ordinal='2' />
+              <column datatype='real' name='rate_col' ordinal='3' />
+            </columns>
+          </relation>
+          <relation connection='textscan.o1' name='returns.csv' table='[returns#csv]' type='table'>
+            <columns>
+              <column datatype='string' name='return_ref' ordinal='0' />
+            </columns>
+          </relation>
+        </_.fcp.ObjectModelEncapsulateLegacy.true...relation>
+      </connection>
+      <column caption='Order Id' datatype='string' name='[order_id]' role='dimension' type='nominal' />
+      <column caption='Amount' datatype='real' name='[amount]' role='measure' type='quantitative' />
+      <column caption='Orders' datatype='integer' name='[orders_n]' role='measure' type='quantitative' />
+      <column caption='Rate' datatype='real' name='[rate_col]' role='measure' type='quantitative' />
+      <column caption='Return Ref' datatype='string' name='[return_ref]' role='dimension' type='nominal' />
+      <column caption='Orders Per Id' datatype='real' name='[Calculation_1]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='COUNT([__tableau_internal_object_id__].[orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA]) / COUNTD([order_id])' />
+      </column>
+      <column caption='Old Rate Calc' datatype='real' name='[Calculation_3]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='SUM([amount]) * [Parameters].[Parameter 1]' />
+      </column>
+      <column datatype='string' name='[:Measure Names]' role='dimension' type='nominal'>
+        <aliases>
+          <alias key='&quot;[federated.om1].[sum:amount:qk]&quot;' value='Revenue' />
+        </aliases>
+      </column>
+      <column caption='Orders' datatype='table' name='[__tableau_internal_object_id__].[orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA]' role='measure' type='quantitative' />
+      <column caption='Returns' datatype='table' name='[__tableau_internal_object_id__].[returns.csv_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB]' role='measure' type='quantitative' />
+      <_.fcp.ObjectModelEncapsulateLegacy.true...object-graph>
+        <objects>
+          <object caption='Orders' id='orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'>
+            <properties context=''>
+              <relation connection='textscan.o1' name='orders.csv' table='[orders#csv]' type='table' />
+            </properties>
+          </object>
+          <object caption='Returns' id='returns.csv_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB'>
+            <properties context=''>
+              <relation connection='textscan.o1' name='returns.csv' table='[returns#csv]' type='table' />
+            </properties>
+          </object>
+        </objects>
+        <relationships>
+          <relationship>
+            <expression op='='><expression op='[order_id]' /><expression op='[return_ref]' /></expression>
+            <first-end-point object-id='orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' />
+            <second-end-point object-id='returns.csv_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB' />
+          </relationship>
+        </relationships>
+      </_.fcp.ObjectModelEncapsulateLegacy.true...object-graph>
+    </datasource>
+    <datasource caption='Targets' inline='true' name='federated.tg1'>
+      <connection class='federated'>
+        <named-connections>
+          <named-connection caption='target file' name='textscan.t1'><connection class='textscan' /></named-connection>
+        </named-connections>
+        <relation connection='textscan.t1' name='targets.csv' table='[targets#csv]' type='table'>
+          <columns>
+            <column datatype='real' name='amount' ordinal='0' />
+            <column datatype='string' name='om_note' ordinal='1' />
+          </columns>
+        </relation>
+      </connection>
+      <column caption='Target Amount' datatype='real' name='[amount]' role='measure' type='quantitative' />
+      <column caption='Orders Model' datatype='string' name='[om_note]' role='dimension' type='nominal' />
+      <column datatype='string' name='[:Measure Names]' role='dimension' type='nominal'>
+        <aliases>
+          <alias key='&quot;[federated.tg1].[sum:amount:qk]&quot;' value='Target' />
+        </aliases>
+      </column>
+      <column caption='Gap' datatype='real' name='[Calculation_9]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='SUM([amount]) - SUM([federated.om1].[amount])' />
+      </column>
+    </datasource>
+    <datasource caption='Ledger' inline='true' name='federated.lg1'>
+      <connection class='federated'>
+        <named-connections>
+          <named-connection caption='ledger-db' name='postgres.l1'><connection class='postgres' /></named-connection>
+        </named-connections>
+        <relation connection='postgres.l1' name='Custom SQL Query' type='text'>select item, cost as "Cost (USD)", "(net)" from ledger</relation>
+      </connection>
+      <column datatype='real' name='[Cost (USD)]' role='measure' type='quantitative' />
+      <column datatype='real' name='[(net)]' role='measure' type='quantitative' />
+      <column datatype='string' name='[item]' role='dimension' type='nominal' />
+      <column datatype='string' name='[memo]' role='dimension' type='nominal' />
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='Orders Sheet'>
+      <table>
+        <view>
+          <datasources>
+            <datasource caption='Orders Model' name='federated.om1' />
+          </datasources>
+          <datasource-dependencies datasource='federated.om1'>
+            <column caption='Order Id' datatype='string' name='[order_id]' role='dimension' type='nominal' />
+            <column caption='Orders Per Id' datatype='real' name='[Calculation_1]' role='measure' type='quantitative'>
+              <calculation class='tableau' formula='COUNT([__tableau_internal_object_id__].[orders.csv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA]) / COUNTD([order_id])' />
+            </column>
+            <column-instance column='[order_id]' derivation='None' name='[none:order_id:nk]' pivot='key' type='nominal' />
+            <column-instance column='[Calculation_1]' derivation='User' name='[usr:Calculation_1:qk]' pivot='key' type='quantitative' />
+          </datasource-dependencies>
+          <filter class='categorical' column='[federated.om1].[:Measure Names]'>
+            <groupfilter function='union' user:op='manual'>
+              <groupfilter function='member' level='[:Measure Names]' member='&quot;[federated.om1].[usr:Calculation_1:qk]&quot;' />
+            </groupfilter>
+          </filter>
+        </view>
+        <panes>
+          <pane>
+            <mark class='Bar' />
+          </pane>
+        </panes>
+        <rows>[federated.om1].[usr:Calculation_1:qk]</rows>
+        <cols>[federated.om1].[none:order_id:nk]</cols>
+      </table>
+    </worksheet>
+    <worksheet name='Blend Sheet'>
+      <table>
+        <view>
+          <datasources>
+            <datasource caption='Targets' name='federated.tg1' />
+            <datasource caption='Orders Model' name='federated.om1' />
+          </datasources>
+          <datasource-dependencies datasource='federated.tg1'>
+            <column caption='Gap' datatype='real' name='[Calculation_9]' role='measure' type='quantitative'>
+              <calculation class='tableau' formula='SUM([amount]) - SUM([federated.om1].[amount])' />
+            </column>
+            <column-instance column='[Calculation_9]' derivation='User' name='[usr:Calculation_9:qk]' pivot='key' type='quantitative' />
+          </datasource-dependencies>
+        </view>
+        <panes>
+          <pane>
+            <mark class='Text' />
+          </pane>
+        </panes>
+        <rows>[federated.tg1].[usr:Calculation_9:qk]</rows>
+        <cols />
+      </table>
+    </worksheet>
+  </worksheets>
+  <windows>
+    <window class='worksheet' name='Orders Sheet' />
+    <window class='worksheet' name='Blend Sheet' />
+  </windows>
+</workbook>

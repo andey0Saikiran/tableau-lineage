@@ -159,10 +159,18 @@ function computeReachable(input: AuditInput): {
   // Names that appear ONLY inside a comment or string. Those are not real
   // dependencies (Stage 1 strips them), but they signal deliberate deprecation,
   // so the report says so instead of a flat "unused".
+  // What a formula really reads is its fields, its parameters and the tables whose rows it counts.
+  // All three stand in the formula in brackets, so all three are taken out before what is left is
+  // called a mention in a comment.
   const commentOnly = new Set<string>();
   for (const calc of result.fields) {
-    const stripped = new Set(calc.ingredients.map(norm));
-    for (const m of calc.formula.matchAll(/\[([^\]]+)\]/g)) {
+    const stripped = new Set(
+      [...calc.ingredients, ...calc.parameter_dependencies, ...(calc.table_row_counts ?? [])].map(norm),
+    );
+    // A name in front of a dot says where the next name comes from ([Parameters].[Rate], or a data
+    // source in front of one of its fields). It is not a mention of a field.
+    for (const m of calc.formula.matchAll(/\[([^\]]+)\](?=(\s*\.\s*\[)?)/g)) {
+      if (m[2] !== undefined) continue;
       const k = norm(m[1]);
       if (k && !stripped.has(k) && !reachable.has(k)) commentOnly.add(k);
     }
