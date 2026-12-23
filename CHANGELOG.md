@@ -356,10 +356,12 @@ Fixed before release (found by testing the five new tools on 283 public workbook
   query is printed under each, a column that a calculation reads is listed under each that has
   it, and the brief says so. Where the worksheets show them under two captions, the brief has
   no such note: a query is printed under both, and a column that a calculation reads is listed
-  under one of them only. That is the one shown under the caption or, where no data source
-  shown under the caption has a field of that name, the first one the file gives the caption
-  that has it. Where the caption of a calculation fits no data source of the dashboard, a
-  column it reads is listed under every data source that has a column of that name.
+  under one of them at most. For each name it reads, the calculation is taken to belong to the
+  one shown under its caption or, where no data source shown under the caption has a field of
+  that name, to the first of the two in the Data section that has one. The Data section follows
+  the order in which the sheets of the dashboard read their data sources, not the order of the
+  file. Where the caption of a calculation fits no data source of the dashboard, a column it
+  reads is listed under every data source that has a column of that name.
 - The brief spells out the members a filter keeps or excludes, up to 60 of them and 2,400
   characters, and names `list_filters` for the rest. It named the first five and gave the number
   of the others, so a selection of ten could not be rebuilt from the brief. Members that the

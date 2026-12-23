@@ -805,7 +805,7 @@ describe('the brief', () => {
       }
     });
 
-    it('is listed under the first data source the file gives the caption that has it, when none is shown under the caption', () => {
+    it('is listed under the first data source in the order of the sheets that has it, among those the file gives the caption, when none is shown under the caption', () => {
       // The file calls both data sources Visits. Their sheets show the first as Footfall and the second as Depot: under two
       // captions, so neither says that it shares one.
       const neither = shownAs(shownAsFootfall(busyReadsExtra(readsBoth), 'federated.north'), 'federated.other', 'Depot');
@@ -815,6 +815,7 @@ describe('the brief', () => {
         expect(columnsOf(text, 'data-depot')).toEqual(['| `Location`']);
       }
       // Both have it, and neither prints a note about a shared caption: one of them takes it, the first in the order of the sheets.
+      // That is the order of the Data section. In the file the data source shown as Footfall comes first in both cases.
       const both = otherHasExtra(neither);
       expect(briefOf(both)).not.toContain(TWIN);
       expect(columnsOf(briefOf(both), 'data-footfall')).toEqual(VISITS);
@@ -847,10 +848,23 @@ describe('the brief', () => {
     it('is not looked up in the other data sources when the data source of the calculation has no column of that name', () => {
       // Busy reads [extra], and its own data source has no such column, as after a column was removed. Stock has one, called
       // Extra, and the reference is named after it.
-      const text = briefOf(stockHasExtra(swap(xml, "formula='[count] &gt; 10'", "formula='[extra] &gt; 10'")));
+      const readsMissing = (base: string): string => stockHasExtra(swap(base, "formula='[count] &gt; 10'", "formula='[extra] &gt; 10'"));
+      const text = briefOf(readsMissing(xml));
       expect(text).toContain('- Depends on: `Extra`');
       expect(columnsOf(text, 'data-visits')).toEqual(['| `Site`', '| `Count`', '| `Kind`']);
       expect(columnsOf(text, 'data-stock')).toEqual(['| `Shelf`', '| `Units`']);
+      // The same when the caption of the calculation fits by the data model alone: the file calls two data sources Visits,
+      // the sheets show them as Footfall and Depot, and neither has the column.
+      const filedAlone = briefOf(shownAs(shownAsFootfall(readsMissing(readsBoth), 'federated.north'), 'federated.other', 'Depot'));
+      expect(dataIds(filedAlone)).toEqual(['data-footfall', 'data-stock', 'data-depot']);
+      expect(columnsOf(filedAlone, 'data-footfall')).toEqual(['| `Site`', '| `Count`', '| `Kind`']);
+      expect(columnsOf(filedAlone, 'data-depot')).toEqual(['| `Location`']);
+      expect(columnsOf(filedAlone, 'data-stock')).toEqual(['| `Shelf`', '| `Units`']);
+      // And when it fits by the caption a sheet shows alone: the data model does not have the data source of the calculation.
+      const shownAlone = briefOf(readsMissing(xml), true, 'federated.north');
+      expect(dataIds(shownAlone)).toEqual(['data-visits', 'data-stock']);
+      expect(columnsOf(shownAlone, 'data-visits')).toEqual(['| `Site`', '| `Count`', '| `Kind`']);
+      expect(columnsOf(shownAlone, 'data-stock')).toEqual(['| `Shelf`', '| `Units`']);
     });
 
     it('is looked up in every data source when the caption of the calculation fits none of them, a known limit', () => {
@@ -905,10 +919,10 @@ describe('the brief', () => {
                     if (!got.first && !got.second && !got.stock) problems.push(`${where}: the column is listed nowhere`);
                     if (got.first && got.second && !(got.firstNote && got.secondNote)) problems.push(`${where}: listed under both, and not both say that they share a caption`);
                     if (got.stock) problems.push(`${where}: listed under Stock`);
-                    if (got.second && !secondHas) problems.push(`${where}: listed under a data source that has no such column`);
                     if (got.second && !fitsShown && !fitsFiled) problems.push(`${where}: listed under a data source the caption does not fit`);
-                    // What the rule says: the data sources shown under the caption first. Then the first one the file gives the
-                    // caption that has the column, with the other one when both are shown under one caption.
+                    // What the rule says: the data sources shown under the caption first. Then, among those the file gives the
+                    // caption, the first one in the order of the sheets that has the column, with the other one when both are
+                    // shown under one caption.
                     const firstShownUnder = firstShown === firstFiled;
                     const rule = firstShownUnder
                       ? { first: true, second: fitsShown && secondHas }

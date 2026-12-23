@@ -322,6 +322,19 @@ describe('the sentence of the audit', () => {
     expect(sentence(five)).toContain('5 filters and none are context filters');
   });
 
+  it('counts a filter that two worksheets store alike on each of them', () => {
+    // Two sheets store the same six filters. The filter list has one entry for each filter, and both sheets share it.
+    const six = [...FIELDS.map((f) => keeps(f, 'x')), datePart('yr', '2024')];
+    const xml = workbook([sheet('A', six), sheet('B', six)]);
+    expect(read(xml).filters.map((f) => f.worksheets)).toEqual([0, 1, 2, 3, 4, 5].map(() => ['A', 'B']));
+    const many = lintOf(xml).find((l) => l.rule === 'many-filters');
+    expect(many?.title).toBe('Many filters on 2 worksheets');
+    expect(many?.subject).toBe('2 worksheets');
+    expect(many?.evidence).toBe('A (6), B (6)');
+    // Five of them on each sheet are not reported.
+    expect(lintOf(workbook([sheet('A', six.slice(0, 5)), sheet('B', six.slice(0, 5))])).find((l) => l.rule === 'many-filters')).toBeUndefined();
+  });
+
   it('does not report many filters on a worksheet for the filters a data source stores', () => {
     const fields = ['tier', 'zone', 'lane', 'rank', 'unit', 'wave', 'yard'];
     const xml = workbook([sheet('A', [keeps('region', 'east')])], { inSource: fields.map(storedOn).join('') });

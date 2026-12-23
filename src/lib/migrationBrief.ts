@@ -2383,11 +2383,12 @@ function columnsRead(plan: Plan, input: BriefInput): Map<string, ColumnUse[]> {
   // belong to the data source the dashboard shows under that caption. Where the dashboard shows two under
   // it, the calculation can belong to either: a column it reads is listed under each of them that has it,
   // and each of them says so (`sectionData`). A worksheet can show a data source under another caption than
-  // the file gives it, so a name that none of them knows, as a column, a calculation or a parameter, is
-  // looked up in the first data source that the data model gives the caption and that knows the name, and
-  // in every other one the data model gives the caption that the dashboard shows under one caption with
-  // it: they say that they share a caption as well. Where the caption fits no data source of the
-  // dashboard in either way, the name is looked up in every one of them.
+  // the file gives it. So a name that none of them knows, as a column, a calculation or a parameter, is
+  // looked up among the data sources that the data model gives the caption: in the first of them that
+  // knows the name, in the order of the Data section (the order in which the sheets of the dashboard read
+  // their data sources, not the order of the file), and in every other one of them that the dashboard
+  // shows under one caption with it: they say that they share a caption as well. Where the caption fits
+  // no data source of the dashboard in either way, the name is looked up in every one of them.
   const knows = (l: (typeof lookups)[number], name: string): boolean => l.notPlain.has(name) || l.byCaption.has(name) || l.byName.has(name);
   for (const c of plan.calcs) {
     const caption = c.field.datasource;
