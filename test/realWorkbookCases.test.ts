@@ -7,6 +7,10 @@ import path from 'node:path';
 import { buildFieldIndex, buildInstanceIndex, parseFieldRef, parseRoot, resolveField } from '../src/lib/xmlHelpers';
 import { extractWorksheetSpecsFromXml, fieldLabel } from '../src/lib/worksheetSpec';
 import { extractActionsFromXml } from '../src/lib/interactions';
+import { extractFromXml } from '../src/lib/extractor';
+import { extractFiltersFromXml, extractWorksheetsFromXml } from '../src/lib/filterExtractor';
+import { extractSqlFromXml } from '../src/lib/sqlExtractor';
+import { auditWorkbook } from '../src/lib/audit';
 import { makeDashboard, makeVariant, makeCanvas, makeWorkbookLayout } from './helpers/layoutFactory';
 
 const fixture = (file: string) => fs.readFileSync(path.join(__dirname, 'fixtures', file), 'utf8');
@@ -110,5 +114,115 @@ describe('action shapes from older workbooks', () => {
   it('survives a stray percent sign in a link', () => {
     const odd = xml.replace('tsl:By%20Quarter?', 'tsl:100%25%20of%Z?');
     expect(() => extractActionsFromXml(odd)).not.toThrow();
+  });
+});
+
+// A data source built on a file lists the file's columns first, by their names in the file, and
+// only then its own element for a column the author renamed. Before the fix the first one won, so
+// 717 columns in 283 real workbooks were listed as unused under a name no worksheet uses.
+describe('a column the author renamed, on a data source built on a file', () => {
+  const xml = fixture('renamed-file-columns.twb');
+  const result = extractFromXml(xml, 'renamed-file-columns.twb');
+  result.worksheets = extractWorksheetsFromXml(xml, 'renamed-file-columns.twb');
+  const audit = auditWorkbook({
+    result,
+    filters: extractFiltersFromXml(xml, 'renamed-file-columns.twb'),
+    sql: extractSqlFromXml(xml, 'renamed-file-columns.twb'),
+  });
+  const shop = result.allColumns.filter((c) => c.datasource === 'Shop');
+  const dead = audit.dead.map((d) => `${d.datasource}: ${d.name}`);
+
+  it('is listed once, under the name Tableau shows, with the role and the hidden flag of the data source', () => {
+    expect(shop.find((c) => c.name === 'Sold On')).toEqual({
+      name: 'Sold On',
+      internal_name: '[sold_on]',
+      datasource: 'Shop',
+      datatype: 'date',
+      role: 'dimension',
+      hidden: false,
+      is_calculated: false,
+    });
+    expect(shop.find((c) => c.name === 'Old Code')?.hidden).toBe(true);
+    expect(shop.map((c) => c.name)).not.toContain('sold_on');
+    expect(shop.map((c) => c.name)).not.toContain('net_amt');
+    expect(shop.map((c) => c.name)).not.toContain('legacy_code');
+  });
+
+  it('keeps a column the data source says nothing about under its name in the file', () => {
+    expect(shop.find((c) => c.name === 'channel')?.internal_name).toBe('channel');
+    expect(shop.find((c) => c.name === 'buyer_name')?.internal_name).toBe('buyer_name');
+  });
+
+  it('is not called unused when a worksheet or a used calculation names it', () => {
+    expect(dead).not.toContain('Shop: Sold On');
+    expect(dead).not.toContain('Shop: sold_on');
+    expect(dead).not.toContain('Shop: Net Amount');
+    expect(dead).not.toContain('Shop: net_amt');
+    expect(dead).not.toContain('Shop: channel');
+  });
+
+  it('is called unused under its display name when nothing uses it', () => {
+    expect(dead).toContain('Shop: Old Code');
+    expect(dead).not.toContain('Shop: legacy_code');
+    expect(dead).toContain('Shop: buyer_name');
+    expect(audit.dead.find((d) => d.name === 'Old Code')?.hidden).toBe(true);
+  });
+});
+
+describe('stored SQL that names a renamed column by its database name', () => {
+  const xml = fixture('renamed-file-columns.twb');
+  const result = extractFromXml(xml, 'renamed-file-columns.twb');
+  result.worksheets = extractWorksheetsFromXml(xml, 'renamed-file-columns.twb');
+  const audit = auditWorkbook({ result, filters: null, sql: extractSqlFromXml(xml, 'renamed-file-columns.twb') });
+  const dead = audit.dead.filter((d) => d.datasource === 'Warehouse').map((d) => d.name);
+
+  it('counts the column as used, as it does for a column that was not renamed', () => {
+    expect(dead).not.toContain('Stock Id');
+    expect(dead).not.toContain('On Hand');
+  });
+
+  it('still lists a column the SQL does not name', () => {
+    expect(dead).toEqual(['Shelf']);
+  });
+});
+
+describe('a formula that counts the rows of a table', () => {
+  const result = extractFromXml(fixture('renamed-file-columns.twb'), 'renamed-file-columns.twb');
+  const calc = (name: string) => result.fields.find((f) => f.field_name === name)!;
+
+  it('reads the two bracket groups as one reference, to the table as Tableau names it', () => {
+    const f = calc('Average Sale');
+    expect(f.formula).toBe('SUM([Net Amount]) / COUNT([Sales])');
+    expect(f.ingredients).toEqual(['Net Amount', 'Sales']);
+    expect(f.table_counts).toEqual(['Sales']);
+  });
+
+  it('gives no dependency that is a marker or an id ending in a 32-character code', () => {
+    for (const f of result.fields) {
+      expect(f.formula).not.toContain('__tableau_internal_object_id__');
+      for (const name of f.ingredients) {
+        expect(name).not.toBe('__tableau_internal_object_id__');
+        expect(name).not.toMatch(/_[0-9A-F]{32}$/);
+      }
+    }
+    expect(result.rawFields).toEqual(['Net Amount', 'Sales', 'returns.csv']);
+  });
+
+  it('names a table the file does not describe by its id without the code', () => {
+    const f = calc('Unknown Table Rows');
+    expect(f.formula).toBe('COUNT([returns.csv])');
+    expect(f.table_counts).toEqual(['returns.csv']);
+  });
+
+  it('does not count a table that is only named inside a comment', () => {
+    const f = calc('Rows Noted');
+    expect(f.formula).toBe('1 // COUNT([buyers.csv])');
+    expect(f.ingredients).toEqual([]);
+    expect(f.table_counts).toBeUndefined();
+  });
+
+  it('leaves the key out of a calculation that counts no table', () => {
+    const plain = extractFromXml(fixture('spec-sheets.twb'), 'spec-sheets.twb');
+    for (const f of plain.fields) expect('table_counts' in f).toBe(false);
   });
 });

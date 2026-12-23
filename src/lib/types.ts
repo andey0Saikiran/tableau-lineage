@@ -10,6 +10,12 @@ export interface CalculatedField {
   field_name: string;
   formula: string;
   ingredients: string[];
+  /**
+   * Names in `ingredients` that are not fields: each is a table of the data model, and the formula
+   * uses the row count Tableau generates for it ("Orders (Count)", written COUNT([Orders])).
+   * Left out when the formula uses none.
+   */
+  table_counts?: string[];
   parameter_dependencies: string[];
   field_type: FieldType;
   is_table_calc: boolean;

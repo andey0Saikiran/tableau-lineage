@@ -27,6 +27,23 @@ present in the code, not that the result is correct.
 
 Changed and fixed in the tools that already existed:
 
+- The unused-field audit no longer lists a renamed column as unused when it is used. A data source
+  built on a CSV or Excel file stores the file's columns first, under their names in the file,
+  and after them the column as the author renamed it. The audit kept the file's name, which no
+  worksheet uses. In the 283 test workbooks it listed 717 columns as unused that a worksheet or a
+  formula names, and the unused share was too high in 130 workbooks (two read 79% and 76% and
+  are 0%). A column is now listed once, under the name Tableau shows, with the role and the hidden
+  flag the data source stores. The audit on the website had the same error and is corrected with
+  this release. 1.0.1 and earlier are affected.
+- A renamed column that custom SQL names by its database name counts as used, as a column that
+  was not renamed already did. The audit searched the SQL for the display name only, so a column
+  shown as `Channel Id` was listed as unused although the query selects `CHANNEL_ID`. 74 columns
+  in 8 of the test workbooks.
+- A formula that counts the rows of a table, which Tableau shows as `COUNT([Orders])`, is read as
+  one reference to that table. The file writes it with an internal marker and the table's id, and
+  the tools returned those as two dependencies that are not fields. `list_calculated_fields`
+  names such a table in `depends_on_table_row_counts`, `get_field` in `table_counts`, and the
+  formula is printed as Tableau shows it.
 - A workbook that starts with a byte-order mark, blank lines or a pasted note before the XML
   declaration now parses. `.twb` files with a byte-order mark failed in the MCP server before.
 - `list_parameters` returns the bounds and step of a range parameter.
@@ -184,6 +201,18 @@ Fixed before release (found by testing the five new tools on 283 public workbook
 - Every blank object has a checklist item. One that stores a fill or a border is a required item,
   because authors use them as colored panels and divider lines. A blank object that only takes up
   space stays optional.
+- `list_filters`: `count` and `fields_used` cover the row filters only. Hidden data is counted in
+  the new `hidden_data_count` and stays in the list, marked `hide: true`. The Filters number on the
+  site and in the Markdown handover follows the same rule.
+- The brief lists each table of a data source once. A workbook with relationships stores a table
+  under the file's name and again as a logical table, and the brief printed both, so a data source
+  with 4 files read as 8 tables. The data section of 14 of the 428 test dashboards listed more
+  tables than the data source has. A table now carries the name of its logical table beside it,
+  and the brief says which of the two names the relationships and the column list use.
+- The brief no longer lists the row count Tableau generates for a table as a column of the data,
+  with an internal id as its name (10 test dashboards). A calculation that uses such a row count
+  says that the name in its formula is a table, not a field. A column whose table an extract
+  stores as an internal id is listed with the table's name (2 test dashboards).
 - The MCP Registry description is within the registry's 100 character limit, with a test for it.
   The test runner is vitest 4.1.12, which clears its advisory.
 

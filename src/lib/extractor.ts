@@ -136,6 +136,8 @@ interface ExtractState {
   calculatedFields: CalculatedField[];
   /** Names a person sees for the workbook's own fields (not parameters). */
   fieldNames: Set<string>;
+  /** Tables of the newer data model: the id the file uses for one -> the name Tableau shows. */
+  tableCaptions: Map<string, string>;
 }
 
 function newState(): ExtractState {
@@ -147,6 +149,7 @@ function newState(): ExtractState {
     rawFields: new Set(),
     calculatedFields: [],
     fieldNames: new Set(),
+    tableCaptions: new Map(),
   };
 }
 
@@ -295,6 +298,26 @@ function collectFieldNames(root: Element, s: ExtractState): void {
 }
 
 /**
+ * The tables of the newer data model, by the id the file uses for them. Tableau
+ * generates a row count per table ("Orders (Count)") and a formula names it by
+ * that id, which ends in a 32-character code: COUNT([__tableau_internal_object_id__].[Orders_1A2B...]).
+ * Tableau itself shows COUNT([Orders]).
+ */
+function collectTableCaptions(root: Element, s: ExtractState): void {
+  const objects = root.getElementsByTagName('object');
+  for (let i = 0; i < objects.length; i++) {
+    const id = objects[i].getAttribute('id');
+    const caption = objects[i].getAttribute('caption');
+    if (id && caption && !s.tableCaptions.has(id)) s.tableCaptions.set(id, caption);
+  }
+}
+
+/** The name Tableau shows for a table id; an id the file does not describe loses only its trailing code. */
+function tableCaption(id: string, s: ExtractState): string {
+  return s.tableCaptions.get(id) ?? id.replace(/_[0-9A-Fa-f]{32}$/, '');
+}
+
+/**
  * What one data source declares: captions for its own columns, and the set of
  * column names it owns at all.
  *
@@ -350,16 +373,20 @@ function extractCalculatedFields(root: Element, s: ExtractState): void {
       // is the clean, human-readable version stored on the field. Dependencies
       // are read from a copy with comments and string literals blanked out, so
       // a commented-out reference never counts as real usage.
-      const tagged = replaceFieldNames(rawFormula, s, scoped);
+      const counted = new Set<string>();
+      const tagged = replaceFieldNames(rawFormula, s, scoped, counted);
       const formula = untagParameters(tagged, s);
       const { ingredients, paramDeps } = extractDependencies(stripNonCode(tagged));
       const { fieldType, isTableCalc, lodType } = determineFieldType(formula);
+      // A table named only inside a comment or a quoted string is not a dependency.
+      const tableCounts = [...counted].filter((n) => ingredients.has(n)).sort();
 
       s.calculatedFields.push({
         datasource: dsName,
         field_name: fieldName,
         formula,
         ingredients: [...ingredients].sort(),
+        ...(tableCounts.length > 0 ? { table_counts: tableCounts } : {}),
         parameter_dependencies: [...paramDeps].sort(),
         field_type: fieldType,
         is_table_calc: isTableCalc,
@@ -381,7 +408,7 @@ function untagParameters(tagged: string, s: ExtractState): string {
   );
 }
 
-function replaceFieldNames(formula: string, s: ExtractState, scoped?: DsCaptions): string {
+function replaceFieldNames(formula: string, s: ExtractState, scoped?: DsCaptions, tablesCounted?: Set<string>): string {
   // FIX 1: resolve any [Parameters].[X] reference (X may be caption or name),
   // drop the [Parameters]. qualifier, and stamp it as a parameter so it survives
   // as a param dependency (no phantom "Parameters" token).
@@ -403,7 +430,17 @@ function replaceFieldNames(formula: string, s: ExtractState, scoped?: DsCaptions
   // Bare parameter references are deliberately NOT rewritten: real Tableau always
   // writes params as [Parameters].[X] (handled above), so treating a bare [X] as
   // a field avoids hijacking a same-named field reference.
-  return formula.replace(/\[([^\]]+)\]/g, (whole, inner: string) => {
+  //
+  // The row count of a table is written with two bracket groups,
+  // [__tableau_internal_object_id__].[Orders_1A2B...]. Read as two references it
+  // gives two dependencies that are not fields. It is one reference, to the
+  // table, and it is resolved in this same pass so nothing rewrites it again.
+  return formula.replace(/\[__tableau_internal_object_id__\]\s*\.\s*\[([^\]]+)\]|\[([^\]]+)\]/g, (whole, tableId: string | undefined, inner: string) => {
+    if (tableId !== undefined) {
+      const table = tableCaption(tableId, s);
+      tablesCounted?.add(table);
+      return '[' + table + ']';
+    }
     if (inner.startsWith(PARAM_TAG)) return whole; // already resolved above
     const key = '[' + inner + ']';
     const own = scoped?.captions.get(key);
@@ -529,7 +566,7 @@ function determineFieldType(formula: string): {
  */
 function collectAllColumns(root: Element): WorkbookColumn[] {
   const out: WorkbookColumn[] = [];
-  const seen = new Set<string>();
+  const seen = new Map<string, number>();
   const datasources = root.getElementsByTagName('datasource');
 
   for (let i = 0; i < datasources.length; i++) {
@@ -543,10 +580,7 @@ function collectAllColumns(root: Element): WorkbookColumn[] {
       const caption = col.getAttribute('caption') || '';
       const cleanInternal = trimBrackets(internalName);
       const key = `${dsName}\0${cleanInternal.toLowerCase()}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-
-      out.push({
+      const entry: WorkbookColumn = {
         name: caption || cleanInternal,
         internal_name: internalName,
         datasource: dsName,
@@ -554,7 +588,19 @@ function collectAllColumns(root: Element): WorkbookColumn[] {
         role: col.getAttribute('role') || '',
         hidden: col.getAttribute('hidden') === 'true',
         is_calculated: findChild(col, 'calculation') != null,
-      });
+      };
+      const at = seen.get(key);
+      if (at === undefined) {
+        seen.set(key, out.length);
+        out.push(entry);
+        continue;
+      }
+      // A data source built on a file lists the file's columns first, by their names in the file
+      // and without brackets. The data source's own element for the same column comes later and
+      // holds what Tableau shows: the display name, the role, whether it is hidden. That element
+      // describes the field, so it replaces the file's entry. Kept the other way round, a renamed
+      // column is listed under a name no worksheet uses, and the audit calls a used column unused.
+      if (!out[at].internal_name.startsWith('[') && internalName.startsWith('[')) out[at] = entry;
     }
   }
 
@@ -619,6 +665,7 @@ export function extractFromXml(xmlString: string, fileLabel = 'Tableau Workbook'
   extractParameters(root, s);
   buildFieldMappings(root, s);
   collectFieldNames(root, s);
+  collectTableCaptions(root, s);
   extractCalculatedFields(root, s);
   identifyRawFields(s);
 

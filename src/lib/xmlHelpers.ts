@@ -357,7 +357,7 @@ export interface ParsedFieldRef {
 const INSTANCE_TOKEN = /^([a-z][a-z0-9-]*):(.+):([a-z]{2})(?::\d+)?$/;
 
 /** Tableau puts this marker in front of a logical table's id, e.g. in the generated "Orders (Count)" field. */
-const TABLE_OBJECT = '__tableau_internal_object_id__';
+export const TABLE_OBJECT = '__tableau_internal_object_id__';
 
 export function parseFieldRef(raw: string): ParsedFieldRef {
   const groups = splitBracketGroups(raw);

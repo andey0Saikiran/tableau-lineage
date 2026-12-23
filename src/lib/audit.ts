@@ -22,6 +22,11 @@ export function norm(name: string): string {
   return name.trim().replace(/^\[|\]$/g, '').toLowerCase();
 }
 
+/** A column's name as the file stores it, without the one pair of brackets Tableau writes around it. */
+function storedName(internal: string): string {
+  return internal.length >= 2 && internal.startsWith('[') && internal.endsWith(']') ? internal.slice(1, -1) : internal;
+}
+
 export type DeadConfidence = 'unused' | 'likely-unused' | 'referenced-in-comment';
 
 export interface DeadField {
@@ -109,11 +114,30 @@ function computeReachable(input: AuditInput): {
 
   // Roots: anything named in stored SQL (custom SQL can reference columns the
   // rest of the workbook never mentions).
+  // SQL names a column the way the database or the file does, which is not always the name Tableau
+  // shows for it. Both are searched for, and a hit on either counts as a use of the column.
+  const sqlNames: string[] = [];
+  const shownAs = new Map<string, string[]>();
+  for (const c of result.allColumns) {
+    sqlNames.push(c.name);
+    if (c.is_calculated) continue;
+    const stored = storedName(c.internal_name);
+    if (stored === '' || stored === c.name) continue;
+    const shown = shownAs.get(stored);
+    if (shown) shown.push(c.name);
+    else {
+      shownAs.set(stored, [c.name]);
+      sqlNames.push(stored);
+    }
+  }
   const scan = namesFoundInSql(
-    result.allColumns.map((c) => c.name),
+    sqlNames,
     (sql?.custom_sql ?? []).map((q) => q.sql),
   );
-  for (const name of scan.found) push(name);
+  for (const name of scan.found) {
+    push(name);
+    for (const shown of shownAs.get(name) ?? []) push(shown);
+  }
   const sqlScanLimited = scan.limited;
   for (const f of sql?.rawsql_calculations ?? []) push(f.field_name);
 

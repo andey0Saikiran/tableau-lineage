@@ -425,7 +425,7 @@ server.registerTool(
     title: 'List calculated fields with formulas',
     annotations: { readOnlyHint: true, openWorldHint: false },
     description:
-      'List every calculated field in the workbook with its formula, type (calculated / LOD / table calc), datasource, and what it directly depends on. Optionally filter by a case-insensitive substring of the field name or formula. ' + DATA_NOTICE,
+      'List every calculated field in the workbook with its formula, type (calculated / LOD / table calc), datasource, and what it directly depends on. A name in depends_on_table_row_counts is a table of the data model, not a field: the formula counts its rows, written COUNT([Table]). Optionally filter by a case-insensitive substring of the field name or formula. ' + DATA_NOTICE,
     inputSchema: {
       path: pathArg,
       filter: z
@@ -453,6 +453,7 @@ server.registerTool(
           is_table_calc: f.is_table_calc,
           formula: f.formula,
           depends_on_fields: f.ingredients,
+          depends_on_table_row_counts: f.table_counts,
           depends_on_parameters: f.parameter_dependencies,
         }));
       return ok({ workbook: r.fileLabel, count: fields.length, fields });
@@ -658,7 +659,7 @@ server.registerTool(
     title: 'List the filters in the workbook',
     annotations: { readOnlyHint: true, openWorldHint: false },
     description:
-      'Every filter in the workbook, listed once for all the worksheets that store it the same way: the field it acts on (caption-resolved), filter kind (categorical / quantitative / relative-date), whether it is a context filter, which worksheets store it, selected member values when stored, and quantitative ranges. A worksheet that filters the same field with another selection or range is a separate entry, so each entry holds values its worksheets really store. An entry with hide: true is hidden data (the Hide command), not a row filter: the members are left out of what the view shows and their rows still feed its table calculations. Includes a by_worksheet grouping and the distinct list of fields driving any filter. Data-source filters are marked "(data source filter)". ' + DATA_NOTICE,
+      'Every filter in the workbook, listed once for all the worksheets that store it the same way: the field it acts on (caption-resolved), filter kind (categorical / quantitative / relative-date), whether it is a context filter, which worksheets store it, selected member values when stored, and quantitative ranges. A worksheet that filters the same field with another selection or range is a separate entry, so each entry holds values its worksheets really store. An entry with hide: true is hidden data (the Hide command), not a row filter: the members are left out of what the view shows and their rows still feed its table calculations. count and fields_used cover the row filters only; hidden_data_count says how many entries are hidden data. Includes a by_worksheet grouping. Data-source filters are marked "(data source filter)". ' + DATA_NOTICE,
     inputSchema: { path: pathArg },
   },
   async ({ path: p }) => {
@@ -674,10 +675,16 @@ server.registerTool(
       return ok({
         workbook: r.fileLabel,
         count: r.count,
+        hidden_data_count: r.hidden_data_count,
         fields_used: r.fields_used,
         filters: r.filters,
         by_worksheet: byWorksheet,
-        note: r.count === 0 ? 'No filters found in this workbook.' : undefined,
+        note:
+          r.count > 0
+            ? undefined
+            : r.hidden_data_count > 0
+              ? 'No filters found in this workbook. The entries listed store hidden data (hide: true), which is not a filter.'
+              : 'No filters found in this workbook.',
       });
     } catch (e) {
       return fail(e);

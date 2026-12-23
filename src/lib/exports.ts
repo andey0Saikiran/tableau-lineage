@@ -205,6 +205,7 @@ export function buildMarkdown(bundle: AnalysisBundle): string {
   if (dashboards) L.push(`| Dashboards | ${dashboards.dashboards.length} |`);
   if (result.worksheets) L.push(`| Worksheets | ${result.worksheets.length} |`);
   if (filters) L.push(`| Filters | ${filters.count} |`);
+  if (filters && filters.hidden_data_count > 0) L.push(`| Hidden data entries | ${filters.hidden_data_count} |`);
   L.push('');
 
   if (audit) {

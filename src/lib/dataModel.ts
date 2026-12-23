@@ -14,6 +14,7 @@ import {
   PARAMETERS_DATASOURCE,
   plainText,
   stripBrackets,
+  TABLE_OBJECT,
 } from './xmlHelpers';
 
 const MAX_ITEMS = 200;
@@ -113,6 +114,40 @@ function walk(rel: Element, c: Collector, depth: number): string[] {
   return names;
 }
 
+/** Names of the tables and queries under one relation, as `walk` names them. Adds nothing to the model. */
+function tableNamesUnder(rel: Element, depth = 0, out: string[] = []): string[] {
+  if (depth > MAX_DEPTH || out.length >= MAX_ITEMS) return out;
+  const type = attr(rel, 'type');
+  if (type === 'table' || type === 'text') {
+    const name = clip(type === 'table' ? attr(rel, 'name') || attr(rel, 'table') || '' : attr(rel, 'name') || 'Custom SQL Query');
+    if (name && !out.includes(name)) out.push(name);
+    return out;
+  }
+  for (const k of childElements(rel, 'relation')) tableNamesUnder(k, depth + 1, out);
+  return out;
+}
+
+/**
+ * The logical tables of one data source, by the id the file gives them, each with the name of the
+ * table it holds (its own caption when it holds several). An extract of such a data source stores
+ * a column's table as that id, which ends in a 32-character code.
+ */
+function tablesByObjectId(ds: Element): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const graph of descendants(ds, 'object-graph')) {
+    for (const obj of descendants(graph, 'object')) {
+      const id = attr(obj, 'id');
+      if (!id || out.has(id) || out.size >= MAX_ITEMS) continue;
+      const props = firstChild(obj, 'properties');
+      const rel = props ? firstChild(props, 'relation') : null;
+      const held = rel ? tableNamesUnder(rel) : [];
+      const name = held.length === 1 ? held[0] : attr(obj, 'caption');
+      if (name) out.set(id, clip(name));
+    }
+  }
+  return out;
+}
+
 function namedConnections(conn: Element): Map<string, string> {
   const out = new Map<string, string>();
   for (const block of childElements(conn, 'named-connections')) {
@@ -140,6 +175,16 @@ function readObjectGraphs(ds: Element, c: Collector, relationships: DataRelation
       if (!caption) continue;
       const name = clip(caption);
       if (id) captions.set(id, name);
+      // The connection's own relation tree has already listed the tables this logical table holds,
+      // under the names the column list and the join clauses use. What the object adds is the name
+      // Tableau shows for the logical table. It goes on those entries; a second entry for the same
+      // table would read as a second table.
+      const held = rel ? tableNamesUnder(rel).map((n) => c.tables.find((t) => t.name === n)) : [];
+      const known = held.filter((t): t is DataTable => t !== undefined);
+      if (known.length > 0) {
+        for (const t of known) if (t.name !== name && t.logicalTable === undefined) t.logicalTable = name;
+        continue;
+      }
       const link = rel ? attr(rel, 'connection') : null;
       const physical = rel ? attr(rel, 'table') : null;
       addTable(c, {
@@ -261,6 +306,7 @@ function readAliases(col: Element): { member: string; alias: string }[] | undefi
  */
 function readColumns(ds: Element, notes: string[], stubs: StubVotes): DataColumn[] {
   const byName = new Map<string, DataColumn>();
+  const tableOfId = tablesByObjectId(ds);
   let extra = 0;
   const blank = (name: string): DataColumn => ({
     name,
@@ -298,7 +344,8 @@ function readColumns(ds: Element, notes: string[], stubs: StubVotes): DataColumn
       if (!col) continue;
       col.remoteName = recordText(rec, 'remote-name');
       const parent = recordText(rec, 'parent-name');
-      col.table = parent ? clip(stripBrackets(parent)) : null;
+      const table = parent ? stripBrackets(parent) : null;
+      col.table = table ? clip(tableOfId.get(table) ?? table) : null;
       col.datatype = recordText(rec, 'local-type');
       col.caption = recordText(rec, 'caption');
     }
@@ -307,6 +354,9 @@ function readColumns(ds: Element, notes: string[], stubs: StubVotes): DataColumn
   for (const el of childElements(ds, 'column')) {
     const raw = attr(el, 'name');
     if (!raw) continue;
+    // The row count Tableau generates for a logical table ("Orders (Count)") is stored as a column
+    // whose name is the table's id. It is not a column of the data, so it is not listed as one.
+    if (raw.startsWith(`[${TABLE_OBJECT}].`)) continue;
     const col = slot(clip(stripBrackets(raw)));
     if (!col) continue;
     const caption = attr(el, 'caption');

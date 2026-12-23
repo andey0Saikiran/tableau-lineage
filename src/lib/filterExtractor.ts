@@ -55,9 +55,15 @@ export interface WorkbookFilter extends FilterDetail {
 
 export interface FilterExtractResult {
   filters: WorkbookFilter[];
-  /** Distinct field names used by any filter: what variables drive the filtering. */
+  /**
+   * Distinct field names used by any filter: what variables drive the filtering.
+   * A field that only stores hidden data is not in it.
+   */
   fields_used: string[];
+  /** Entries that filter rows. An entry that stores hidden data (`hide`) is not a filter and is not counted. */
   count: number;
+  /** Entries that store hidden data (Tableau's Hide command). They are in `filters`, marked `hide`. */
+  hidden_data_count: number;
   fileLabel: string;
 }
 
@@ -893,8 +899,11 @@ function extractFiltersFromRoot(root: Element, fileLabel: string): FilterExtract
     const summary = summarizeFilter({ ...f, min: f.range?.min ?? null, max: f.range?.max ?? null, exclude: f.exclude === true });
     if (summary !== undefined) f.summary = summary;
   }
-  const fieldsUsed = [...new Set(filtersOut.map((x) => x.field))].sort();
-  return { filters: filtersOut, fields_used: fieldsUsed, count: filtersOut.length, fileLabel };
+  // Hidden data is listed with the filters because the file stores it the same way, but it is not one:
+  // the hidden rows still feed the view's calculations. So it is counted on its own.
+  const rowFilters = filtersOut.filter((x) => !x.hide);
+  const fieldsUsed = [...new Set(rowFilters.map((x) => x.field))].sort();
+  return { filters: filtersOut, fields_used: fieldsUsed, count: rowFilters.length, hidden_data_count: filtersOut.length - rowFilters.length, fileLabel };
 }
 
 // ── Worksheet usage ────────────────────────────────────────────────────────────

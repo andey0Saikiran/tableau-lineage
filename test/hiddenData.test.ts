@@ -72,7 +72,23 @@ describe('hidden data in the workbook filter list', () => {
     expect(rows).toContainEqual({ sheets: ['MoM'], members: ['11', '12'], exclude: false, hide: undefined, summary: 'keeps 2 members: 11, 12' });
     expect(rows).toContainEqual({ sheets: ['MoM'], members: ['11'], exclude: true, hide: true, summary: HIDES_11 });
     expect(rows).toContainEqual({ sheets: ['Only Hidden'], members: ['1'], exclude: true, hide: true, summary: `hides 1 member in the view: 1 (${HIDE_NOTE})` });
-    expect(r.count).toBe(4);
+    expect(r.filters).toHaveLength(4);
+  });
+
+  it('counts hidden data on its own, not as a filter', () => {
+    // Two entries filter rows (MoM keeps 11 and 12, Plain leaves 11 out); two store hidden data.
+    expect(r.count).toBe(2);
+    expect(r.hidden_data_count).toBe(2);
+  });
+
+  it('does not name a field as driving the filtering when all it stores is hidden data', () => {
+    const only = extractFiltersFromXml(workbook(sheet('Only Hidden', leaveOut(MONTH, true, '1')), board));
+    expect(only.filters).toHaveLength(1);
+    expect(only.filters[0].hide).toBe(true);
+    expect(only.count).toBe(0);
+    expect(only.hidden_data_count).toBe(1);
+    expect(only.fields_used).toEqual([]);
+    expect(r.fields_used).toEqual([r.filters[0].field]);
   });
 
   it('never joins a hide with a filter that stores the same selection', () => {

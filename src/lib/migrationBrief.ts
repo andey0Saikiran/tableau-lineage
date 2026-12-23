@@ -12,7 +12,7 @@ import { renderWireframeText } from './layoutWireframe';
 import { mdCell, mdCode, mdFence, mdText } from './markdownSafe';
 import { stripInvisible } from './textSafety';
 import { fieldLabel } from './worksheetSpec';
-import { unquoteStored } from './xmlHelpers';
+import { TABLE_OBJECT, unquoteStored } from './xmlHelpers';
 import type { SqlExtractResult } from './sqlExtractor';
 import type { CalculatedField, ExtractResult, Parameter } from './types';
 import type {
@@ -285,11 +285,19 @@ function innerName(label: string): string | null {
 function bracketNames(text: string, max = 50): string[] {
   const out: string[] = [];
   let at = text.indexOf('[');
+  // The row count of a table is written [__tableau_internal_object_id__].[Orders_1A2B...]: the first
+  // group is a marker and the second is the table's id, which ends in a 32-character code.
+  let tableId = false;
   while (at >= 0 && out.length < max) {
     const end = text.indexOf(']', at + 1);
     if (end < 0) break;
     const name = text.slice(at + 1, end);
-    if (name !== '' && name.length <= 200) out.push(name);
+    if (name === TABLE_OBJECT) tableId = true;
+    else {
+      const shown = tableId ? name.replace(/_[0-9A-Fa-f]{32}$/, '') : name;
+      tableId = false;
+      if (shown !== '' && shown.length <= 200) out.push(shown);
+    }
     at = text.indexOf('[', end + 1);
   }
   return out;
@@ -1908,6 +1916,12 @@ function sectionCalcs(plan: Plan, input: BriefInput): string[] {
       return code(n) + (hit ? ` (${code(hit.id)})` : '');
     });
     if (deps.length > 0) lines.push(`- Depends on: ${limited(deps, 20)}`);
+    const counted = f.table_counts ?? [];
+    if (counted.length > 0) {
+      lines.push(
+        `- ${limited(counted.map(code), 10)} in the formula ${counted.length === 1 ? 'is a table of the data model, not a field' : 'are tables of the data model, not fields'}: COUNT of a table is the row count Tableau generates for it.`,
+      );
+    }
     const reads = f.parameter_dependencies.map((n) => {
       const slot = paramSlot(n);
       return code(n) + (slot ? ` (control ${code(slot)})` : '');
@@ -2174,8 +2188,17 @@ function sectionData(plan: Plan, input: BriefInput): string[] {
         `- Published data source: ${m.published ? 'yes. Its tables and fields live on Tableau Server or Cloud and are not in the file.' : 'no'}`,
       );
       if (m.tables.length > 0) {
-        const tables = m.tables.map((t) => code(t.name) + (t.physical && bareTable(t.physical) !== t.name ? ` = ${code(t.physical)}` : '') + (t.customSql ? ' (custom SQL)' : ''));
+        const tables = m.tables.map(
+          (t) =>
+            code(t.name) +
+            (t.physical && bareTable(t.physical) !== t.name ? ` = ${code(t.physical)}` : '') +
+            (t.customSql ? ' (custom SQL)' : '') +
+            (t.logicalTable ? ` (logical table ${code(t.logicalTable)})` : ''),
+        );
         lines.push(`- Tables: ${limited(tables, 40)}`);
+        if (m.tables.some((t) => t.logicalTable)) {
+          lines.push('- The relationships below name the logical tables. The column list names the table inside each one.');
+        }
       }
       for (const j of m.joins) {
         lines.push(`- Join${j.type ? ` ${txt(j.type)}` : ''}: ${j.tables.map(code).join(', ')}${j.on ? ` on ${code(j.on)}` : ''}`);

@@ -93,7 +93,8 @@ function FilterRow({ f, showWorksheets }: { f: WorkbookFilter; showWorksheets: b
  * per-worksheet sub-branches. Renders nothing when the workbook has no filters.
  */
 export function FiltersPanel({ filters }: Props) {
-  if (!filters || filters.count === 0) return null;
+  // Hidden data is listed here too, so a workbook that stores only that still gets the panel.
+  if (!filters || filters.filters.length === 0) return null;
 
   // Invert filter→worksheets into worksheet→filters for the sub-branching view.
   const byWorksheet = new Map<string, WorkbookFilter[]>();
@@ -126,7 +127,10 @@ export function FiltersPanel({ filters }: Props) {
           <span className="block truncate text-xs text-muted">
             {filters.count} filter{filters.count === 1 ? '' : 's'} · {filters.fields_used.length} field
             {filters.fields_used.length === 1 ? '' : 's'}
-            {contextCount > 0 && ` · ${contextCount} context`} · {worksheets.length} location
+            {contextCount > 0 && ` · ${contextCount} context`}
+            {filters.hidden_data_count > 0 &&
+              ` · ${filters.hidden_data_count} hidden-data ${filters.hidden_data_count === 1 ? 'entry' : 'entries'}`}{' '}
+            · {worksheets.length} location
             {worksheets.length === 1 ? '' : 's'}
           </span>
         </span>

@@ -746,10 +746,20 @@ try {
     const hiddenList = JSON.parse(textOf(await call('list_filters', { path: hiddenPath })));
     const hiddenEntry = hiddenList.filters.find((f) => f.hide === true);
     check('list_filters: hidden data is an entry of its own, marked hide, beside the filter on the same field',
-      hiddenList.count === 2 && hiddenEntry?.exclude === true && JSON.stringify(hiddenEntry?.members) === '["11"]'
+      hiddenList.filters.length === 2 && hiddenEntry?.exclude === true && JSON.stringify(hiddenEntry?.members) === '["11"]'
       && /^hides 1 member in the view: 11 \(hidden data, not a row filter/.test(hiddenEntry?.summary ?? '')
       && JSON.stringify(hiddenList.by_worksheet.MoM) === JSON.stringify([{ field: 'Month', kind: 'categorical', is_context: false }, { field: 'Month', kind: 'categorical', is_context: false, hide: true }]),
       JSON.stringify([hiddenList.count, hiddenEntry, hiddenList.by_worksheet]).slice(0, 400));
+    check('list_filters: count and fields_used cover the row filters, hidden data is counted on its own',
+      hiddenList.count === 1 && hiddenList.hidden_data_count === 1 && JSON.stringify(hiddenList.fields_used) === '["Month"]' && hiddenList.note === undefined,
+      JSON.stringify([hiddenList.count, hiddenList.hidden_data_count, hiddenList.fields_used, hiddenList.note]));
+    const onlyHiddenPath = path.join(probeDir, 'only-hidden.twb');
+    fs.writeFileSync(onlyHiddenPath, fs.readFileSync(hiddenPath, 'utf8').replace(/<filter class='categorical' column='[^']*'><groupfilter function='union'[\s\S]*?<\/filter>/, ''));
+    const onlyHidden = JSON.parse(textOf(await call('list_filters', { path: onlyHiddenPath })));
+    check('list_filters: a workbook that stores only hidden data has no filter, and the note says what the entry is',
+      onlyHidden.count === 0 && onlyHidden.hidden_data_count === 1 && onlyHidden.filters.length === 1 && onlyHidden.fields_used.length === 0
+      && /No filters found[^\n]*hidden data \(hide: true\), which is not a filter/.test(onlyHidden.note ?? ''),
+      JSON.stringify([onlyHidden.count, onlyHidden.hidden_data_count, onlyHidden.fields_used, onlyHidden.note]));
     const hiddenSpec = JSON.parse(textOf(await call('get_worksheet_spec', { path: hiddenPath, worksheet: 'MoM' }))).worksheet.filters;
     check('worksheet spec: each of two filters on one field is read from its own element',
       hiddenSpec.length === 2 && JSON.stringify(hiddenSpec[0].members) === '["11","12"]' && hiddenSpec[0].exclude === false && hiddenSpec[0].hide === undefined
@@ -758,6 +768,28 @@ try {
     const hiddenSheets = JSON.parse(textOf(await call('list_worksheets', { path: hiddenPath })));
     check('list_worksheets: hidden data is marked in the filters of its sheet',
       JSON.stringify(hiddenSheets.worksheets[0].filters.map((f) => f.hide === true)) === '[false,true]', JSON.stringify(hiddenSheets.worksheets[0].filters));
+
+    // A data source built on files: renamed columns, a logical table under another name, a formula that counts a table's rows.
+    const renamedPath = path.join(fixtures, 'renamed-file-columns.twb');
+    const renamedAudit = JSON.parse(textOf(await call('audit_workbook', { path: renamedPath })));
+    const renamedDead = renamedAudit.unused.map((u) => u.name);
+    check('audit_workbook: a renamed column that a sheet or a used calculation names is not called unused',
+      !renamedDead.includes('Sold On') && !renamedDead.includes('sold_on') && !renamedDead.includes('Net Amount') && !renamedDead.includes('net_amt')
+      && !renamedDead.includes('Stock Id') && renamedDead.includes('Old Code') && !renamedDead.includes('legacy_code') && renamedDead.includes('Shelf'),
+      JSON.stringify(renamedDead));
+    const renamedCalcs = JSON.parse(textOf(await call('list_calculated_fields', { path: renamedPath }))).fields;
+    const avgSale = renamedCalcs.find((f) => f.field_name === 'Average Sale');
+    check('list_calculated_fields: the row count of a table is one dependency, named as Tableau names the table',
+      avgSale?.formula === 'SUM([Net Amount]) / COUNT([Sales])' && JSON.stringify(avgSale.depends_on_fields) === '["Net Amount","Sales"]'
+      && JSON.stringify(avgSale.depends_on_table_row_counts) === '["Sales"]'
+      && renamedCalcs.every((f) => !JSON.stringify(f).includes('__tableau_internal_object_id__')),
+      JSON.stringify(avgSale));
+    const renamedBrief = textOf(await call('get_migration_brief', { path: renamedPath }));
+    check('get_migration_brief: each table is listed once with its logical name, and no internal id is printed',
+      renamedBrief.includes('- Tables: `sales.csv` = `[sales#csv]` (logical table `Sales`), `buyers.csv` = `[buyers#csv]`')
+      && renamedBrief.includes('`Sales` in the formula is a table of the data model, not a field')
+      && !renamedBrief.includes('__tableau_internal_object_id__'),
+      renamedBrief.split('\n').filter((l) => l.startsWith('- Tables:')).join(' | ').slice(0, 300));
 
     // Names that are also Object.prototype members must behave like any other name.
     const protoFilters = await call('list_filters', { path: probe });

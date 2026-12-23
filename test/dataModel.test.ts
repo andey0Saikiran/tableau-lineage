@@ -150,3 +150,41 @@ describe('data model', () => {
     });
   });
 });
+
+describe('a logical table shown under another name than the table it holds', () => {
+  const m = extractDataModelFromXml(read('renamed-file-columns.twb'));
+  const shop = m.datasources.find((d) => d.label === 'Shop')!;
+
+  it('is one entry, not two: the table by the name the column list uses, with the logical name on it', () => {
+    expect(shop.tables).toEqual([
+      { name: 'sales.csv', physical: '[sales#csv]', connection: 'shop files', customSql: false, logicalTable: 'Sales' },
+      { name: 'buyers.csv', physical: '[buyers#csv]', connection: 'shop files', customSql: false },
+    ]);
+  });
+
+  it('names the relationship ends as Tableau shows them', () => {
+    expect(shop.relationships).toEqual([{ left: 'Sales', right: 'buyers.csv', on: '[buyer_ref] = [buyer_name]' }]);
+  });
+
+  it('does not list the row count Tableau generates for a table as a column of the data', () => {
+    const names = (shop.columns ?? []).map((c) => c.name);
+    expect(names).toEqual(['sold_on', 'net_amt', 'channel', 'buyer_ref', 'legacy_code', 'Calculation_901', 'Calculation_902', 'Calculation_903']);
+    for (const c of shop.columns ?? []) {
+      expect(c.name).not.toContain('__tableau_internal_object_id__');
+      expect(c.datatype).not.toBe('table');
+    }
+  });
+
+  it('names the table of a column that an extract stores under the logical table\'s id', () => {
+    const col = (shop.columns ?? []).find((c) => c.name === 'buyer_ref');
+    expect(col?.table).toBe('sales.csv');
+    expect(col?.remoteName).toBe('buyer_ref');
+    for (const c of shop.columns ?? []) expect(c.table ?? '').not.toMatch(/_[0-9A-F]{32}$/);
+  });
+
+  it('keeps one entry per table when the logical name is the same as the table name', () => {
+    const ds = only('model-fcp.twb');
+    expect(ds.tables.map((t) => t.name)).toEqual(['Parts.csv', 'Suppliers.csv']);
+    for (const t of ds.tables) expect('logicalTable' in t).toBe(false);
+  });
+});

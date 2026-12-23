@@ -1,0 +1,172 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<!-- Hand-written fixture. A data source built on files, the way Tableau writes one:
+     the file's own column list comes first, by the names in the file and without
+     brackets, and the data source's element for a column the author renamed comes
+     after it. Also here: a logical table shown under another name than the file it
+     holds, a formula that counts the rows of a table, the same reference inside a
+     comment, a query whose SQL names a renamed column by its database name, and an
+     extract that stores a column's table as the logical table's id. -->
+<workbook xmlns:user='http://www.tableausoftware.com/xml/user'>
+  <datasources>
+    <datasource caption='Shop' inline='true' name='federated.shop9'>
+      <connection class='federated'>
+        <named-connections>
+          <named-connection caption='shop files' name='textscan.s9'><connection class='textscan' /></named-connection>
+        </named-connections>
+        <_.fcp.ObjectModelEncapsulateLegacy.false...relation connection='textscan.s9' name='sales.csv' table='[sales#csv]' type='table'>
+          <columns>
+            <column datatype='date' name='sold_on' ordinal='0' />
+            <column datatype='string' name='buyer_ref' ordinal='1' />
+            <column datatype='real' name='net_amt' ordinal='2' />
+            <column datatype='string' name='legacy_code' ordinal='3' />
+            <column datatype='string' name='channel' ordinal='4' />
+          </columns>
+        </_.fcp.ObjectModelEncapsulateLegacy.false...relation>
+        <_.fcp.ObjectModelEncapsulateLegacy.true...relation type='collection'>
+          <relation connection='textscan.s9' name='sales.csv' table='[sales#csv]' type='table'>
+            <columns>
+              <column datatype='date' name='sold_on' ordinal='0' />
+              <column datatype='string' name='buyer_ref' ordinal='1' />
+              <column datatype='real' name='net_amt' ordinal='2' />
+              <column datatype='string' name='legacy_code' ordinal='3' />
+              <column datatype='string' name='channel' ordinal='4' />
+            </columns>
+          </relation>
+          <relation connection='textscan.s9' name='buyers.csv' table='[buyers#csv]' type='table'>
+            <columns>
+              <column datatype='string' name='buyer_name' ordinal='0' />
+            </columns>
+          </relation>
+        </_.fcp.ObjectModelEncapsulateLegacy.true...relation>
+        <metadata-records>
+          <metadata-record class='column'>
+            <remote-name>sold_on</remote-name>
+            <local-name>[sold_on]</local-name>
+            <parent-name>[sales.csv]</parent-name>
+            <local-type>date</local-type>
+          </metadata-record>
+          <metadata-record class='column'>
+            <remote-name>net_amt</remote-name>
+            <local-name>[net_amt]</local-name>
+            <parent-name>[sales.csv]</parent-name>
+            <local-type>real</local-type>
+          </metadata-record>
+          <metadata-record class='column'>
+            <remote-name>channel</remote-name>
+            <local-name>[channel]</local-name>
+            <parent-name>[sales.csv]</parent-name>
+            <local-type>string</local-type>
+          </metadata-record>
+        </metadata-records>
+      </connection>
+      <extract count='-1' enabled='true' units='records'>
+        <connection class='hyper'>
+          <relation type='collection'>
+            <relation name='sales.csv_0123456789ABCDEF0123456789ABCDEF' table='[Extract].[sales.csv_0123456789ABCDEF0123456789ABCDEF]' type='table' />
+          </relation>
+          <metadata-records>
+            <metadata-record class='column'>
+              <remote-name>buyer_ref</remote-name>
+              <local-name>[buyer_ref]</local-name>
+              <parent-name>[sales.csv_0123456789ABCDEF0123456789ABCDEF]</parent-name>
+              <local-type>string</local-type>
+            </metadata-record>
+          </metadata-records>
+        </connection>
+      </extract>
+      <column caption='Sold On' datatype='date' name='[sold_on]' role='dimension' type='ordinal' />
+      <column caption='Net Amount' datatype='real' name='[net_amt]' role='measure' type='quantitative' />
+      <column caption='Old Code' datatype='string' hidden='true' name='[legacy_code]' role='dimension' type='nominal' />
+      <column caption='Average Sale' datatype='real' name='[Calculation_901]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='SUM([net_amt]) / COUNT([__tableau_internal_object_id__].[sales.csv_0123456789ABCDEF0123456789ABCDEF])' />
+      </column>
+      <column caption='Rows Noted' datatype='integer' name='[Calculation_902]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='1 // COUNT([__tableau_internal_object_id__].[buyers.csv_1123456789ABCDEF0123456789ABCDEF])' />
+      </column>
+      <column caption='Unknown Table Rows' datatype='integer' name='[Calculation_903]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='COUNT([__tableau_internal_object_id__].[returns.csv_2123456789ABCDEF0123456789ABCDEF])' />
+      </column>
+      <_.fcp.ObjectModelTableType.true...column caption='Sales' datatype='table' name='[__tableau_internal_object_id__].[sales.csv_0123456789ABCDEF0123456789ABCDEF]' role='measure' type='quantitative' />
+      <_.fcp.ObjectModelEncapsulateLegacy.true...object-graph>
+        <objects>
+          <object caption='Sales' id='sales.csv_0123456789ABCDEF0123456789ABCDEF'>
+            <properties context=''>
+              <relation connection='textscan.s9' name='sales.csv' table='[sales#csv]' type='table' />
+            </properties>
+            <properties context='extract'>
+              <relation name='sales.csv_0123456789ABCDEF0123456789ABCDEF' table='[Extract].[sales.csv_0123456789ABCDEF0123456789ABCDEF]' type='table' />
+            </properties>
+          </object>
+          <object caption='buyers.csv' id='buyers.csv_1123456789ABCDEF0123456789ABCDEF'>
+            <properties context=''>
+              <relation connection='textscan.s9' name='buyers.csv' table='[buyers#csv]' type='table' />
+            </properties>
+          </object>
+        </objects>
+        <relationships>
+          <relationship>
+            <expression op='='><expression op='[buyer_ref]' /><expression op='[buyer_name]' /></expression>
+            <first-end-point object-id='sales.csv_0123456789ABCDEF0123456789ABCDEF' />
+            <second-end-point object-id='buyers.csv_1123456789ABCDEF0123456789ABCDEF' />
+          </relationship>
+        </relationships>
+      </_.fcp.ObjectModelEncapsulateLegacy.true...object-graph>
+    </datasource>
+    <datasource caption='Warehouse' inline='true' name='federated.wh9'>
+      <connection class='federated'>
+        <named-connections>
+          <named-connection caption='warehouse-db' name='postgres.w9'><connection class='postgres' /></named-connection>
+        </named-connections>
+        <relation connection='postgres.w9' name='Custom SQL Query' type='text'>select STOCK_ID, QTY_ON_HAND from stock</relation>
+      </connection>
+      <column caption='Stock Id' datatype='string' name='[STOCK_ID]' role='dimension' type='nominal' />
+      <column caption='On Hand' datatype='integer' name='[QTY_ON_HAND]' role='measure' type='quantitative' />
+      <column caption='Shelf' datatype='string' name='[SHELF_NO]' role='dimension' type='nominal' />
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='Sales by Day'>
+      <table>
+        <view>
+          <datasources>
+            <datasource caption='Shop' name='federated.shop9' />
+          </datasources>
+          <datasource-dependencies datasource='federated.shop9'>
+            <column caption='Sold On' datatype='date' name='[sold_on]' role='dimension' type='ordinal' />
+            <column caption='Average Sale' datatype='real' name='[Calculation_901]' role='measure' type='quantitative'>
+              <calculation class='tableau' formula='SUM([net_amt]) / COUNT([__tableau_internal_object_id__].[sales.csv_0123456789ABCDEF0123456789ABCDEF])' />
+            </column>
+            <column datatype='string' name='[channel]' role='dimension' type='nominal' />
+            <column-instance column='[sold_on]' derivation='None' name='[none:sold_on:ok]' pivot='key' type='ordinal' />
+            <column-instance column='[Calculation_901]' derivation='User' name='[usr:Calculation_901:qk]' pivot='key' type='quantitative' />
+            <column-instance column='[channel]' derivation='None' name='[none:channel:nk]' pivot='key' type='nominal' />
+          </datasource-dependencies>
+        </view>
+        <panes>
+          <pane>
+            <mark class='Line' />
+            <encodings>
+              <color column='[federated.shop9].[none:channel:nk]' />
+            </encodings>
+          </pane>
+        </panes>
+        <rows>[federated.shop9].[usr:Calculation_901:qk]</rows>
+        <cols>[federated.shop9].[none:sold_on:ok]</cols>
+      </table>
+    </worksheet>
+  </worksheets>
+  <dashboards>
+    <dashboard name='Shop Board'>
+      <size maxheight='800' maxwidth='1000' minheight='800' minwidth='1000' sizing-mode='fixed' />
+      <zones>
+        <zone h='100000' id='1' type-v2='layout-basic' w='100000' x='0' y='0'>
+          <zone h='100000' id='2' name='Sales by Day' w='100000' x='0' y='0' />
+        </zone>
+      </zones>
+    </dashboard>
+  </dashboards>
+  <windows>
+    <window class='worksheet' name='Sales by Day' />
+    <window class='dashboard' name='Shop Board' />
+  </windows>
+</workbook>

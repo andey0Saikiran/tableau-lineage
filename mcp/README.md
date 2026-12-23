@@ -63,13 +63,13 @@ Requires Node.js 18+.
 | `audit_workbook` | Unused fields and parameters (graded by confidence, with reasons), duplicate calculations, and performance findings with severities and fixes |
 | `diff_workbooks` | Semantic diff of two versions: calculations added, removed, renamed or edited (each edit with the downstream fields it affects), plus parameters, filters, sheets, dashboards, data sources and SQL |
 | `analyze_workbook` | Overview: stats, data sources, calculated fields by type, parameters, raw fields |
-| `list_calculated_fields` | Every calculation with formula, type, and direct dependencies; optional substring filter |
+| `list_calculated_fields` | Every calculation with formula, type, and direct dependencies (a table whose rows the formula counts is named apart from the fields); optional substring filter |
 | `get_field` | One field in full detail, including everything that directly uses it |
 | `trace_dependencies` | Upstream tree (down to raw columns and parameters) plus transitive downstream impact |
 | `list_parameters` | Parameters with values, datatypes, allowed values, and which fields use them |
 | `get_lineage_graph` | The complete dependency graph as nodes and edges JSON |
 | `list_sql_queries` | Custom SQL (full query text), Initial SQL, stored-procedure references with parameters, and `RAWSQL_*` calculations, each with the connection it targets |
-| `list_filters` | Every filter, one entry per stored filter (worksheets that store the same filter share an entry): field, kind, context-filter status, member selections and ranges, hidden data marked with `hide`, plus a `by_worksheet` breakdown |
+| `list_filters` | Every filter, one entry per stored filter (worksheets that store the same filter share an entry): field, kind, context-filter status, member selections and ranges, hidden data marked with `hide` and counted on its own in `hidden_data_count`, plus a `by_worksheet` breakdown |
 | `list_worksheets` | Every worksheet with the fields it uses (caption-resolved) and the filters it applies |
 | `list_dashboards` | Every dashboard with canvas size, object counts, worksheets, phone and tablet layouts and stories, plus worksheets that are on no dashboard |
 | `get_dashboard_layout` | Stored position and size of every object on one dashboard (`dashboard`, and `device` to pick a phone or tablet layout), floating objects, container nesting with the names the author gave containers, what shows an object that is stored as hidden or with no size (`shownWhile` for a parameter or calculation, `toggledBy` for a show/hide button, `collapsed` for the closed side of a sheet swap), the fill, border, margin and padding stored on objects and containers (`style`), the dashboard background (`background`), a text wireframe, and the workbook's embedded thumbnail when it has one |

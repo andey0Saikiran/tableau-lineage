@@ -2662,3 +2662,38 @@ describe('blank objects and the colors, borders and spacing stored on the layout
     expect(phone).not.toContain('#123456');
   });
 });
+
+describe('brief of a workbook whose logical tables carry other names than the files they hold', () => {
+  const brief = buildMigrationBrief(loadFixture('renamed-file-columns.twb'), 'Shop Board');
+  const md = brief.markdown;
+  const lines = scan(md).outside;
+
+  it('lists each table once, with the logical name beside it, and says which name is used where', () => {
+    expect(lines).toContain('- Tables: `sales.csv` = `[sales#csv]` (logical table `Sales`), `buyers.csv` = `[buyers#csv]`');
+    expect(lines).toContain('- The relationships below name the logical tables. The column list names the table inside each one.');
+    expect(lines).toContain('- Relationship: `Sales` to `buyers.csv` on `[buyer_ref] = [buyer_name]`');
+    expect(lines.filter((l) => l.startsWith('- Tables:'))).toHaveLength(1);
+  });
+
+  it('says that a table named in a formula is a table, not a field', () => {
+    expect(lines).toContain('- Depends on: `Net Amount`, `Sales`');
+    expect(lines).toContain('- `Sales` in the formula is a table of the data model, not a field: COUNT of a table is the row count Tableau generates for it.');
+  });
+
+  it('prints no internal marker and no table id, and does not list the generated row count as a column', () => {
+    expect(md).not.toContain('__tableau_internal_object_id__');
+    expect(md).not.toContain('0123456789ABCDEF0123456789ABCDEF');
+    const rows = lines.filter((l) => l.startsWith('| `'));
+    expect(rows).toEqual([
+      '| `Sold On` | `sold_on` | sales.csv | date | dimension |',
+      '| `channel` | `channel` | sales.csv | string | dimension |',
+      '| `Net Amount` | `net_amt` | sales.csv | real | measure |',
+    ]);
+  });
+
+  it('adds no line about logical tables when no table has another logical name', () => {
+    const plain = buildMigrationBrief(loadFixture('b1-brief.twb'), 'Home').markdown;
+    expect(plain).not.toContain('logical table');
+    expect(plain).not.toContain('is a table of the data model');
+  });
+});

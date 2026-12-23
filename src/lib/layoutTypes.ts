@@ -922,6 +922,12 @@ export interface DataTable {
   connection: string | null;
   /** True when the "table" is a Custom SQL query; the SQL itself is in the SQL extractor's output. */
   customSql: boolean;
+  /**
+   * Name Tableau shows for the logical table that holds this one, when the file's data model has
+   * one under another name ("Orders" for the table "Orders.csv"). Relationships name logical tables;
+   * the column list and join clauses name the tables inside them.
+   */
+  logicalTable?: string;
 }
 
 export interface DataJoin {
