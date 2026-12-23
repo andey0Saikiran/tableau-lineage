@@ -126,8 +126,8 @@ export function readSheetFilters(
       ? {
           field: clip(wf.field),
           kind: wf.kind,
-          // The workbook-level filter merges every sheet that shows this field,
-          // so the members and range are read again from this sheet's own element.
+          // The workbook-level entry groups the sheets that store this filter the same way.
+          // The members and range still come from this sheet's own element, which holds them in full.
           isContext: detail.isContext,
           members: detail.members.map((m) => clip(m)),
           exclude: detail.exclude,

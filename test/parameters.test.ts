@@ -81,7 +81,35 @@ describe('parameter domain and range in inline XML', () => {
   it('reads a list domain type with members', () => {
     const [p] = params(`<column caption='L' datatype='string' name='[P6]' value='"a"' param-domain-type='list'><members><member value='"a"'/></members></column>`);
     expect(p.domain_type).toBe('list');
-    expect(p.allowed_values).toEqual([{ value: '"a"' }]);
+    expect(p.allowed_values).toEqual([{ value: 'a' }]);
+  });
+});
+
+describe('parameter values as plain text', () => {
+  it('returns a string value and its list values without the stored quotes', () => {
+    const [p] = params(
+      `<column caption='Grain' datatype='string' name='[P7]' value='"week"' param-domain-type='list'><members><member alias='Week' value='"week"'/><member value='"month"'/></members></column>`,
+    );
+    expect(p.value).toBe('week');
+    expect(p.allowed_values).toEqual([{ value: 'week', alias: 'Week' }, { value: 'month' }]);
+  });
+
+  it('keeps quotes that belong to the value and takes the stored backslashes off', () => {
+    const [p] = params(
+      `<column caption='Title' datatype='string' name='[P8]' value='"\\"Usage Distribution\\""' param-domain-type='list'><members><member value='"\\"Usage Distribution\\""'/><member value='"50 \\% off"'/></members></column>`,
+    );
+    expect(p.value).toBe('"Usage Distribution"');
+    expect(p.allowed_values).toEqual([{ value: '"Usage Distribution"' }, { value: '50 % off' }]);
+  });
+
+  it('leaves a number, a date, a boolean and an empty string as the file writes them', () => {
+    const [n, d, b, e] = params(
+      `<column caption='N' datatype='integer' name='[P9]' value='5'/>` +
+        `<column caption='D' datatype='date' name='[P10]' value='#2020-01-01#'/>` +
+        `<column caption='B' datatype='boolean' name='[P11]' value='true'/>` +
+        `<column caption='E' datatype='string' name='[P12]' value='""'/>`,
+    );
+    expect([n.value, d.value, b.value, e.value]).toEqual(['5', '#2020-01-01#', 'true', '']);
   });
 });
 

@@ -21,7 +21,15 @@ import {
   splitBracketGroups,
 } from './xmlHelpers';
 import type { FieldIndex } from './xmlHelpers';
-import { collapsedWarnings, finishVariant, hiddenWarnings, isHiddenWarning } from './layoutCore';
+import {
+  LEGEND_ZONE_TYPES,
+  SIMPLE_ZONE_KINDS,
+  canBeSheetZone,
+  collapsedWarnings,
+  finishVariant,
+  hiddenWarnings,
+  isHiddenWarning,
+} from './layoutCore';
 import type { RawLayoutContainer, RawLayoutObject } from './layoutCore';
 import { LAYOUT_UNITS, canBeShown } from './layoutTypes';
 import { stripInvisible } from './textSafety';
@@ -268,22 +276,9 @@ interface KindInfo {
   legend: LegendType | null;
 }
 
-const LEGENDS: Record<string, LegendType> = { color: 'color', size: 'size', shape: 'shape', map: 'map' };
-
-const SIMPLE_KINDS: Record<string, ZoneKind> = {
-  filter: 'filter',
-  paramctrl: 'parameter',
-  highlighter: 'highlighter',
-  currpage: 'pages',
-  title: 'title',
-  text: 'text',
-  bitmap: 'image',
-  web: 'web',
-  empty: 'blank',
-  flipboard: 'story',
-  'flipboard-nav': 'story-nav',
-  'add-in': 'extension',
-};
+// The raw zone types live in layoutCore, so this reader and the worksheet reader tell a worksheet zone the same way.
+const LEGENDS = LEGEND_ZONE_TYPES;
+const SIMPLE_KINDS = SIMPLE_ZONE_KINDS;
 
 function rawTypeOf(zone: Element): string | null {
   const raw = attr(zone, 'type-v2') ?? attr(zone, 'type');
@@ -321,7 +316,7 @@ function classify(zone: Element, ctx: DashCtx, rectOf: (z: Element) => UnitRect)
     return plain('unknown');
   }
   const name = attr(zone, 'name');
-  if (name != null && ctx.sheetNames.has(name)) return plain('sheet');
+  if (name != null && canBeSheetZone(raw) && ctx.sheetNames.has(name)) return plain('sheet');
   if (kids.length > 0) return plain('container');
   return plain('unknown');
 }

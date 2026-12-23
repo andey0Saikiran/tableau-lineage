@@ -657,7 +657,7 @@ server.registerTool(
     title: 'List the filters in the workbook',
     annotations: { readOnlyHint: true, openWorldHint: false },
     description:
-      'Every filter in the workbook, deduplicated across worksheets: the field it acts on (caption-resolved), filter kind (categorical / quantitative / relative-date), whether it is a context filter, which worksheets use it, selected member values when stored, and quantitative ranges. Includes a by_worksheet grouping and the distinct list of fields driving any filter. Data-source filters are marked "(data source filter)". ' + DATA_NOTICE,
+      'Every filter in the workbook, listed once for all the worksheets that store it the same way: the field it acts on (caption-resolved), filter kind (categorical / quantitative / relative-date), whether it is a context filter, which worksheets store it, selected member values when stored, and quantitative ranges. A worksheet that filters the same field with another selection or range is a separate entry, so each entry holds values its worksheets really store. Includes a by_worksheet grouping and the distinct list of fields driving any filter. Data-source filters are marked "(data source filter)". ' + DATA_NOTICE,
     inputSchema: { path: pathArg },
   },
   async ({ path: p }) => {

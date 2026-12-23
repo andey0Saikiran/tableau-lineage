@@ -7,6 +7,8 @@ import {
   fieldLabel,
   guessChart,
 } from '../src/lib/worksheetSpec';
+import { extractLayoutFromXml } from '../src/lib/layoutExtractor';
+import { canBeSheetZone } from '../src/lib/layoutCore';
 import type { FieldRef, WorksheetSpec } from '../src/lib/layoutTypes';
 
 const FIXTURES = path.join(__dirname, 'fixtures');
@@ -650,5 +652,40 @@ describe('dashboards and zoom are read once per document', () => {
   it('keeps a dashboard name once however many of its zones place the sheet', () => {
     const doc = sortedSheet(1).replace('<zone id="1" name="S"/>', '<zone id="1" name="S"/><zone id="2" name="S"/>');
     expect(extractWorksheetSpecsFromXml(doc, 'x')[0].dashboards).toEqual(['D']);
+  });
+});
+
+// A worksheet zone is stored with no type in most files, with type-v2="worksheet" in some and
+// type-v2="NONE" in others. The sheet reader and the layout reader must agree on all three.
+describe('which dashboards place a worksheet', () => {
+  const dash = (name: string, zone: string) =>
+    `<dashboard name='${name}'><size maxheight='600' maxwidth='800' minheight='600' minwidth='800'/><zones><zone h='100000' id='1' type-v2='layout-basic' w='100000' x='0' y='0'>${zone}</zone></zones></dashboard>`;
+  const doc =
+    `<workbook><datasources><datasource caption='Shop' name='ds1'><column caption='City' datatype='string' name='[city]' role='dimension' type='nominal'/></datasource></datasources>` +
+    `<worksheets><worksheet name='S'><table><view><datasources><datasource caption='Shop' name='ds1'/></datasources></view><rows/><cols/></table></worksheet></worksheets>` +
+    `<dashboards>` +
+    dash('Plain', `<zone h='100000' id='2' name='S' w='100000' x='0' y='0'/>`) +
+    dash('Typed', `<zone h='100000' id='2' name='S' type-v2='worksheet' w='100000' x='0' y='0'/>`) +
+    dash('None', `<zone h='100000' id='2' name='S' type-v2='NONE' w='100000' x='0' y='0'/>`) +
+    dash('Only a filter card', `<zone h='100000' id='2' name='S' param='[ds1].[none:city:nk]' type-v2='filter' w='100000' x='0' y='0'/>`) +
+    dash('Only a legend', `<zone h='100000' id='2' name='S' pane-specification-id='0' param='[ds1].[none:city:nk]' type-v2='color' w='100000' x='0' y='0'/>`) +
+    `</dashboards></workbook>`;
+
+  it('counts a worksheet zone stored with no type, with "worksheet" or with "NONE"', () => {
+    expect(extractWorksheetSpecsFromXml(doc, 'x')[0].dashboards).toEqual(['Plain', 'Typed', 'None']);
+  });
+
+  it('agrees with the layout reader on every dashboard', () => {
+    const placing = extractLayoutFromXml(doc, 'x')
+      .dashboards.filter((d) => d.worksheets.includes('S'))
+      .map((d) => d.name);
+    expect(placing).toEqual(extractWorksheetSpecsFromXml(doc, 'x')[0].dashboards);
+  });
+
+  it('rules out containers, legends, controls and other dashboard objects by their type', () => {
+    for (const t of [null, 'worksheet', 'NONE', 'something-new']) expect(canBeSheetZone(t), String(t)).toBe(true);
+    for (const t of ['layout-basic', 'layout-flow', 'dashboard-object', 'color', 'size', 'shape', 'map', 'filter', 'paramctrl', 'title', 'text', 'bitmap', 'web', 'empty', 'add-in']) {
+      expect(canBeSheetZone(t), t).toBe(false);
+    }
   });
 });

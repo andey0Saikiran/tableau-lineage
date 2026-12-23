@@ -19,8 +19,10 @@ export interface CalculatedField {
 export interface Parameter {
   name: string;
   internal_name: string;
+  /** The current value as plain text: a string value comes without the quotes and backslashes the file stores around it. */
   value: string;
   datatype: string;
+  /** The values of a list parameter, each as plain text like `value`, with the alias the author gave it. */
   allowed_values: { value: string; alias?: string }[] | null;
   /** list, range or all, from the file's param-domain-type; null when the file does not say. */
   domain_type?: 'list' | 'range' | 'all' | null;

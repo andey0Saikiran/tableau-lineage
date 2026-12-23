@@ -39,15 +39,17 @@ export interface WorkbookFilter extends FilterDetail {
   kind: FilterKind;
   is_context: boolean;
   /**
-   * Worksheets the filter is in effect on; ['(data source filter)'] when defined on the datasource.
-   * For a filter set to "All Using This Data Source" these are the worksheets whose slices name its column.
+   * Worksheets that store this filter the same way: the same members, bounds, keep or exclude, and context
+   * flag. A sheet that filters the same field with another selection is in another entry.
+   * ['(data source filter)'] when defined on the datasource. For a filter set to "All Using This Data
+   * Source" these are the worksheets whose slices name its column.
    */
   worksheets: string[];
-  /** Selected members for categorical filters, when stored (capped). */
+  /** Selected members for categorical filters, when stored (capped). Every listed worksheet stores these. */
   members: string[];
-  /** e.g. 'in-range' for quantitative filters, plus min/max when stored. */
+  /** e.g. 'in-range' for quantitative filters, plus min/max when stored. Every listed worksheet stores these. */
   range: { included_values: string | null; min: string | null; max: string | null } | null;
-  /** True when the filter excludes its members instead of keeping them (read from the first element found). */
+  /** True when the filter excludes its members instead of keeping them. */
   exclude?: boolean;
 }
 
@@ -291,6 +293,24 @@ function readRelativeDate(f: Element): FilterRelativeDate {
 /** Facts that make two filters on one field different filters (Top N count, condition, range, relative date). */
 export function filterShape(d: FilterDetail): string {
   return JSON.stringify([d.topN, d.condition, d.rangeFrom, d.rangeTo, d.relativeDate]);
+}
+
+/**
+ * One string per filtered field: entries of the workbook list that filter the same field the same way
+ * (same data source, date part, kind, scope, Top N or condition) share it, whatever each sheet selects.
+ * The audit counts filters with it, so a field that ten sheets filter with ten selections is one filter there.
+ * Two data source filters with different saved values stay two.
+ */
+export function filterFieldKey(f: WorkbookFilter): string {
+  return [
+    f.datasource,
+    f.field.toLowerCase(),
+    f.derivation ?? '',
+    f.kind,
+    f.scope ?? '',
+    filterShape(f),
+    f.scope === 'datasource' ? JSON.stringify([f.members, f.exclude === true, f.range?.min ?? null, f.range?.max ?? null, f.range?.included_values ?? null]) : '',
+  ].join('\u0000');
 }
 
 type SelectionFacts = Pick<FilterDetail, 'selection' | 'allWhenEmpty' | 'selectionDetail'>;
@@ -663,6 +683,44 @@ export function extractFiltersFromXml(
   return extractFiltersFromRoot(parseRoot(xmlString), fileLabel);
 }
 
+/** Longest stored selection kept as written inside a merge key. A longer one is replaced by its digest. */
+const MAX_KEY_SELECTION = 2000;
+
+/** A 64-bit digest of a string with its length in front. It only shortens a merge key; it is not a security measure. */
+function digest(s: string): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `#${s.length}:${(h2 >>> 0).toString(36)}:${(h1 >>> 0).toString(36)}`;
+}
+
+/**
+ * What one filter element stores, as one string. Two elements on the same field are one entry of the
+ * workbook list only when this matches: the same members (in any order), keep or exclude, bounds,
+ * selection when no member is listed, and context flag. The Top N, condition and relative-date facts
+ * are in `shape`, which is part of the key as well.
+ */
+function storedSelectionKey(f: FilterFacts): string {
+  const s = JSON.stringify([
+    [...f.members].sort(),
+    f.exclude,
+    f.min,
+    f.max,
+    f.includedValues ?? null,
+    f.selection ?? null,
+    f.allWhenEmpty ?? null,
+    f.isContext,
+    f.memberCount ?? null,
+  ]);
+  return s.length <= MAX_KEY_SELECTION ? s : digest(s);
+}
+
 interface Pending {
   entry: WorkbookFilter;
   sheets: Set<string>;
@@ -705,8 +763,9 @@ function extractFiltersFromRoot(root: Element, fileLabel: string): FilterExtract
       facts.kind,
       loc.type === 'shared' ? 'datasource' : 'worksheet',
       facts.shape,
-      // A shared filter is one filter: two with different saved values stay two. Per-sheet filters merge their members.
-      loc.type === 'shared' ? JSON.stringify([facts.members, facts.exclude, facts.min, facts.max, facts.includedValues]) : '',
+      // One entry is one stored filter. A sheet that stores the same field with another selection, range or
+      // context flag gets an entry of its own, so no entry reports a value that no sheet stores.
+      storedSelectionKey(facts),
     ].join('\u0000');
     let pending = merged.get(key);
     if (!pending) {
@@ -755,25 +814,19 @@ function extractFiltersFromRoot(root: Element, fileLabel: string): FilterExtract
       entry.members.push(m);
     }
     if (facts.memberCount !== undefined) pending.cutExtra = Math.max(pending.cutExtra, facts.memberCount - facts.members.length);
-    // What the filter selects when no member is listed. Sheets that disagree are marked as mixed.
-    if (facts.selection !== undefined && facts.selection !== 'listed') {
-      if (entry.selection === undefined) {
-        entry.selection = facts.selection;
-        if (facts.selectionDetail !== undefined) entry.selectionDetail = facts.selectionDetail;
-        if (facts.allWhenEmpty !== undefined) entry.allWhenEmpty = facts.allWhenEmpty;
-      } else if (entry.selection !== facts.selection || entry.allWhenEmpty !== facts.allWhenEmpty) {
-        entry.selection = 'mixed';
-        entry.selectionDetail = 'the sheets that carry this filter store different selections';
-        delete entry.allWhenEmpty;
-      }
+    // What the filter selects when no member is listed. Every sheet of this entry stores the same answer.
+    if (facts.selection !== undefined && facts.selection !== 'listed' && entry.selection === undefined) {
+      entry.selection = facts.selection;
+      if (facts.selectionDetail !== undefined) entry.selectionDetail = facts.selectionDetail;
+      if (facts.allWhenEmpty !== undefined) entry.allWhenEmpty = facts.allWhenEmpty;
     }
 
-    // Quantitative: range info when stored.
+    // Quantitative: range info when stored. Every sheet of this entry stores the same bounds.
     if (facts.includedValues || facts.min !== null || facts.max !== null) {
       entry.range = {
-        included_values: facts.includedValues || entry.range?.included_values || null,
-        min: facts.min || entry.range?.min || null,
-        max: facts.max || entry.range?.max || null,
+        included_values: facts.includedValues || null,
+        min: facts.min || null,
+        max: facts.max || null,
       };
       entry.includedValues = entry.range.included_values;
     }

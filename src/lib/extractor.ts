@@ -150,6 +150,24 @@ function newState(): ExtractState {
   };
 }
 
+// This file imports no other module of the project, so `npm run test:core` can load it with Node alone.
+// That is why the helper below lives here and not in xmlHelpers, which re-exports it.
+
+/**
+ * A stored value as plain text. The file writes a string value with double
+ * quotes around it and a backslash in front of each double quote, percent sign
+ * and hash inside it: "annual \%" is the value annual %. In 283 real workbooks
+ * a backslash inside a quoted filter member, sort value, alias key or parameter
+ * value is only ever followed by one of those three characters, and none of
+ * the three appears there without it. Any other backslash is left as written.
+ * A value without the quotes (%null%, #2020-01-01#, a number) comes back as it is.
+ */
+export function unquoteStored(v: string): string {
+  if (v.length < 2 || v.charCodeAt(0) !== 34 || v.charCodeAt(v.length - 1) !== 34) return v;
+  const inner = v.slice(1, -1);
+  return inner.indexOf('\\') < 0 ? inner : inner.replace(/\\(["%#])/g, '$1');
+}
+
 // ── Phase 1: parameters (must run first, replacement & dep-splitting need it) ─
 function extractParameters(root: Element, s: ExtractState): void {
   const datasources = root.getElementsByTagName('datasource');
@@ -164,7 +182,8 @@ function extractParameters(root: Element, s: ExtractState): void {
       const internalName = col.getAttribute('name') || ''; // e.g. [Parameter 1]
       if (!internalName) continue;
       const caption = col.getAttribute('caption') || '';
-      const value = col.getAttribute('value') || '';
+      // A string value is stored with quotes around it and its own escapes inside; Tableau shows the plain text.
+      const value = unquoteStored(col.getAttribute('value') || '');
       const datatype = col.getAttribute('datatype') || 'string';
 
       const cleanInternal = trimBrackets(internalName);
@@ -216,7 +235,8 @@ function extractParamMembers(col: Element): Parameter['allowed_values'] {
     const v = members[i].getAttribute('value');
     if (v == null) continue;
     const alias = members[i].getAttribute('alias');
-    out.push(alias ? { value: v, alias } : { value: v });
+    const plain = unquoteStored(v);
+    out.push(alias ? { value: plain, alias } : { value: plain });
   }
   return out.length ? out : null;
 }

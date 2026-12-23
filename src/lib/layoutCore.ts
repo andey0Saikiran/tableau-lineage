@@ -63,6 +63,38 @@ export function baseSlot(kind: LayoutObject['kind'], label: string, legend: Lege
   return slug ? `${prefix}-${slug}` : prefix;
 }
 
+/** Raw zone types (type-v2, else type) that are a legend, by the legend they draw. */
+export const LEGEND_ZONE_TYPES: Record<string, LegendType> = { color: 'color', size: 'size', shape: 'shape', map: 'map' };
+
+/** Raw zone types that name one kind of dashboard object outright. */
+export const SIMPLE_ZONE_KINDS: Record<string, ZoneKind> = {
+  filter: 'filter',
+  paramctrl: 'parameter',
+  highlighter: 'highlighter',
+  currpage: 'pages',
+  title: 'title',
+  text: 'text',
+  bitmap: 'image',
+  web: 'web',
+  empty: 'blank',
+  flipboard: 'story',
+  'flipboard-nav': 'story-nav',
+  'add-in': 'extension',
+};
+
+/**
+ * Whether a zone with this raw type can be a worksheet. Most files store a worksheet zone with no type,
+ * some with "worksheet" and some with "NONE", so the rule is what the type is not: a container, a legend,
+ * a control or another dashboard object. A zone is a worksheet when this holds and its name is a
+ * worksheet's. The layout reader and the worksheet reader both use it, so they cannot disagree.
+ */
+export function canBeSheetZone(rawType: string | null): boolean {
+  if (rawType == null) return true;
+  if (rawType === 'layout-basic' || rawType === 'layout-flow' || rawType === 'dashboard-object') return false;
+  const has = (table: object): boolean => Object.prototype.hasOwnProperty.call(table, rawType);
+  return !has(LEGEND_ZONE_TYPES) && !has(SIMPLE_ZONE_KINDS);
+}
+
 /**
  * Pixel box on the reference canvas, or null when the canvas has no pixel size.
  * Edges are rounded rather than sizes, so two zones that share an edge in

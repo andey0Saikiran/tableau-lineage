@@ -216,7 +216,7 @@ export interface LayoutObject {
    */
   slot: string;
   kind: Exclude<ZoneKind, 'container'>;
-  /** type-v2 or type attribute exactly as written; null for a worksheet zone. */
+  /** type-v2 or type attribute as written. A worksheet zone has none in most files, "worksheet" or "NONE" in some. */
   rawType: string | null;
   /** Human label: sheet name, field caption, text content, image file name. */
   label: string;
@@ -736,7 +736,7 @@ export interface WorksheetFilterSpec extends FilterDetail {
   exclude: boolean;
   min: string | null;
   max: string | null;
-  /** Other worksheets that carry the same filter (same field and kind), at most 200. */
+  /** Other worksheets that store the same filter (same field, kind and stored selection), at most 200. */
   sharedWith: string[];
   /** How many other worksheets carry it, set only when that is more than the 200 listed. */
   sharedWithCount?: number;

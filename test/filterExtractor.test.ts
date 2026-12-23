@@ -264,14 +264,84 @@ function twoSheets(first: string, second: string): string {
   );
 }
 
-describe('the member count of a workbook filter', () => {
-  it('counts the stored members across the sheets that share the filter, once each', () => {
-    const member = (m: string) => `<groupfilter function='member' member='"${m}"'/>`;
-    const r = extractFiltersFromXml(twoSheets(`<groupfilter function='union'>${member('a')}${member('b')}</groupfilter>`, `<groupfilter function='union'>${member('b')}${member('c')}</groupfilter>`));
-    expect(r.filters).toHaveLength(1);
-    expect(r.filters[0]).toMatchObject({ members: ['a', 'b', 'c'], memberCount: 3, membersCut: false, selection: 'listed' });
-    expect(r.filters[0].summary).toBe('keeps 3 members: a, b, c');
+/** Two sheets with a quantitative filter on the same column; each entry is the attributes and children of one filter. */
+function twoRanges(first: [string, string], second: [string, string]): string {
+  const sheet = (name: string, [attrs, kids]: [string, string]) =>
+    `<worksheet name='${name}'><table><view><datasources><datasource caption='Shop' name='ds1'/></datasources>` +
+    `<datasource-dependencies datasource='ds1'><column-instance column='[year]' derivation='None' name='[none:year:qk]' pivot='key' type='quantitative'/></datasource-dependencies>` +
+    `<filter class='quantitative' column='[ds1].[none:year:qk]' ${attrs}>${kids}</filter></view></table></worksheet>`;
+  return (
+    `<workbook><datasources><datasource caption='Shop' name='ds1'><column caption='Year' datatype='integer' name='[year]' role='dimension' type='quantitative'/></datasource></datasources>` +
+    `<worksheets>${sheet('A', first)}${sheet('B', second)}</worksheets></workbook>`
+  );
+}
+
+describe('one entry per stored filter', () => {
+  const member = (m: string) => `<groupfilter function='member' member='"${m}"'/>`;
+  const union = (...ms: string[]) => `<groupfilter function='union'>${ms.map(member).join('')}</groupfilter>`;
+
+  it('lists sheets that store different members as separate entries, each with its own members', () => {
+    const r = extractFiltersFromXml(twoSheets(union('a', 'b'), union('b', 'c')));
+    expect(r.count).toBe(2);
+    expect(r.filters.map((f) => [f.worksheets, f.members, f.memberCount, f.summary])).toEqual([
+      [['A'], ['a', 'b'], 2, 'keeps 2 members: a, b'],
+      [['B'], ['b', 'c'], 2, 'keeps 2 members: b, c'],
+    ]);
+    expect(r.fields_used).toEqual(['City']);
   });
+
+  it('groups the sheets that store the same members, in any order, into one entry', () => {
+    const r = extractFiltersFromXml(twoSheets(union('a', 'b'), union('b', 'a')));
+    expect(r.filters).toHaveLength(1);
+    expect(r.filters[0]).toMatchObject({ worksheets: ['A', 'B'], members: ['a', 'b'], memberCount: 2, membersCut: false, selection: 'listed' });
+  });
+
+  it('never joins the bounds of two sheets into a range that neither stores', () => {
+    const r = extractFiltersFromXml(twoRanges(["included-values='in-range'", '<min>1945</min><max>2015</max>'], ["included-values='in-range'", '<min>1985</min>']));
+    expect(r.filters.map((f) => [f.worksheets, f.range])).toEqual([
+      [['A'], { included_values: 'in-range', min: '1945', max: '2015' }],
+      [['B'], { included_values: 'in-range', min: '1985', max: null }],
+    ]);
+  });
+
+  it('groups two sheets that store the same range', () => {
+    const same: [string, string] = ["included-values='in-range'", '<min>5</min><max>8</max>'];
+    const r = extractFiltersFromXml(twoRanges(same, same));
+    expect(r.filters).toHaveLength(1);
+    expect(r.filters[0]).toMatchObject({ worksheets: ['A', 'B'], range: { included_values: 'in-range', min: '5', max: '8' } });
+  });
+
+  it('keeps a sheet that leaves out the members apart from a sheet that keeps them', () => {
+    const keep = union('a');
+    const drop = `<groupfilter function='except' user:ui-domain='database' user:ui-enumeration='exclusive' user:ui-marker='enumerate'><groupfilter function='level-members' level='[none:city:nk]'/>${member('a')}</groupfilter>`;
+    const r = extractFiltersFromXml(twoSheets(keep, drop));
+    expect(r.filters.map((f) => [f.worksheets, f.exclude])).toEqual([
+      [['A'], false],
+      [['B'], true],
+    ]);
+  });
+
+  it('keeps a context filter apart from the same selection without the context flag', () => {
+    const xml = twoSheets(union('a'), union('a')).replace("<filter class='categorical'", "<filter class='categorical' context='true'");
+    const r = extractFiltersFromXml(xml);
+    expect(r.filters.map((f) => [f.worksheets, f.is_context])).toEqual([
+      [['A'], true],
+      [['B'], false],
+    ]);
+  });
+
+  it('tells long selections apart by their content, and groups them when they match', () => {
+    const long = (last: string) => union(...Array.from({ length: 300 }, (_, i) => `member number ${i} of a long list`), last);
+    expect(extractFiltersFromXml(twoSheets(long('x'), long('x'))).filters).toHaveLength(1);
+    const apart = extractFiltersFromXml(twoSheets(long('x'), long('y'))).filters;
+    expect(apart.map((f) => [f.worksheets, f.members[300]])).toEqual([
+      [['A'], 'x'],
+      [['B'], 'y'],
+    ]);
+  });
+});
+
+describe('the member count of a workbook filter', () => {
 
   it('keeps the stored count when a sheet lists more than the ceiling', () => {
     const many = Array.from({ length: 700 }, (_, i) => `<groupfilter function='member' member='"m${i}"'/>`).join('');
@@ -295,21 +365,24 @@ describe('the selection of a workbook filter', () => {
     expect(w1Field('Plain')?.selection).toBeUndefined();
   });
 
-  it('marks sheets that store different selections as mixed', () => {
+  it('lists sheets that store different selections as separate entries, never as one mixed entry', () => {
     const all = `<groupfilter function='level-members' level='[none:city:nk]'/>`;
     const empty = `<groupfilter function='empty-level' member='[none:city:nk]'/>`;
     const f = extractFiltersFromXml(twoSheets(all, empty)).filters;
-    // The shapes differ only in what they select, so they merge into one entry.
-    expect(f).toHaveLength(1);
-    expect(f[0].selection).toBe('mixed');
-    expect(f[0].summary).toBe('the sheets that carry this filter store different selections');
+    expect(f.map((x) => [x.worksheets, x.selection])).toEqual([
+      [['A'], 'all'],
+      [['B'], 'empty'],
+    ]);
   });
 
-  it('lets a listed member win over an empty selection on another sheet', () => {
+  it('keeps an empty selection on one sheet apart from a listed member on another', () => {
     const empty = `<groupfilter function='empty-level' member='[none:city:nk]'/>`;
     const one = `<groupfilter function='member' member='"a"'/>`;
-    const f = extractFiltersFromXml(twoSheets(empty, one)).filters[0];
-    expect([f.selection, f.members, f.selectionDetail]).toEqual(['listed', ['a'], undefined]);
+    const f = extractFiltersFromXml(twoSheets(empty, one)).filters;
+    expect(f.map((x) => [x.worksheets, x.selection, x.members])).toEqual([
+      [['A'], 'empty', []],
+      [['B'], 'listed', ['a']],
+    ]);
   });
 });
 

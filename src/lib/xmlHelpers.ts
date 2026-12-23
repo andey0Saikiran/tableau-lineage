@@ -147,20 +147,8 @@ export function formattedRunsText(ft: Element): string {
   return out.replace(/\u00c6\r?\n/g, '\n');
 }
 
-/**
- * A stored value as plain text. The file writes a string value with double
- * quotes around it and a backslash in front of each double quote, percent sign
- * and hash inside it: "annual \%" is the value annual %. In 283 real workbooks
- * a backslash inside a quoted filter member, sort value, alias key or parameter
- * value is only ever followed by one of those three characters, and none of
- * the three appears there without it. Any other backslash is left as written.
- * A value without the quotes (%null%, #2020-01-01#, a number) comes back as it is.
- */
-export function unquoteStored(v: string): string {
-  if (v.length < 2 || v.charCodeAt(0) !== 34 || v.charCodeAt(v.length - 1) !== 34) return v;
-  const inner = v.slice(1, -1);
-  return inner.indexOf('\\') < 0 ? inner : inner.replace(/\\(["%#])/g, '$1');
-}
+// Stored values as plain text. The function lives in extractor.ts, which must not import this file.
+export { unquoteStored } from './extractor';
 
 // ── Field references ─────────────────────────────────────────────────────────
 

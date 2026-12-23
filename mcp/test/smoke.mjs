@@ -279,12 +279,17 @@ try {
 
   // ── Filters ─────────────────────────────────────────────────────────────────
   const flt = jsonOf(await rpc('tools/call', { name: 'list_filters', arguments: { path: sqlFixture } }));
-  check('finds 4 deduplicated filters', flt.count === 4, flt.fields_used?.join(', '));
-  const region = flt.filters?.find((x) => x.field === 'Region');
+  // Region is stored with West and East as a context filter on Overview, and with every member on Trends.
+  check('lists 5 filter entries on 4 fields', flt.count === 5 && flt.fields_used?.length === 4, `${flt.count}: ${flt.fields_used?.join(', ')}`);
+  const regions = flt.filters?.filter((x) => x.field === 'Region') ?? [];
+  const region = regions.find((x) => x.worksheets?.includes('Overview'));
+  const regionAll = regions.find((x) => x.worksheets?.includes('Trends'));
   check('categorical filter has members + context flag', region?.members?.includes('West')
     && region?.members?.includes('East') && region?.is_context === true);
-  check('filter merged across worksheets', region?.worksheets?.length === 2
-    && region?.worksheets?.includes('Overview') && region?.worksheets?.includes('Trends'));
+  check('a sheet that stores another selection of the same field is its own entry, with its own values',
+    regions.length === 2 && region?.worksheets?.length === 1 && regionAll?.worksheets?.length === 1
+    && regionAll?.members?.length === 0 && regionAll?.selection === 'all' && regionAll?.is_context === false,
+    JSON.stringify(regions.map((x) => [x.worksheets, x.members, x.selection, x.is_context])));
   const amount = flt.filters?.find((x) => x.field === 'Amount');
   check('quantitative filter has range', amount?.range?.included_values === 'in-range'
     && amount?.range?.min === '100' && amount?.range?.max === '5000');
@@ -713,6 +718,10 @@ try {
     const protoFilters = await call('list_filters', { path: probe });
     check('a worksheet named constructor does not break list_filters',
       !protoFilters.isError && Array.isArray(jsonOf(protoFilters).by_worksheet?.constructor), textOf(protoFilters).slice(0, 80));
+    const protoList = jsonOf(protoFilters);
+    check('two sheets that store the same filter are one entry with both worksheets',
+      protoList.count === 1 && protoList.filters?.[0]?.worksheets?.join('|') === 'Revenue |constructor' && protoList.filters[0].members?.join('|') === 'West',
+      JSON.stringify(protoList.filters?.map((x) => [x.worksheets, x.members])));
     const protoSpec = await call('get_worksheet_spec', { path: probe, worksheet: 'constructor' });
     const protoBrief = await call('get_migration_brief', { path: probe, dashboard: 'Sales ', framework: 'streamlit' });
     const protoCheck = await call('check_migration', { path: probe, dashboard: 'Sales ', app_path: probeDir });
@@ -881,6 +890,12 @@ try {
   const pkg = JSON.parse(fs.readFileSync(path.join(here, '..', 'package.json'), 'utf8'));
   check('package.json: description under 255 characters without "exact", LICENSE in files',
     pkg.description.length < 255 && !/exact/i.test(pkg.description) && pkg.files.includes('LICENSE') && fs.existsSync(path.join(here, '..', 'LICENSE')), `${pkg.description.length}`);
+  // The MCP Registry refuses a server whose description is over 100 characters or whose version differs from the package.
+  const registryEntry = JSON.parse(fs.readFileSync(path.join(here, '..', 'server.json'), 'utf8'));
+  check('server.json: description within the registry limit of 100 characters, same version as the package',
+    registryEntry.description.length >= 1 && registryEntry.description.length <= 100 && !/exact/i.test(registryEntry.description)
+    && registryEntry.version === pkg.version && registryEntry.packages?.every((p) => p.version === pkg.version),
+    `${registryEntry.description.length} characters, version ${registryEntry.version}`);
 
 
   const missing = await rpc('tools/call', { name: 'get_field', arguments: { path: demoTwbx, field: 'No Such Field Xyz' } });

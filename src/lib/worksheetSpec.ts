@@ -11,6 +11,7 @@
 import { readTwbXml } from './extractor';
 import { MAX_FILTER_MEMBERS, extractFiltersFromXml, unescapeMemberRef, type WorkbookFilter } from './filterExtractor';
 import { filterExcludes, filtersBySheet, readSheetFilters } from './sheetFilters';
+import { canBeSheetZone } from './layoutCore';
 import {
   attr,
   attrBool,
@@ -563,7 +564,8 @@ function readDatasources(view: Element | null, index: FieldIndex): string[] {
 /**
  * The dashboards that place each worksheet, read once per document (a worksheet that asked for its own
  * answer would walk every dashboard, which is quadratic in the sheets). Filter and legend zones also
- * carry the sheet name, but they have a type, so only plain zones count.
+ * carry the sheet name, so a zone counts only when its type can be a worksheet's: none in most files,
+ * "worksheet" or "NONE" in some. The layout reader uses the same rule.
  */
 function readDashboardPlacement(root: Element): Map<string, string[]> {
   const out = new Map<string, string[]>();
@@ -575,7 +577,7 @@ function readDashboardPlacement(root: Element): Map<string, string[]> {
       const placed = new Set<string>();
       for (const z of descendants(d, 'zone')) {
         const zoneName = attr(z, 'name');
-        if (zoneName != null && attr(z, 'type-v2') == null && attr(z, 'type') == null) placed.add(zoneName);
+        if (zoneName != null && canBeSheetZone(attr(z, 'type-v2') ?? attr(z, 'type'))) placed.add(zoneName);
       }
       for (const sheet of placed) {
         const list = out.get(sheet);

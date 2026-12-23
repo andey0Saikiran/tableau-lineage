@@ -1372,7 +1372,7 @@ function uncontrolledParameters(plan: Plan, input: BriefInput): ParamUse[] {
 /** Allowed values or range of a parameter, with stored string values taken out of their quotes. */
 function allowedText(p: Parameter): string {
   if (!p.allowed_values) return rangeText(p);
-  const shown = p.allowed_values.slice(0, MAX_PARAM_VALUES).map((v) => code(unquote(v.value)) + (v.alias ? ` (${txt(v.alias)})` : ''));
+  const shown = p.allowed_values.slice(0, MAX_PARAM_VALUES).map((v) => code(v.value) + (v.alias ? ` (${txt(v.alias)})` : ''));
   const more = p.allowed_values.length > MAX_PARAM_VALUES ? `, and ${p.allowed_values.length - MAX_PARAM_VALUES} more (${p.allowed_values.length} in all)` : '';
   return `Allowed: ${shown.join(', ')}${more}.`;
 }
@@ -1400,7 +1400,7 @@ function sectionUncontrolled(plan: Plan, input: BriefInput): string[] {
       u.deadControls.length > 0
         ? ` No usable control: its ${u.deadControls.length === 1 ? 'control' : 'controls'} ${limited(u.deadControls.map(code), 10)} ${u.deadControls.length === 1 ? 'is' : 'are'} hidden in the saved file and nothing shows ${u.deadControls.length === 1 ? 'it' : 'them'}.`
         : '';
-    lines.push(`- ${txt(p.name)}: type ${txt(p.datatype)}, current value ${code(unquote(p.value))}. ${allowedText(p)} ${reads} ${sets}${also}${why}`);
+    lines.push(`- ${txt(p.name)}: type ${txt(p.datatype)}, current value ${code(p.value)}. ${allowedText(p)} ${reads} ${sets}${also}${why}`);
   }
   if (list.length > MAX_UNCONTROLLED) lines.push(`- and ${list.length - MAX_UNCONTROLLED} more parameters, not listed.`);
   lines.push('');
@@ -1458,7 +1458,7 @@ function sectionControls(plan: Plan, input: BriefInput): string[] {
       }
       const values = p.allowed_values
         ? 'Allowed: ' + limited(
-            p.allowed_values.slice(0, MAX_PARAM_VALUES).map((v) => code(unquote(v.value)) + (v.alias ? ` (${txt(v.alias)})` : '')),
+            p.allowed_values.slice(0, MAX_PARAM_VALUES).map((v) => code(v.value) + (v.alias ? ` (${txt(v.alias)})` : '')),
             MAX_PARAM_VALUES,
           ) + (p.allowed_values.length > MAX_PARAM_VALUES ? `, and ${p.allowed_values.length - MAX_PARAM_VALUES} more (${p.allowed_values.length} in all)` : '') + '.'
         : rangeText(p);
@@ -1469,7 +1469,7 @@ function sectionControls(plan: Plan, input: BriefInput): string[] {
         dependants.length === 0
           ? 'No calculation reads it.'
           : `Read by ${ids.length > 0 ? ids.join(', ') : 'no calculation on this dashboard'}${rest > 0 ? `${ids.length > 0 ? ' and ' : '; '}${rest} other calculation${rest === 1 ? '' : 's'} in the workbook` : ''}.`;
-      lines.push(`- ${code(o.slot)}: ${txt(p.name)}, type ${txt(p.datatype)}, ${txt(control)}. Current value ${code(unquote(p.value))}. ${values} ${dep}${saved}`);
+      lines.push(`- ${code(o.slot)}: ${txt(p.name)}, type ${txt(p.datatype)}, ${txt(control)}. Current value ${code(p.value)}. ${values} ${dep}${saved}`);
     }
     lines.push('');
   }
@@ -1569,7 +1569,7 @@ function sectionRules(plan: Plan, input: BriefInput): string[] {
     let what: string;
     if (f.kind === 'parameter') {
       const p = (input.workbook?.parameters ?? []).find((x) => x.name === f.field);
-      what = p ? `a parameter, current value ${code(unquote(p.value))}` : 'a parameter that is not in the workbook parameter list';
+      what = p ? `a parameter, current value ${code(p.value)}` : 'a parameter that is not in the workbook parameter list';
     } else if (f.kind === 'calculation') {
       const hit = find(f.field, f.datasource);
       what = hit ? `the calculation ${code(hit.id)}` : 'a calculation that is not in the calculation list of this brief';
@@ -2239,7 +2239,11 @@ function sectionDevices(plan: Plan): string[] {
   return ['## Phone and tablet layouts', '', ...plan.dash.devices.flatMap(deviceBlock)];
 }
 
-/** Tableau stores a string value with double quotes around it and its own escapes inside; the app needs the bare text. */
+/**
+ * An alias key as plain text. The file stores it with double quotes around it and its own escapes inside.
+ * Parameter values and filter members reach the brief already plain, so they do not pass through here:
+ * a second pass would strip quotes that belong to the value.
+ */
 function unquote(v: string): string {
   return unquoteStored(v);
 }
@@ -2287,7 +2291,7 @@ function slotHints(plan: Plan, input: BriefInput): Map<string, SlotHint> {
       if (low !== undefined) hint.rangeLow = low;
       if (high !== undefined) hint.rangeHigh = high;
       if (f.members.length > 0) {
-        hint.members = f.members.slice(0, MAX_SLOT_MEMBERS).map((m) => clipChars(unquote(m), 200));
+        hint.members = f.members.slice(0, MAX_SLOT_MEMBERS).map((m) => clipChars(m, 200));
         hint.excludeMembers = f.exclude;
         const total = f.memberCount ?? f.members.length;
         if (total > hint.members.length) hint.membersTotal = total;
@@ -2299,10 +2303,10 @@ function slotHints(plan: Plan, input: BriefInput): Map<string, SlotHint> {
     } else if (o.kind === 'parameter') {
       const p = findParameter(input.workbook, o);
       if (!p) continue;
-      const hint: SlotHint = { value: clipChars(unquote(p.value), NAME_CLIP), datatype: p.datatype };
+      const hint: SlotHint = { value: clipChars(p.value, NAME_CLIP), datatype: p.datatype };
       if (p.allowed_values && p.allowed_values.length > 0) {
-        hint.options = p.allowed_values.map((v) => clipChars(unquote(v.value), NAME_CLIP));
-        const labels = p.allowed_values.map((v) => (v.alias ? clipChars(v.alias, NAME_CLIP) : clipChars(unquote(v.value), NAME_CLIP)));
+        hint.options = p.allowed_values.map((v) => clipChars(v.value, NAME_CLIP));
+        const labels = p.allowed_values.map((v) => (v.alias ? clipChars(v.alias, NAME_CLIP) : clipChars(v.value, NAME_CLIP)));
         if (labels.some((l, i) => l !== (hint.options as string[])[i])) hint.optionLabels = labels;
       }
       if (p.range) {

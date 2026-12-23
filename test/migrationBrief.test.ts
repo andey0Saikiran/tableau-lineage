@@ -995,23 +995,23 @@ describe('parameters, second round', () => {
     expect(md).not.toContain('Range');
   });
 
-  it('strips one pair of quotes from the value and the options, and no more', () => {
+  it('writes the value and the options as they arrive, keeping quotes that belong to a value', () => {
+    // The workbook reader hands over plain text: say "hi" for the stored "say \"hi\"".
     const p: Parameter = {
       name: 'Q',
       internal_name: '[P]',
-      value: '"say "hi""',
+      value: 'say "hi"',
       datatype: 'string',
-      allowed_values: [{ value: '"say "hi""', alias: 'A' }, { value: '"plain"' }],
+      allowed_values: [{ value: 'say "hi"', alias: 'A' }, { value: 'plain' }, { value: '"kept"' }],
       domain_type: 'list',
       range: null,
     };
-    const { code } = run(p);
-    expect(code).toContain('say \\"hi\\"');
+    const { md, code } = run(p);
     const line = code.split('\n').find((l) => l.includes('options='));
     expect(line).toBeDefined();
-    expect(line).toContain('options=["say \\"hi\\"", "plain"]');
-    expect(code).toContain('"plain"');
+    expect(line).toContain('options=["say \\"hi\\"", "plain", "\\"kept\\""]');
     expect(code).not.toContain('\\"plain\\"');
+    expect(md).toContain('`"kept"`');
   });
 
   it('keeps a hostile option inside its string and its own line', () => {
@@ -1475,10 +1475,16 @@ describe('filter controls in the starter code', () => {
   };
 
   it('passes the saved members, and whether they are the ones left out, to a list control', () => {
-    const keep = build(filterSpec({ members: ['"East"', '"West"'] }), 'checkdropdown');
+    const keep = build(filterSpec({ members: ['East', 'West'] }), 'checkdropdown');
     expect(keep).toContain('Saved selection in the workbook: only "East", "West".');
-    const out = build(filterSpec({ members: ['"East"'], exclude: true }), 'checkdropdown');
+    const out = build(filterSpec({ members: ['East'], exclude: true }), 'checkdropdown');
     expect(out).toContain('all values except "East"');
+  });
+
+  it('keeps quotes that belong to a saved member', () => {
+    // The sheet reader hands members over as plain text, so a quote here is part of the member.
+    const md = build(filterSpec({ members: ['"East"'] }), 'checkdropdown');
+    expect(md).toContain('Saved selection in the workbook: only ""East"".');
   });
 
   it('passes the saved range of a quantitative filter, and the dates of a date filter without their marks', () => {
@@ -1489,7 +1495,7 @@ describe('filter controls in the starter code', () => {
   });
 
   it('caps the saved members it hands over at 50', () => {
-    const members = Array.from({ length: 80 }, (_v, i) => `"m${i}"`);
+    const members = Array.from({ length: 80 }, (_v, i) => `m${i}`);
     const md = build(filterSpec({ members }), 'checkdropdown');
     expect(md).toContain('"m49"');
     expect(md).not.toContain('"m50"');
@@ -1546,7 +1552,7 @@ const afterHeading = (md: string, start: string, end: string): string => {
 const paramOf = (name: string, over: Partial<Parameter> = {}): Parameter => ({
   name,
   internal_name: `[${name}]`,
-  value: '"All"',
+  value: 'All',
   datatype: 'string',
   allowed_values: null,
   domain_type: 'all',
@@ -1602,11 +1608,11 @@ describe('parameters that no control shows', () => {
     expect(out).toContain('Also named in the shelves, marks or filters of Chart.');
   });
 
-  it('gives the allowed values with aliases, the range, or any value, with stored quotes taken off', () => {
+  it('gives the allowed values with aliases, the range, or any value', () => {
     const wb = workbookOf(
       [calcOf('Reads', '[A] + [B] + [C]', { parameter_dependencies: ['A', 'B', 'C'] })],
       [
-        paramOf('A', { value: '"x"', domain_type: 'list', allowed_values: [{ value: '"x"', alias: 'Ex' }, { value: '"y"' }] }),
+        paramOf('A', { value: 'x', domain_type: 'list', allowed_values: [{ value: 'x', alias: 'Ex' }, { value: 'y' }] }),
         paramOf('B', { value: '3', datatype: 'integer', domain_type: 'range', range: { min: '0', max: null, step: '1' } }),
         paramOf('C', { value: 'false', datatype: 'boolean' }),
       ],

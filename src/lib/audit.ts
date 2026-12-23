@@ -9,6 +9,7 @@
 // guessing.
 
 import type { ExtractResult } from './types';
+import { filterFieldKey } from './filterExtractor';
 import type { FilterExtractResult } from './filterExtractor';
 import type { SqlExtractResult } from './sqlExtractor';
 import type { DashboardExtractResult, ProvenanceExtractResult } from './dashboardExtractor';
@@ -450,13 +451,21 @@ function runLint(input: AuditInput): LintFinding[] {
       });
     }
 
-    const contextCount = filters.filters.filter((f) => f.is_context).length;
-    if (filters.count >= 5 && contextCount === 0) {
+    // Counted per filtered field. The list has one entry per stored selection, so a field that several
+    // sheets filter with different selections is several entries and still one filter here.
+    const byField = new Map<string, boolean>();
+    for (const f of filters.filters) {
+      const k = filterFieldKey(f);
+      byField.set(k, byField.get(k) === true || f.is_context);
+    }
+    const filterCount = byField.size;
+    const contextCount = [...byField.values()].filter(Boolean).length;
+    if (filterCount >= 5 && contextCount === 0) {
       add({
         rule: 'no-context-filter',
         severity: 'low',
         title: 'No context filters',
-        detail: `${filters.count} filters and none are context filters, so none of them reduce the data other filters scan.`,
+        detail: `${filterCount} filters and none are context filters, so none of them reduce the data other filters scan.`,
         subject: 'Workbook',
         fix: 'Promote the most selective filter to a context filter.',
       });
