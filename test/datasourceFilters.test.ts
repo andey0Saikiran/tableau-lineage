@@ -76,6 +76,49 @@ const EITHER = 'Custom SQL and calculations are matched by caption, so they can 
 /** The end of the list of data sources, where a variant adds one more. */
 const SOURCES_END = '  </datasources>\n  <worksheets>';
 
+/** Changes the one place where `from` stands. */
+const swap = (text: string, from: string, to: string): string => {
+  expect(text.split(from).length - 1, `places that read ${from.slice(0, 70)}`).toBe(1);
+  return text.replace(from, to);
+};
+const EXTRA = "<column caption='Extra' datatype='integer' name='[extra]' role='measure' type='quantitative' />";
+/** The first data source called Visits gets a column Extra. Its calculation Busy reads that column and no other, and no sheet and no filter reads it. */
+const busyReadsExtra = (text: string): string =>
+  swap(swap(text, "\n      <column caption='Busy' datatype='boolean' name='[Calculation_9]'", `\n      ${EXTRA}\n      <column caption='Busy' datatype='boolean' name='[Calculation_9]'`), "formula='[count] &gt; 10'", "formula='[extra] &gt; 10'");
+/** Stock gets a column Extra as well. */
+const stockHasExtra = (text: string): string =>
+  swap(text, "<column caption='Units' datatype='integer' name='[units]' role='measure' type='quantitative' />\n      <column-instance", `<column caption='Units' datatype='integer' name='[units]' role='measure' type='quantitative' />\n      ${EXTRA}\n      <column-instance`);
+/** The second data source called Visits gets a column Extra as well. */
+const otherHasExtra = (text: string): string =>
+  swap(text, "<column caption='Location' datatype='string' name='[site]' role='dimension' type='nominal' />\n      <filter class='categorical' column='[site]'>", `<column caption='Location' datatype='string' name='[site]' role='dimension' type='nominal' />\n      ${EXTRA}\n      <filter class='categorical' column='[site]'>`);
+/** The sheet that reads the data source shows it under the caption Footfall. The file still calls it Visits. */
+const shownAsFootfall = (text: string, name: string): string => swap(text, `<datasource caption='Visits' name='${name}' />`, `<datasource caption='Footfall' name='${name}' />`);
+/** In the workbook that reads both, the sheets Visits By Site and Old Visits change places on the dashboard: Old Visits comes first. */
+const oldVisitsFirst = (text: string): string =>
+  swap(swap(swap(text, "id='2' name='Visits By Site'", "id='2' name='?'"), "id='4' name='Old Visits'", "id='4' name='Visits By Site'"), "id='2' name='?'", "id='2' name='Old Visits'");
+/** The data source that reads through the given connection reads a custom SQL query in place of its file. */
+const withQuery = (text: string, connection: string, query: string): string => {
+  const from = text.indexOf(`<relation connection='${connection}'`);
+  expect(from).toBeGreaterThan(0);
+  const to = text.indexOf('</relation>', from) + '</relation>'.length;
+  return `${text.slice(0, from)}<relation connection='${connection}' name='Custom SQL Query' type='text'>${query}</relation>${text.slice(to)}`;
+};
+/** The first cell of each row of the column table of one data source. */
+const columnsOf = (brief: string, id: string): string[] => dataBlock(brief, id).filter((l) => l.startsWith('| `')).map((l) => l.split(' | ')[0]);
+/** The data sources of a brief, in the order it lists them. */
+const dataIds = (brief: string): string[] => brief.split('\n').filter((l) => l.startsWith('### `data-')).map((l) => l.slice(5, l.indexOf('`', 5)));
+/**
+ * The workbook that reads both data sources called Visits, both showing their column [site] as Site. Visits By Site
+ * filters it on the first and keeps station. Old Visits filters it on the second and keeps `member`.
+ */
+const bothFilterSite = (member: string): string =>
+  swap(
+    readsBoth.split("caption='Location'").join("caption='Site'"),
+    "<aggregation value='true' /></view><panes><pane><mark class='Bar' /></pane></panes><rows>[federated.other].[none:site:nk]</rows>",
+    `<filter class='categorical' column='[federated.other].[none:site:nk]'><groupfilter function='member' level='[none:site:nk]' member='&quot;${member}&quot;' user:ui-domain='relevant' user:ui-enumeration='inclusive' user:ui-marker='enumerate' /></filter>` +
+      "<aggregation value='true' /></view><panes><pane><mark class='Bar' /></pane></panes><rows>[federated.other].[none:site:nk]</rows>",
+  );
+
 describe('the filter list', () => {
   const list = extractFiltersFromXml(xml, FILE).filters;
 
@@ -166,22 +209,11 @@ describe('the filter list', () => {
   it('does not tell the filters that sheets store on two data sources of one caption apart, a known limit', () => {
     // Both data sources called Visits show their column [site] as Site. Visits By Site filters it on the first and keeps
     // station. Old Visits filters it on the second.
-    const sheetFilters = (member: string) => {
-      const text = readsBoth
-        .split("caption='Location'")
-        .join("caption='Site'")
-        .replace(
-          "<aggregation value='true' /></view><panes><pane><mark class='Bar' /></pane></panes><rows>[federated.other].[none:site:nk]</rows>",
-          `<filter class='categorical' column='[federated.other].[none:site:nk]'><groupfilter function='member' level='[none:site:nk]' member='&quot;${member}&quot;' user:ui-domain='relevant' user:ui-enumeration='inclusive' user:ui-marker='enumerate' /></filter>` +
-            "<aggregation value='true' /></view><panes><pane><mark class='Bar' /></pane></panes><rows>[federated.other].[none:site:nk]</rows>",
-        );
-      expect(text).toContain(`member='&quot;${member}&quot;' user:ui-domain='relevant'`);
-      return extractFiltersFromXml(text, FILE).filters.filter((f) => f.field === 'Site' && !f.storedOn);
-    };
+    const sheetFilters = (member: string) => extractFiltersFromXml(bothFilterSite(member), FILE).filters.filter((f) => f.field === 'Site' && !f.storedOn);
     // A sheet filter carries the caption of its data source and no internal name. With the same selection the two
     // are one entry of the list, as the filters of two sheets on one data source are.
     expect(sheetFilters('station').map((f) => [f.datasource, [...f.worksheets].sort(), f.members])).toEqual([['Visits', ['Old Visits', 'Visits By Site'], ['station']]]);
-    // With another selection they are two entries, and the audit counts them as one filtered field.
+    // With another selection they are two entries with one grouping key. What the audit makes of that is in its own tests.
     const apart = sheetFilters('quay');
     expect(apart.map((f) => [f.datasource, f.worksheets, f.members])).toEqual([
       ['Visits', ['Visits By Site'], ['station']],
@@ -200,12 +232,12 @@ describe('the audit', () => {
   /** One more filter on the sheet Visits By Site, on a column the data source gets as well. */
   const sheetFilterOn = (name: string): string =>
     `<filter class='categorical' column='[federated.north].[none:${name}:nk]'><groupfilter function='member' level='[none:${name}:nk]' member='&quot;x&quot;' /></filter>`;
-  const withSheetFilters = (names: string[]): string => {
+  const withSheetFilters = (names: string[], base: string = xml): string => {
     const columns = names.map((n) => `<column datatype='string' name='[${n}]' role='dimension' type='nominal' />`).join('');
-    const out = xml
+    const out = base
       .replace("<column caption='Busy' datatype='boolean' name='[Calculation_9]'", `${columns}<column caption='Busy' datatype='boolean' name='[Calculation_9]'`)
       .replace("<filter class='categorical' column='[federated.north].[none:site:nk]'>", `${names.map(sheetFilterOn).join('')}<filter class='categorical' column='[federated.north].[none:site:nk]'>`);
-    expect(out.length).toBe(xml.length + columns.length + names.map(sheetFilterOn).join('').length);
+    expect(out.length).toBe(base.length + columns.length + names.map(sheetFilterOn).join('').length);
     return out;
   };
 
@@ -242,6 +274,23 @@ describe('the audit', () => {
     // Six filters on the sheet itself are reported, and the evidence names the sheet only.
     const many = lintOf(withSheetFilters(['a1', 'a2', 'a3', 'a4', 'a5'])).find((l) => l.rule === 'many-filters');
     expect(many?.evidence).toBe('Visits By Site (6)');
+  });
+
+  it('counts a field that two sheets filter on two data sources of one caption once, a known limit', () => {
+    // Visits By Site filters Site and three more columns of the first data source called Visits. Old Visits filters Site
+    // of the second one, with another selection: five filters on the sheets, and four filtered fields for the audit.
+    const four = withSheetFilters(['a1', 'a2', 'a3'], bothFilterSite('quay'));
+    const onSheets = extractFiltersFromXml(four, FILE).filters.filter((f) => !f.storedOn);
+    expect(onSheets).toHaveLength(5);
+    expect(new Set(onSheets.map(filterFieldKey)).size).toBe(4);
+    expect(lintOf(four).find((l) => l.rule === 'no-context-filter')).toBeUndefined();
+    // Under a caption of its own the second data source is a fifth filtered field, and the audit reports it.
+    const apart = swap(
+      swap(four, "<datasource caption='Visits' inline='true' name='federated.other'>", "<datasource caption='Archive' inline='true' name='federated.other'>"),
+      "<datasource caption='Visits' name='federated.other' />",
+      "<datasource caption='Archive' name='federated.other' />",
+    );
+    expect(lintOf(apart).find((l) => l.rule === 'no-context-filter')?.detail).toContain('5 filters and none are context filters');
   });
 });
 
@@ -622,14 +671,80 @@ describe('the brief', () => {
 
   it('prints a custom SQL query under each data source of its caption', () => {
     // The second data source called Visits reads a query. A query is known by the caption of its data source alone.
-    const from = readsBoth.indexOf("<relation connection='textscan.o1'");
-    const to = readsBoth.indexOf('</relation>', from) + '</relation>'.length;
-    const queried = `${readsBoth.slice(0, from)}<relation connection='textscan.o1' name='Custom SQL Query' type='text'>SELECT site FROM old_visits</relation>${readsBoth.slice(to)}`;
+    const queried = withQuery(readsBoth, 'textscan.o1', 'SELECT site FROM old_visits');
     expect(extractSqlFromXml(queried, FILE).custom_sql.map((q) => [q.datasource, q.sql])).toEqual([['Visits', 'SELECT site FROM old_visits']]);
     const text = briefOf(queried, true, null, true);
     expect(dataBlock(text, 'data-visits').join('\n')).toContain('SELECT site FROM old_visits');
     expect(dataBlock(text, 'data-visits-2').join('\n')).toContain('SELECT site FROM old_visits');
     expect(dataBlock(text, 'data-stock').join('\n')).not.toContain('SELECT');
+    // The same when the data model does not have the second data source: the caption its sheet shows is all there is.
+    const bare = dataBlock(briefOf(queried, true, 'federated.other', true), 'data-visits-2');
+    expect(bare).toContain('- No model details were read for this data source.');
+    expect(bare.join('\n')).toContain('SELECT site FROM old_visits');
+  });
+
+  it('prints a custom SQL query under a data source that its sheet shows under another caption', () => {
+    // The file calls the data source Visits, and so does the query. The sheet shows it as Footfall.
+    const renamed = shownAsFootfall(withQuery(xml, 'textscan.n1', 'SELECT site, kind, count FROM visits'), 'federated.north');
+    expect(extractSqlFromXml(renamed, FILE).custom_sql.map((q) => [q.datasource, q.sql])).toEqual([['Visits', 'SELECT site, kind, count FROM visits']]);
+    const text = briefOf(renamed, true, null, true);
+    expect(dataBlock(text, 'data-footfall').join('\n')).toContain('SELECT site, kind, count FROM visits');
+    expect(dataBlock(text, 'data-stock').join('\n')).not.toContain('SELECT');
+  });
+
+  it('prints a custom SQL query under a data source that only the file gives its caption as well, a known limit', () => {
+    // The file calls both data sources Visits, and the query is the one of the first. The sheet Old Visits shows the second one as Footfall.
+    const shown = shownAsFootfall(withQuery(readsBoth, 'textscan.n1', 'SELECT site, kind, count FROM visits'), 'federated.other');
+    const text = briefOf(shown, true, null, true);
+    expect(dataBlock(text, 'data-visits').join('\n')).toContain('SELECT site, kind, count FROM visits');
+    // A query carries the caption of its data source and no internal name, so the second one prints it too, without a note.
+    expect(dataBlock(text, 'data-footfall').join('\n')).toContain('SELECT site, kind, count FROM visits');
+    expect(text).not.toContain(TWIN);
+  });
+
+  describe('a column that only a calculation reads', () => {
+    // A calculation is known by the caption of its data source alone. Busy is a calculation of the first data source
+    // called Visits and reads its column Extra.
+    const VISITS = ['| `Site`', '| `Count`', '| `Kind`', '| `Extra`'];
+
+    it('is listed under the data source of the calculation, and not under another one that has a column of that name', () => {
+      const text = briefOf(stockHasExtra(busyReadsExtra(xml)));
+      expect(columnsOf(text, 'data-visits')).toEqual(VISITS);
+      expect(columnsOf(text, 'data-stock')).toEqual(['| `Shelf`', '| `Units`']);
+    });
+
+    it('is listed under each of two data sources shown under the caption that has it, and each of them says so', () => {
+      const text = briefOf(otherHasExtra(busyReadsExtra(readsBoth)));
+      expect(columnsOf(text, 'data-visits')).toEqual(VISITS);
+      expect(columnsOf(text, 'data-visits-2')).toEqual(['| `Location`', '| `Extra`']);
+      expect(dataBlock(text, 'data-visits')).toContain(`- Internal name: \`federated.north\`. ${TWIN} ${EITHER}`);
+      expect(dataBlock(text, 'data-visits-2')).toContain(`- Internal name: \`federated.other\`. ${TWIN} ${EITHER}`);
+      // The second one is not given a column it does not have.
+      expect(columnsOf(briefOf(busyReadsExtra(readsBoth)), 'data-visits-2')).toEqual(['| `Location`']);
+    });
+
+    it('is listed under the data source shown under the caption alone when the file gives another one that caption and its sheet shows it under another, whatever the order of the sheets', () => {
+      // The file calls both data sources Visits. The sheet Old Visits shows the second one as Footfall, and it has a column Extra too.
+      // The caption of the calculation, Visits, fits both in the file. The data source shown as Visits takes the column. The other
+      // one carries no note about a shared caption, so nothing is listed under it that it may not read.
+      const shown = shownAsFootfall(otherHasExtra(busyReadsExtra(readsBoth)), 'federated.other');
+      const inOrder = briefOf(shown);
+      const turned = briefOf(oldVisitsFirst(shown));
+      expect(dataIds(inOrder)).toEqual(['data-visits', 'data-stock', 'data-footfall']);
+      expect(dataIds(turned)).toEqual(['data-footfall', 'data-stock', 'data-visits']);
+      for (const text of [inOrder, turned]) {
+        expect(columnsOf(text, 'data-visits')).toEqual(VISITS);
+        expect(columnsOf(text, 'data-footfall')).toEqual(['| `Location`']);
+        expect(text).not.toContain(TWIN);
+      }
+    });
+
+    it('is listed under the data source the file gives the caption of the calculation when its sheet shows it under another', () => {
+      // The sheet shows the data source of the calculation as Footfall. Stock has a column Extra as well.
+      const text = briefOf(shownAsFootfall(stockHasExtra(busyReadsExtra(xml)), 'federated.north'));
+      expect(columnsOf(text, 'data-footfall')).toEqual(VISITS);
+      expect(columnsOf(text, 'data-stock')).toEqual(['| `Shelf`', '| `Units`']);
+    });
   });
 
   it('lists the filters of the data source a sheet names, and of no other of its caption, when the data model has none of that name', () => {
