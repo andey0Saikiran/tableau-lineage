@@ -72,10 +72,11 @@ Changed and fixed in the tools that already existed:
     longer in 2. The finding needs five different filters and no context filter among them. A
     field counts once, on however many sheets store a filter on it and whatever members each of
     them selects. It counts again for another date part or aggregation, another kind of filter,
-    another Top N rule, condition or relative date, and for a filter set to "All Using This Data
-    Source" beside the filter of a sheet. Two such filters on one field count twice when they
-    are saved with different values. 1.0.1 counted a field once per data source and
-    filter type, and 4 of the 19 new workbooks reach five this way. The other 15 reach five
+    another Top N rule, condition or relative date, for a field of the same name in another data
+    source, and for a filter set to "All Using This Data Source" beside the filter of a sheet.
+    Two such filters on one field count twice when they are saved with different values. 1.0.1
+    counted a field once per data source and filter type, and 4 of the 19 new workbooks reach
+    five this way. The other 15 reach five
     only with filters set to "All Using This Data Source", which 1.0.1 did not read. Not
     counted: hidden data (one workbook had five with it and is no longer reported), and a filter
     that a data source or its extract stores, because Tableau applies those before context
@@ -140,7 +141,8 @@ Changed and fixed in the tools that already existed:
   gives the caption of the data source, and in `storedOn` the internal name of the data source
   and whether the filter stands inside its extract. The entry lists `(data source filter)` as its
   worksheet, as before. 13 entries in 6 of the 283 test workbooks: 11 data source filters in 5
-  workbooks and 2 extract filters in 1. 1.0.1 has the error.
+  workbooks and 2 extract filters in 1. 1.0.1 has the error, on 12 entries: it listed two of the
+  13 as one, a filter on the day and a filter on the month of one date.
 - A file that holds one of the control characters U+0001, U+0002 or U+0003 is refused with a
   message, whether it is written as a character or as a character reference such as `&#2;`. XML
   allows none of them, but the parser the MCP server uses reads such a file. The reader uses
@@ -335,7 +337,10 @@ Fixed before release (found by testing the five new tools on 283 public workbook
   carry the note.
 - `get_worksheet_spec` gives the internal name of each data source a sheet reads, beside its
   caption, in `datasourceInternalNames`. It is the name `storedOn` of a filter gives, and it
-  tells two data sources apart that carry one caption.
+  tells two data sources apart that carry one caption. Known limit: a filter that a worksheet
+  stores carries the caption of its data source and not the internal name. Where two data
+  sources carry one caption, `list_filters` lists the same filter of two sheets as one entry,
+  and the audit counts a field that both filter once.
 - The brief lists the filters a data source stores under that data source and says where to
   apply them: a data source filter in every query that reads the data source, an extract filter
   as well when the app reads the table and not the extract. The checklist line of the data
@@ -347,7 +352,9 @@ Fixed before release (found by testing the five new tools on 283 public workbook
   columns and the stored filters of each, and a chart on one of them says which it reads. None
   of the 283 test workbooks has two data sources of one caption, so this is tested on
   hand-written files only. Known limit: custom SQL and calculations are matched to a data
-  source by its caption, and the brief says so where two data sources of a dashboard share one.
+  source by its caption. Where two data sources of a dashboard share one, a query is printed
+  under each, a column that a calculation reads is listed under each that has it, and the brief
+  says so.
 - The brief spells out the members a filter keeps or excludes, up to 60 of them and 2,400
   characters, and names `list_filters` for the rest. It named the first five and gave the number
   of the others, so a selection of ten could not be rebuilt from the brief. Members that the

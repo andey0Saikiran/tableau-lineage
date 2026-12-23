@@ -3,7 +3,8 @@
 // The reader counts the filters of each data source once for the workbook, and every sheet of the data
 // source takes its note from that count. This test counts how often the reader looks at a stored filter.
 // The count does not depend on the machine, so it also catches a reader that walks the stored filters
-// again for every sheet, which a time limit only catches when the walk is slow enough.
+// again for every sheet, which a time limit only catches when the walk is slow enough. A ceiling on the
+// count catches a reader that compares every stored filter with every other one.
 
 import { describe, expect, it, vi } from 'vitest';
 
@@ -68,5 +69,16 @@ describe('the cost of the notes on stored filters', () => {
     expect(onOneSheet).toBeGreaterThanOrEqual(filters);
     expect(looksFor(filters, 5)).toBe(onOneSheet);
     expect(looksFor(filters, 120)).toBe(onOneSheet);
+  });
+
+  it('looks at each stored filter a few times, and no more often when the data source stores more of them', () => {
+    const at300 = looksFor(300, 1);
+    const at600 = looksFor(600, 1);
+    const at1200 = looksFor(1200, 1);
+    // The reader reads a handful of properties of each filter, once. Ten looks a filter is the ceiling, so a
+    // reader that walks the stored filters twice fails here.
+    expect(at300).toBeLessThanOrEqual(10 * 300);
+    // The count grows with the number of filters and not with its square.
+    expect(at1200 - at600).toBe(2 * (at600 - at300));
   });
 });

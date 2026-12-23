@@ -322,9 +322,10 @@ export function filterShape(d: FilterDetail): string {
 
 /**
  * One string per filtered field: entries of the workbook list that filter the same field the same way
- * (same data source, date part, kind, scope, Top N, condition or relative date) share it, whatever each
- * sheet selects. The audit counts filters with it, so a field that ten sheets filter with ten selections
- * is one filter there. A range of members is a selection too: the file stores a run of selected members
+ * (same data source by caption, date part, kind, Top N, condition or relative date) share it, whatever
+ * each sheet selects. A filter set to all sheets of a data source has a string of its own, with its saved
+ * values. The audit counts filters with it, so a field that ten sheets filter with ten selections is one
+ * filter there. A range of members is a selection too: the file stores a run of selected members
  * by its first and its last member, on its own or beside single members. Two filters set to all sheets
  * of a data source with different saved values stay two. The audit leaves a filter that a data source
  * stores itself out before it asks for this string, so the string says nothing about where a filter is
@@ -489,9 +490,10 @@ function createFilterReader(root: Element): FilterReader {
       const column = (attr(f, 'column') || '').trim();
       let parsed = parseFieldRef(column);
       // A filter stored on a data source names its column without the data source: the column is that
-      // data source's own, so its caption and its calculation are looked up there and nowhere else. A file
-      // that names another data source in the column is read the same way: the filter cuts the rows of the
-      // data source that stores it.
+      // data source's own, so its caption and its calculation are looked up there first. A file that names
+      // another data source in the column is read the same way: the filter cuts the rows of the data
+      // source that stores it. A column that data source does not list still gets the name the file gives
+      // it elsewhere, as every reference does (`resolveField`).
       if (localName(scope) === 'datasource') {
         const own = attr(scope, 'name');
         if (own) parsed = { ...parsed, datasource: own };

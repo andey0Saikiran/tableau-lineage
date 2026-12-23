@@ -2266,11 +2266,14 @@ function columnsRead(plan: Plan, input: BriefInput): Map<string, ColumnUse[]> {
     const name = refDatasourceName(ref);
     return name == null ? null : internalDatasourceName(name);
   };
+  // Every entry a caption can mean: by the caption its sheets show, or by the name or the caption its data
+  // source carries in the data model.
+  const entriesFor = (caption: string | null): typeof lookups =>
+    caption == null ? [] : lookups.filter((l) => l.entry.caption === caption || l.entry.model?.name === caption || l.entry.model?.label === caption);
   // By caption. Where two data sources of the dashboard carry it, the internal name a field reference
   // gives decides, then the data sources of the sheet itself, then the first.
   const entryFor = (caption: string | null, name: string | null = null, own: typeof lookups = []): (typeof lookups)[number] | null => {
-    if (caption == null) return null;
-    const hits = lookups.filter((l) => l.entry.caption === caption || l.entry.model?.name === caption || l.entry.model?.label === caption);
+    const hits = entriesFor(caption);
     if (hits.length < 2) return hits[0] ?? null;
     return (name != null ? hits.find((l) => l.entry.name === name) : undefined) ?? hits.find((l) => own.includes(l)) ?? hits[0];
   };
@@ -2379,9 +2382,11 @@ function columnsRead(plan: Plan, input: BriefInput): Map<string, ColumnUse[]> {
     const owner = o.sheet ? plan.specs.get(o.sheet) : undefined;
     addName(o.field ?? o.label, owner ? sheetEntries(owner) : lookups);
   }
+  // A calculation is known by the caption of its data source. Where two data sources of the dashboard carry
+  // that caption it can belong to either, so a column it reads is listed under each of them that has it.
   for (const c of plan.calcs) {
-    const own = entryFor(c.field.datasource);
-    const from = own ? [own] : lookups;
+    const own = entriesFor(c.field.datasource);
+    const from = own.length > 0 ? own : lookups;
     for (const ing of c.field.ingredients) addName(ing, from);
   }
   const result = new Map<string, ColumnUse[]>();
@@ -2479,7 +2484,7 @@ function sectionData(plan: Plan, input: BriefInput): string[] {
     // Two data sources of the dashboard under one caption: the internal name is what tells them apart.
     if (d.name != null && plan.data.some((o) => o !== d && o.caption === d.caption)) {
       lines.push(
-        `- Internal name: ${code(d.name)}. Another data source of this dashboard carries the same caption. Custom SQL and calculations are matched by caption, so they can belong to either.`,
+        `- Internal name: ${code(d.name)}. Another data source of this dashboard carries the same caption. Custom SQL and calculations are matched by caption, so they can belong to either: a query is printed under each, and a column that a calculation reads is listed under each that has it.`,
       );
     }
     const queries = (input.sql?.custom_sql ?? []).filter((q) => q.datasource === d.caption || (m != null && (q.datasource === m.name || q.datasource === m.label)));
