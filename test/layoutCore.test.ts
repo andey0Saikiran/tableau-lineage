@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { baseSlot, col12Span, coverage, readingOrder, slugify, storedColor, toPxRect, zoneCss, zoneIsDrawn, zoneLookWords } from '../src/lib/layoutCore';
+import { baseSlot, col12Span, coverage, readingOrder, slugify, storedColor, toPxRect, zoneCss, zoneIsDrawn, zoneLookWords, zoneMargins } from '../src/lib/layoutCore';
 import { demoDashboard, makeCanvas, makeVariant } from './helpers/layoutFactory';
 
 describe('slot ids', () => {
@@ -112,6 +112,19 @@ describe('diagnostics', () => {
 
 describe('what the stored style of a zone draws', () => {
   const full = { 'border-color': '#000000', 'border-style': 'solid', 'border-width': '2', margin: '4', 'margin-top': '8', padding: '6', 'background-color': '#e6e6e6' };
+
+  it('gives the margin of each side in pixels, a side winning over the value for all sides', () => {
+    expect(zoneMargins(full)).toEqual({ top: 8, right: 4, bottom: 4, left: 4 });
+    expect(zoneMargins({ 'margin-left': '3' })).toEqual({ top: 0, right: 0, bottom: 0, left: 3 });
+    expect(zoneMargins({ margin: '4', 'margin-right': '0' })).toEqual({ top: 4, right: 0, bottom: 4, left: 4 });
+    expect(zoneMargins({})).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+  });
+
+  it('reads no margin from a value that is not a whole number of pixels', () => {
+    for (const bad of ['4px', '-4', '1e3', '4;color:red', ' 4', '99999', '']) expect(zoneMargins({ margin: bad, 'margin-top': bad })).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+    const inherited = Object.create({ margin: '9' }) as Record<string, string>;
+    expect(zoneMargins(inherited)).toEqual({ top: 0, right: 0, bottom: 0, left: 0 });
+  });
 
   it('writes the fill, a drawn border and the stored spacing as CSS in a fixed order', () => {
     expect(zoneCss(full)).toEqual([

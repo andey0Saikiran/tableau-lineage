@@ -148,6 +148,17 @@ export function zoneCss(style: Record<string, string>): [string, string][] {
   return out;
 }
 
+/**
+ * The stored margin of a zone on each side, in pixels. A value stored for one side wins over the value
+ * stored for all sides, as in the CSS that `zoneCss` writes. Zero where the file stores none.
+ */
+export function zoneMargins(style: Record<string, string>): { top: number; right: number; bottom: number; left: number } {
+  const get = (k: string): string | undefined => (Object.prototype.hasOwnProperty.call(style, k) ? style[k] : undefined);
+  const all = storedPx(get('margin')) ?? 0;
+  const side = (s: string): number => storedPx(get(`margin-${s}`)) ?? all;
+  return { top: side('top'), right: side('right'), bottom: side('bottom'), left: side('left') };
+}
+
 /** True when the stored style draws something of its own: a fill color or a border. */
 export function zoneIsDrawn(style: Record<string, string>): boolean {
   return zoneCss(style).some(([k]) => k === 'background-color' || k === 'border');

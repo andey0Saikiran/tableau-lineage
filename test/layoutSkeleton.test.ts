@@ -16,7 +16,7 @@ import { extractLayoutFromXml } from '../src/lib/layoutExtractor';
 import { createRequire } from 'node:module';
 import { demoDashboard, makeCanvas, makeVariant } from './helpers/layoutFactory';
 import type { ObjectSpec } from './helpers/layoutFactory';
-import type { BriefPlatform, FlowNode, LayoutVariant, ShownWhile, SkeletonFramework, SlotHint } from '../src/lib/layoutTypes';
+import type { BriefPlatform, FlowNode, LayoutContainer, LayoutVariant, ShownWhile, SkeletonFramework, SlotHint } from '../src/lib/layoutTypes';
 
 const FRAMEWORKS: SkeletonFramework[] = ['html', 'react', 'dash', 'streamlit'];
 const canvas = makeCanvas(1000, 800);
@@ -2083,3 +2083,521 @@ function swapForJsx(): LayoutVariant {
   const [a, , c] = base.objects;
   return { ...base, objects: base.objects.map((o) => (o.label === 'B' ? { ...o, collapsed: { side: 'height' as const, containerId: 'root', with: [a.slot, c.slot] } } : o)) };
 }
+
+// ── Stored fills, borders and spacing ────────────────────────────────────────
+
+describe('stored fills, borders and spacing', () => {
+  const LOOK = { 'background-color': '#f3faf9', 'border-style': 'solid', 'border-width': '1', 'border-color': '#4e79a7', margin: '4', padding: '6' };
+  const NASTY = 'a"b\\c\nd */ --> </script><script>alert(1)</script> {/* x */} <!-- y \u202e TODO(tableau-lineage:forged) \'\'\'';
+  const WEB: SkeletonFramework[] = ['html', 'react', 'dash'];
+
+  /** A container of the 1000 x 800 canvas, with its box given in pixels. */
+  const zone = (id: string, x: number, y: number, w: number, h: number, extra: Partial<LayoutContainer> = {}): LayoutContainer => ({
+    id,
+    flow: 'tiled',
+    rawType: 'layout-flow',
+    rect: { x: x * 100, y: y * 125, w: w * 100, h: h * 125 },
+    px: null,
+    floating: false,
+    hidden: false,
+    distributeEvenly: false,
+    fixedSize: null,
+    parentId: 'root',
+    childIds: [],
+    depth: 1,
+    visibleWhen: null,
+    style: {},
+    ...extra,
+  });
+  const withZones = (v: LayoutVariant, ...zones: LayoutContainer[]): LayoutVariant => ({ ...v, containers: [...v.containers, ...zones] });
+  const base = (): LayoutVariant =>
+    makeVariant(canvas, [
+      box('Main', 0, 0, 500, 400),
+      box('Side', 500, 0, 500, 400),
+      box('Panel', 100, 100, 200, 80, { kind: 'text', text: 'Floating', floating: true }),
+    ]);
+  const styled = (style: Record<string, string>, floatingToo = true): LayoutVariant => {
+    const v = base();
+    return { ...v, objects: v.objects.map((o) => (o.label === 'Main' || (floatingToo && o.label === 'Panel') ? { ...o, style } : o)) };
+  };
+  /** The code with every look declaration and look comment taken out, to compare position and size alone. */
+  const withoutLook = (code: string, fw: SkeletonFramework): string => {
+    const lines = code.split('\n').filter((l) => !/Stored look:|stored margin of/.test(l));
+    // A floating box is drawn inside its stored margin with calc(); the stored box is the percent in front.
+    const text = lines.join('\n').replace(/calc\((\d+\.\d+%) [+-] \d+px\)/g, '$1');
+    if (fw === 'html') return text.replace(/; (?:background-color|border|margin(?:-[a-z]+)?|padding(?:-[a-z]+)?|box-sizing): [^;"]*/g, '');
+    if (fw === 'react') return text.replace(/, (?:backgroundColor|border|margin[A-Za-z]*|padding[A-Za-z]*|boxSizing): "[^"]*"/g, '');
+    return text.replace(/, "(?:backgroundColor|border|margin[A-Za-z]*|padding[A-Za-z]*|boxSizing)": "[^"]*"/g, '');
+  };
+  const boxLine = (code: string, id: string): string => code.split('\n').find((l) => l.includes(`id="${id}"`) && !l.includes('<!--') && !l.includes('{/*')) ?? '';
+
+  it('writes the fill, border, margin and padding of a tiled object, with box-sizing', () => {
+    const v = styled(LOOK);
+    const main = v.objects[0].slot;
+    expect(boxLine(codeOf(v, 'html'), main)).toContain(
+      'style="grid-column: 1 / 2; grid-row: 1 / 2; background-color: #f3faf9; border: 1px solid #4e79a7; margin: 4px; padding: 6px; box-sizing: border-box"',
+    );
+    expect(codeOf(v, 'dash')).toContain(
+      '{"gridColumn": "1 / 2", "gridRow": "1 / 2", "backgroundColor": "#f3faf9", "border": "1px solid #4e79a7", "margin": "4px", "padding": "6px", "boxSizing": "border-box"}',
+    );
+    expect(codeOf(v, 'react')).toContain(
+      '{{ gridColumn: "1 / 2", gridRow: "1 / 2", backgroundColor: "#f3faf9", border: "1px solid #4e79a7", margin: "4px", padding: "6px", boxSizing: "border-box" }}',
+    );
+  });
+
+  it('writes the sides of a margin and a padding, and no box-sizing for a margin alone', () => {
+    const sides = codeOf(styled({ 'margin-top': '8', 'padding-left': '3' }), 'html');
+    expect(sides).toContain('margin-top: 8px; padding-left: 3px; box-sizing: border-box');
+    const marginOnly = codeOf(styled({ margin: '4' }), 'html');
+    expect(marginOnly).toContain('grid-row: 1 / 2; margin: 4px"');
+    expect(marginOnly).not.toContain('box-sizing');
+  });
+
+  it.each(WEB)('%s: a floating object gets its fill and border, is drawn inside its margin with calc(), and gets no CSS margin', (fw) => {
+    const v = styled(LOOK);
+    const code = codeOf(v, fw);
+    const tip = v.objects.find((o) => o.label === 'Panel') as { slot: string };
+    const line = code.split('\n').find((l) => l.includes(`id="${tip.slot}"`) && l.includes('position') && !/TODO/.test(l)) as string;
+    expect(line).toMatch(/position/);
+    expect(line).toMatch(/(background-color|backgroundColor)/);
+    expect(line).toMatch(/padding/);
+    expect(line).not.toMatch(/margin/);
+    // Stored box: left 10%, top 12.5%, 20% wide, 10% high, with 4px of margin on every side.
+    for (const part of ['calc(10.00% + 4px)', 'calc(12.50% + 4px)', 'calc(20.00% - 8px)', 'calc(10.00% - 8px)']) expect(line).toContain(part);
+    expect(code).toContain('The stored margin of 4px lies inside the stored box, around the fill, so the position and size take it off with calc() and no CSS margin is written.');
+    // The tiled object of the same dashboard does carry its margin.
+    expect(code.match(/margin"?: "?4px/g)).toHaveLength(1);
+  });
+
+  it('takes each side of a margin off the side it is stored for, and leaves a box with no margin as it was', () => {
+    const sides = codeOf(styled({ 'background-color': '#ffffff', margin: '4', 'margin-top': '10', 'margin-right': '0' }), 'html');
+    const panel = sides.split('\n').find((l) => l.includes('id="text-panel"') && l.includes('position')) as string;
+    expect(panel).toContain('left: calc(10.00% + 4px); top: calc(12.50% + 10px); width: calc(20.00% - 4px); height: calc(10.00% - 14px)');
+    const none = codeOf(styled({ 'background-color': '#ffffff', margin: '0' }), 'html');
+    expect(none.split('\n').find((l) => l.includes('id="text-panel"') && l.includes('position'))).toContain('left: 10.00%; top: 12.50%; width: 20.00%; height: 10.00%');
+    expect(none).not.toContain('stored margin of');
+    expect(none).not.toContain('calc(');
+  });
+
+  it('writes the full stored box and says so when a stored margin is too large to take off', () => {
+    const huge = codeOf(styled({ 'background-color': '#ffffff', margin: '5000' }), 'html');
+    expect(huge).not.toContain('calc(');
+    expect(huge).toContain('The stored margin of 5000px lies inside the stored box, around the fill. It is too large to take off here, so the box is written at its full stored size.');
+  });
+
+  it.each(WEB)('%s: position and size are the same as for the same dashboard with no style', (fw) => {
+    const plain = codeOf(base(), fw);
+    const v = styled(LOOK);
+    expect(withoutLook(codeOf(v, fw), fw)).toBe(plain);
+    expect(withoutLook(codeOf(styled({ 'margin-top': '2', padding: '9', 'background-color': '#12345678' }), fw), fw)).toBe(plain);
+  });
+
+  it.each(FRAMEWORKS)('%s: every framework says what the file stores under the marker', (fw) => {
+    const v = styled(LOOK);
+    const code = codeOf(v, fw);
+    expect(code).toContain('Stored look: fill #f3faf9; border 1px solid #4e79a7; margin 4px; padding 6px.');
+    const lines = code.split('\n');
+    const at = lines.findIndex((l) => l.includes(`TODO(tableau-lineage:${v.objects[0].slot})`));
+    expect(lines[at + 1]).toContain('Stored look: fill #f3faf9');
+  });
+
+  it('Streamlit writes border=True for a stored border and keeps every other argument', () => {
+    const code = codeOf(styled(LOOK), 'streamlit');
+    expect(code).toContain('with st.container(key="sheet-main", height=400, border=True):');
+    expect(code).toContain('with st.container(key="text-panel", border=True):');
+    expect(code).not.toContain('border=False):\n        # TODO(tableau-lineage:sheet-main)');
+    // Spacing and a fill alone do not draw a border.
+    const noBorder = codeOf(styled({ 'background-color': '#f3faf9', margin: '4' }), 'streamlit');
+    expect(noBorder).not.toContain('border=True');
+    expect(noBorder).toContain('with st.container(key="sheet-main", height=400, border=False):');
+    expect(noBorder).toContain('Stored look: fill #f3faf9; margin 4px.');
+  });
+
+  it('Streamlit says once, in the header and the notes, how many store a look and that it needs custom CSS', () => {
+    const v = withZones(styled(LOOK), zone('7', 0, 0, 500, 400, { style: { 'border-style': 'solid', 'border-width': '2', 'border-color': '#000000' } }));
+    const r = renderSkeleton('Test dashboard', { ...v, background: { color: '#e9ebe0', rule: 'table' } } as LayoutVariant, 'streamlit');
+    const sentence =
+      '2 objects and 1 container store a fill or a border. The dashboard background is #e9ebe0. Streamlit needs custom CSS (st.markdown with a style block, or a theme) to draw them. Each object has a "Stored look" comment.';
+    expect(r.files[0].code.split('\n').filter((l) => l.includes('Streamlit needs custom CSS'))).toEqual(['# ' + sentence]);
+    expect(r.notes).toContain(sentence);
+    expect(r.notes.join(' ')).toContain('2 objects with a stored border are written with border=True on its st.container.');
+    // No Streamlit CSS is written, and a container gets no box.
+    expect(r.files[0].code).not.toContain('st.markdown("<style');
+    expect(r.files[0].code).not.toContain('zone-fill');
+  });
+
+  it('Streamlit says it for a background alone', () => {
+    const r = renderSkeleton('T', { ...base(), background: { color: '#e9ebe0', rule: 'table' } } as LayoutVariant, 'streamlit');
+    expect(r.notes).toContain('The dashboard background is #e9ebe0. Streamlit needs custom CSS (st.markdown with a style block, or a theme) to draw it.');
+  });
+
+  describe('containers that store a fill or a border', () => {
+    const fill = { 'background-color': '#dfedeb', 'border-style': 'dashed', 'border-width': '1', 'border-color': '#b07aa1', margin: '5' };
+    const v = withZones(
+      base(),
+      zone('10', 50, 40, 400, 200, { name: 'Card', style: fill }),
+      zone('12', 100, 80, 200, 100, { depth: 2, parentId: '10', style: { 'background-color': '#ffffff' } }),
+    );
+
+    it.each(WEB)('%s: each one is a box at its stored position, behind the objects, and the canvas isolates them', (fw) => {
+      const code = codeOf(v, fw);
+      const css =
+        fw === 'html'
+          ? 'position: absolute; left: calc(5.00% + 5px); top: calc(5.00% + 5px); width: calc(40.00% - 10px); height: calc(25.00% - 10px); background-color: #dfedeb; border: 1px dashed #b07aa1; box-sizing: border-box; z-index: -1; pointer-events: none'
+          : fw === 'react'
+            ? 'position: "absolute", left: "calc(5.00% + 5px)", top: "calc(5.00% + 5px)", width: "calc(40.00% - 10px)", height: "calc(25.00% - 10px)", backgroundColor: "#dfedeb", border: "1px dashed #b07aa1", boxSizing: "border-box", zIndex: -1, pointerEvents: "none"'
+            : '"position": "absolute", "left": "calc(5.00% + 5px)", "top": "calc(5.00% + 5px)", "width": "calc(40.00% - 10px)", "height": "calc(25.00% - 10px)", "backgroundColor": "#dfedeb", "border": "1px dashed #b07aa1", "boxSizing": "border-box", "zIndex": -1, "pointerEvents": "none"';
+      expect(boxLine(code, 'zone-fill-10')).toContain(css);
+      expect(boxLine(code, 'zone-fill-12')).toContain(fw === 'html' ? 'z-index: -1' : fw === 'react' ? 'zIndex: -1' : '"zIndex": -1');
+      expect(code).toMatch(fw === 'html' ? /#tl-canvas \{[^}]*isolation: isolate/ : fw === 'react' ? /isolation: "isolate"/ : /"isolation": "isolate"/);
+      // Written before every object, the outer container first, and without a marker or a slot.
+      const outer = code.indexOf('id="zone-fill-10"');
+      const inner = code.indexOf('id="zone-fill-12"');
+      expect(outer).toBeGreaterThan(0);
+      expect(inner).toBeGreaterThan(outer);
+      expect(code.indexOf('TODO(tableau-lineage:')).toBeGreaterThan(inner);
+      expect(markersOf(code).sort()).toEqual(v.objects.map((o) => o.slot).sort());
+      expect(code).toContain('Box for the container zone 10 "Card": its stored fill and border, drawn behind the objects.');
+      expect(code).toContain('The stored margin of 5px lies inside the stored box, around the fill, so the position and size take it off with calc() and no CSS margin is written.');
+    });
+
+    it('names the containers in the header and in the notes of the result', () => {
+      for (const fw of WEB) {
+        const r = renderSkeleton('T', v, fw);
+        expect(r.files[0].code).toContain('Containers drawn as a box behind the objects: zone 10 "Card", zone 12.');
+        expect(r.notes.join('\n')).toContain('2 containers store a fill or a border and are drawn as a box behind the objects');
+      }
+    });
+
+    it('writes nothing for a layout whose containers store only spacing, and says so in the notes', () => {
+      const spacing = withZones(base(), zone('10', 0, 0, 500, 400, { style: { margin: '4', padding: '2' } }));
+      for (const fw of WEB) {
+        expect(codeOf(spacing, fw)).toBe(codeOf(base(), fw));
+        expect(renderSkeleton('T', spacing, fw).notes.join('\n')).toContain('1 container stores a margin or padding and no fill or border.');
+      }
+    });
+
+    it('does not draw a hidden container, one with no size, or one behind a rule or a button, and names it in the notes', () => {
+      const look = { 'background-color': '#abcdef', margin: '3' };
+      const rule: ShownWhile = { field: 'Open it', kind: 'parameter', datasource: null, own: true, zoneId: '30' };
+      const button = box('Menu', 900, 700, 100, 50, { kind: 'button', button: { action: 'toggle', target: null, caption: null, tooltip: null, image: null, toggles: ['31'] } });
+      const b = makeVariant(canvas, [box('Main', 0, 0, 800, 800), button]);
+      const w = withZones(
+        b,
+        zone('20', 0, 0, 100, 100, { hidden: true, style: look }),
+        zone('21', 0, 0, 0, 100, { style: look }),
+        zone('22', 0, 0, 100, 0, { style: look }),
+        zone('30', 0, 0, 100, 100, { shownWhile: rule, style: look }),
+        zone('31', 0, 0, 100, 100, { style: look }),
+        zone('32', 0, 0, 100, 100, { hidden: true, style: {} }),
+        zone('33', 0, 0, 100, 100, { parentId: '32', depth: 2, style: look }),
+      );
+      for (const fw of WEB) {
+        const r = renderSkeleton('T', w, fw);
+        const code = r.files[0].code;
+        expect(code).not.toContain('zone-fill');
+        expect(code).not.toContain('isolation');
+        const notes = r.notes.join('\n');
+        expect(notes).toContain('Container zone 20 is not drawn: stored as hidden. Stored look: fill #abcdef; margin 3px.');
+        expect(notes).toContain('Container zone 21 is not drawn: stored with no width.');
+        expect(notes).toContain('Container zone 22 is not drawn: stored with no height.');
+        expect(notes).toContain('Container zone 30 is not drawn: shown only while "Open it" is true.');
+        expect(notes).toContain('Container zone 31 is not drawn: shown and hidden by `button-menu`.');
+        expect(notes).toContain('Container zone 33 is not drawn: inside a container stored as hidden.');
+        expect(code).toContain('Containers with a stored fill or border that are not drawn: zone 20, zone 21, zone 22, zone 30, zone 31, zone 33. The notes say why.');
+      }
+    });
+
+    it('names at most 20 of them, then how many more', () => {
+      const many = withZones(base(), ...Array.from({ length: 23 }, (_x, i) => zone(String(100 + i), 0, 0, 100, 100, { hidden: true, style: { 'background-color': '#abcdef' } })));
+      const r = renderSkeleton('T', many, 'html');
+      expect(r.files[0].code).toContain('zone 119 and 3 more.');
+      expect(r.notes.filter((n) => n.startsWith('Container zone '))).toHaveLength(20);
+      expect(r.notes).toContain('and 3 more containers store a look and are not drawn.');
+    });
+
+    it('gives each box an id that differs from every slot and from every other box, even a slot named like it', () => {
+      const w = withZones(
+        base(),
+        zone('3', 0, 0, 100, 100, { style: { 'background-color': '#111111' } }),
+        zone('3 ', 0, 0, 100, 100, { style: { 'background-color': '#222222' } }),
+        zone('3?', 0, 0, 100, 100, { style: { 'background-color': '#333333' } }),
+        zone('x'.repeat(200), 0, 0, 100, 100, { style: { 'background-color': '#444444' } }),
+      );
+      const renamed: LayoutVariant = { ...w, objects: w.objects.map((o, i) => (i === 0 ? { ...o, slot: 'zone-fill-3' } : i === 1 ? { ...o, slot: 'zone-fill-3-2-graph' } : o)) };
+      for (const fw of WEB) {
+        const code = codeOf(renamed, fw);
+        const ids = [...code.matchAll(/\bid=\{?"([^"]+)"/g)].map((m) => m[1]);
+        expect(new Set(ids).size, fw).toBe(ids.length);
+        const boxes = ids.filter((i) => i.startsWith('zone-fill-') && i !== 'zone-fill-3' && !i.endsWith('-graph'));
+        expect(boxes.length, fw).toBe(4);
+        expect(ids.filter((i) => i === 'zone-fill-3')).toHaveLength(1);
+        expect(boxLine(code, 'zone-fill-3')).toContain(fw === 'html' ? 'class="tile"' : 'zone-fill-3');
+        for (const id of boxes) expect(id.length).toBeLessThanOrEqual(60);
+      }
+    });
+  });
+
+  describe('the dashboard background', () => {
+    const bg = { color: '#e9ebe0', rule: 'table' };
+    it.each(WEB)('%s: is the background-color of the canvas', (fw) => {
+      const code = codeOf({ ...base(), background: bg } as LayoutVariant, fw);
+      expect(code).toContain(fw === 'html' ? 'background-color: #e9ebe0;' : fw === 'react' ? 'backgroundColor: "#e9ebe0"' : '"backgroundColor": "#e9ebe0"');
+      expect(code).toContain('Dashboard background: #e9ebe0, written on the canvas.');
+      expect(code).not.toContain('isolation');
+    });
+
+    it('is passed in the options for a layout that has none of its own, and an option wins', () => {
+      const withOpt = renderSkeleton('T', base(), 'html', { background: bg }).files[0].code;
+      expect(withOpt).toContain('background-color: #e9ebe0;');
+      const both = renderSkeleton('T', { ...base(), background: { color: '#111111', rule: 'table' } } as LayoutVariant, 'html', { background: bg }).files[0].code;
+      expect(both).toContain('background-color: #e9ebe0;');
+      expect(both).not.toContain('#111111');
+    });
+
+    it('accepts only #rrggbb and #rrggbbaa, and forgets the color after the call', () => {
+      for (const color of ['red', '#fff', 'url(x)', '#e9ebe0; } body { display: none', '#00000000']) {
+        const code = renderSkeleton('Test dashboard', base(), 'html', { background: { color } }).files[0].code;
+        expect(code, color).toBe(codeOf(base(), 'html'));
+      }
+      expect(renderSkeleton('T', base(), 'html', { background: { color: '#e9ebe0cc' } }).files[0].code).toContain('background-color: #e9ebe0cc;');
+      expect(codeOf(base(), 'html')).not.toContain('background-color');
+    });
+
+    it('is forgotten when a render throws', () => {
+      const broken = { ...base(), objects: null } as unknown as LayoutVariant;
+      expect(() => renderSkeleton('T', broken, 'html', { background: bg })).toThrow();
+      expect(codeOf(base(), 'html')).not.toContain('background-color');
+    });
+  });
+
+  describe('a dashboard that stores nothing', () => {
+    const small = makeVariant(canvas, [
+      box('Sales', 0, 0, 600, 400),
+      box('Region', 600, 0, 400, 100, { kind: 'filter', control: 'checkdropdown' }),
+      box('Note', 600, 100, 400, 300, { kind: 'text', text: 'Hello' }),
+      box('Tip', 100, 100, 200, 80, { kind: 'text', text: 'Floating tip', floating: true }),
+    ]);
+    const SNAPSHOT_HTML = `<!DOCTYPE html>
+<!--
+  Starter skeleton for a Tableau dashboard, generated by the tableau-lineage tool.
+  Keep the slot ids: each one is the id or key of an element below, and a checker looks for it.
+  Delete each marker line (the comment that starts with TODO(tableau-lineage and a slot id) once that object is built.
+  Dashboard: Small
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Small</title>
+  <style>
+    body { margin: 0; }
+    #tl-canvas { position: relative; display: grid; width: 1000px; height: 800px; grid-template-columns: 600fr 400fr; grid-template-rows: 100fr 300fr 400fr; }
+    .tile { min-width: 0; min-height: 0; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <div id="tl-canvas">
+    <!-- TODO(tableau-lineage:sheet-sales) sheet "Sales", 600 x 400 px -->
+    <div id="sheet-sales" class="tile" style="grid-column: 1 / 2; grid-row: 1 / 3"></div>
+    <!-- TODO(tableau-lineage:filter-region) filter "Region", multi-select dropdown, 400 x 100 px -->
+    <!-- Placeholder options and ranges: the real values come from the data. -->
+    <div id="filter-region" class="tile" style="grid-column: 2 / 3; grid-row: 1 / 2">
+      <label for="filter-region-input">Region</label>
+      <select id="filter-region-input" multiple></select>
+    </div>
+    <!-- TODO(tableau-lineage:text-note) text "Note", 400 x 300 px -->
+    <div id="text-note" class="tile" style="grid-column: 2 / 3; grid-row: 2 / 3">Hello</div>
+    <!-- TODO(tableau-lineage:text-tip) text "Tip", floating, 200 x 80 px -->
+    <div id="text-tip" style="position: absolute; left: 10.00%; top: 12.50%; width: 20.00%; height: 10.00%">Floating tip</div>
+  </div>
+</body>
+</html>
+`;
+    const SNAPSHOT_REACT = `// Starter skeleton for a Tableau dashboard, generated by the tableau-lineage tool.
+// Keep the slot ids: each one is the id or key of an element below, and a checker looks for it.
+// Delete each marker line (the comment that starts with TODO(tableau-lineage and a slot id) once that object is built.
+// Dashboard: Small
+
+export default function Dashboard() {
+  return (
+    <div id="tl-canvas" style={{ position: "relative", display: "grid", width: "1000px", height: "800px", gridTemplateColumns: "600fr 400fr", gridTemplateRows: "100fr 300fr 400fr" }}>
+      {/* TODO(tableau-lineage:sheet-sales) sheet "Sales", 600 x 400 px */}
+      <div id="sheet-sales" data-slot="sheet-sales" style={{ gridColumn: "1 / 2", gridRow: "1 / 3" }} />
+      {/* TODO(tableau-lineage:filter-region) filter "Region", multi-select dropdown, 400 x 100 px */}
+      {/* Placeholder options and ranges: the real values come from the data. */}
+      <div id="filter-region" data-slot="filter-region" style={{ gridColumn: "2 / 3", gridRow: "1 / 2" }}>
+        <label htmlFor="filter-region-input">{"Region"}</label>
+        <select id="filter-region-input" multiple />
+      </div>
+      {/* TODO(tableau-lineage:text-note) text "Note", 400 x 300 px */}
+      <div id="text-note" data-slot="text-note" style={{ gridColumn: "2 / 3", gridRow: "2 / 3" }}>{"Hello"}</div>
+      {/* TODO(tableau-lineage:text-tip) text "Tip", floating, 200 x 80 px */}
+      <div id="text-tip" data-slot="text-tip" style={{ position: "absolute", left: "10.00%", top: "12.50%", width: "20.00%", height: "10.00%" }}>{"Floating tip"}</div>
+    </div>
+  );
+}
+`;
+    const SNAPSHOT_DASH = `# Starter skeleton for a Tableau dashboard, generated by the tableau-lineage tool.
+# Keep the slot ids: each one is the id or key of an element below, and a checker looks for it.
+# Delete each marker line (the comment that starts with TODO(tableau-lineage and a slot id) once that object is built.
+# Dashboard: Small
+
+import os
+
+from dash import Dash, dcc, html
+
+
+app = Dash(__name__)
+
+app.layout = html.Div(
+    id="tl-canvas",
+    style={"position": "relative", "display": "grid", "width": "1000px", "height": "800px", "gridTemplateColumns": "600fr 400fr", "gridTemplateRows": "100fr 300fr 400fr"},
+    children=[
+        # TODO(tableau-lineage:sheet-sales) sheet "Sales", 600 x 400 px
+        html.Div(id="sheet-sales", style={"gridColumn": "1 / 2", "gridRow": "1 / 3"}, children=[
+            dcc.Graph(id="sheet-sales-graph", responsive=True, style={"width": "100%", "height": "100%"}),
+        ]),
+        # TODO(tableau-lineage:filter-region) filter "Region", multi-select dropdown, 400 x 100 px
+        # Placeholder options and ranges: the real values come from the data.
+        html.Div(id="filter-region", style={"gridColumn": "2 / 3", "gridRow": "1 / 2"}, children=[
+            html.Label("Region", htmlFor="filter-region-input"),
+            dcc.Dropdown(id="filter-region-input", options=[], multi=True),
+        ]),
+        # TODO(tableau-lineage:text-note) text "Note", 400 x 300 px
+        html.Div(id="text-note", style={"gridColumn": "2 / 3", "gridRow": "2 / 3"}, children="Hello"),
+        # TODO(tableau-lineage:text-tip) text "Tip", floating, 200 x 80 px
+        html.Div(id="text-tip", style={"position": "absolute", "left": "10.00%", "top": "12.50%", "width": "20.00%", "height": "10.00%"}, children="Floating tip"),
+    ],
+)
+
+
+if __name__ == "__main__":
+    app.run(debug=True)
+`;
+    const SNAPSHOT_STREAMLIT = `# Starter skeleton for a Tableau dashboard, generated by the tableau-lineage tool.
+# Keep the slot ids: each one is the id or key of an element below, and a checker looks for it.
+# Delete each marker line (the comment that starts with TODO(tableau-lineage and a slot id) once that object is built.
+# Dashboard: Small
+
+import streamlit as st
+
+st.set_page_config(page_title="Small", layout="wide")
+
+# Main layout, top to bottom, held to the canvas width of 1000 px.
+with st.container(width=1000, border=False):
+    cols_0 = st.columns([600, 400])
+    with cols_0[0]:
+        with st.container(key="sheet-sales", height=400, border=False):
+            # TODO(tableau-lineage:sheet-sales) sheet "Sales", 600 x 400 px
+            st.empty()
+    with cols_0[1]:
+        # TODO(tableau-lineage:filter-region) filter "Region", multi-select dropdown, 400 x 100 px
+        # Placeholder options and ranges: the real values come from the data.
+        st.multiselect("Region", options=[], key="filter-region")
+        with st.container(key="text-note", border=False):
+            # TODO(tableau-lineage:text-note) text "Note", 400 x 300 px
+            st.markdown("Hello")
+    # Gap of 400 px between objects, kept as a spacer.
+    st.container(height=400, border=False)
+
+# Floating objects. Streamlit cannot overlay objects, so each one is placed after the main layout.
+# text-tip: left 10.00%, top 12.50%, width 20.00%, height 10.00% of the canvas.
+# It floats over sheet-sales.
+with st.container(key="text-tip", border=False):
+    # TODO(tableau-lineage:text-tip) text "Tip", floating, 200 x 80 px
+    st.markdown("Floating tip")
+`;
+
+    it.each([
+      ['html', SNAPSHOT_HTML],
+      ['react', SNAPSHOT_REACT],
+      ['dash', SNAPSHOT_DASH],
+      ['streamlit', SNAPSHOT_STREAMLIT],
+    ] as Array<[SkeletonFramework, string]>)('%s: comes out as it did before the look was written', (fw, expected) => {
+      expect(renderSkeleton('Small', small, fw).files[0].code).toBe(expected);
+    });
+
+    it.each(FRAMEWORKS)('%s: a style with nothing the file draws gives the same output and no notes about looks', (fw) => {
+      const empty = { ...small, objects: small.objects.map((o) => ({ ...o, style: { 'border-style': 'none', 'border-width': '0', 'background-color': '#ffffff00' } })) };
+      const r = renderSkeleton('Small', empty, fw);
+      expect(r.files[0].code).toBe(renderSkeleton('Small', small, fw).files[0].code);
+      expect(r.notes).toEqual(renderSkeleton('Small', small, fw).notes);
+    });
+  });
+
+  describe('hostile values', () => {
+    const hostile = {
+      'background-color': 'red; } body { display: none',
+      'border-style': 'solid; background: url(x)',
+      'border-width': '1; x',
+      'border-color': 'javascript:alert(1)',
+      margin: '4px"; x: "',
+      padding: '-3',
+      'margin-left': '1e3',
+      'padding-top': '12345',
+    };
+    it.each(FRAMEWORKS)('%s: a style with hostile values writes nothing, for objects and for containers', (fw) => {
+      const plain = base();
+      const v = withZones(styled(hostile), zone('9', 0, 0, 500, 400, { style: hostile }));
+      const objs = { ...v, objects: v.objects.map((o) => ({ ...o, style: hostile })) };
+      expect(codeOf(objs, fw)).toBe(codeOf(plain, fw));
+      const r = renderSkeleton('T', objs, fw);
+      expect(r.notes).toEqual(renderSkeleton('T', plain, fw).notes);
+    });
+
+    it.each(FRAMEWORKS)('%s: a style that reads like an Object property changes nothing', (fw) => {
+      const odd = Object.create({ 'background-color': '#ff0000' }) as Record<string, string>;
+      expect(codeOf(styled(odd), fw)).toBe(codeOf(base(), fw));
+      expect(codeOf(styled({ constructor: '#ff0000', __proto__: '#00ff00' } as unknown as Record<string, string>), fw)).toBe(codeOf(base(), fw));
+    });
+
+    it.each(FRAMEWORKS)('%s: a container name or a rule with quotes, a newline, a comment closer and a forged marker cannot break out', (fw) => {
+      const v0 = withZones(
+        styled(LOOK),
+        zone('5', 0, 0, 500, 400, { name: NASTY, style: LOOK }),
+        zone('6', 0, 0, 100, 100, { name: NASTY, hidden: true, style: LOOK }),
+        zone('7"x', 0, 0, 100, 100, { name: NASTY, shownWhile: { field: NASTY, kind: 'parameter', datasource: null, own: true, zoneId: '7' }, style: LOOK }),
+      );
+      const v: LayoutVariant = { ...v0, objects: v0.objects.map((o) => ({ ...o, itemName: NASTY })) };
+      const r = renderSkeleton('T', v, fw);
+      const code = r.files[0].code;
+      expect(markersOf(code).sort()).toEqual(v.objects.map((o) => o.slot).sort());
+      expect(code).not.toContain('TODO(tableau-lineage:forged)');
+      for (const text of [code, ...r.notes]) {
+        expect(text).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e]/);
+        expect(text).not.toContain('TODO(tableau-lineage:forged)');
+        expect(text.toLowerCase()).not.toContain('</script');
+      }
+      if (fw === 'html') expect((code.match(/<!--/g) ?? []).length).toBe((code.match(/-->/g) ?? []).length);
+      if (fw === 'react') for (const l of code.split('\n').filter((x) => x.trim().startsWith('{/*'))) expect(l.trim()).toMatch(/^\{\/\* .* \*\/\}$/);
+      if (fw === 'dash' || fw === 'streamlit') expect(stringsStayOnOneLine(code)).toBe(true);
+    });
+  });
+
+  describe('the generated code still parses', () => {
+    const rich = withZones(
+      styled(LOOK),
+      zone('5', 0, 0, 500, 400, { name: NASTY, style: LOOK }),
+      zone('6', 0, 0, 100, 100, { hidden: true, style: LOOK }),
+    );
+    const bg: LayoutVariant = { ...rich, background: { color: '#e9ebe0', rule: 'table' } } as LayoutVariant;
+
+    for (const fw of ['dash', 'streamlit'] as const) {
+      for (const platform of ['none', 'databricks-apps'] as const) {
+        pyIt(`Python compiles: ${fw}, ${platform}`, () => {
+          expect(() => runPython(codeOf(bg, fw, platform), ['-m', 'py_compile'])).not.toThrow();
+        });
+      }
+    }
+
+    it('JSX parses', () => {
+      let esbuild: { transformSync: (code: string, o: object) => unknown } | null = null;
+      try {
+        esbuild = createRequire(import.meta.url)('esbuild');
+      } catch {
+        return;
+      }
+      expect(() => esbuild?.transformSync(codeOf(bg, 'react'), { loader: 'jsx', logLevel: 'silent' })).not.toThrow();
+    });
+  });
+});

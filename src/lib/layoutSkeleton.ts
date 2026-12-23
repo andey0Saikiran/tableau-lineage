@@ -10,11 +10,12 @@
 
 import { buildFlow, buildGrid, findBackdrops } from './layoutGeometry';
 import { stripInvisible } from './textSafety';
-import { imageFitWords } from './layoutCore';
+import { imageFitWords, storedColor, toPctRect, zoneCss, zoneIsDrawn, zoneLookWords, zoneMargins } from './layoutCore';
 import { LAYOUT_UNITS, isPartOfDashboard } from './layoutTypes';
 import type {
   BriefPlatform,
   CanvasSize,
+  DashboardLayout,
   FlowNode,
   LayoutContainer,
   LayoutGrid,
@@ -681,7 +682,7 @@ const boxPx = (o: LayoutObject): string => {
 };
 
 /** Marker line then extra lines, each with the language's comment syntax. */
-function commentLines(o: LayoutObject, wrap: (text: string) => string): string[] {
+function commentLines(o: LayoutObject, wrap: (text: string) => string, floatBox = false): string[] {
   const summary = hintOf(o)?.summary;
   const summaryLine = summary === undefined ? '' : summaryComment(summary);
   const rule = ruleLine(o);
@@ -689,6 +690,7 @@ function commentLines(o: LayoutObject, wrap: (text: string) => string): string[]
   return [
     wrap(markerLine(o)),
     ...(named === null ? [] : [wrap(named)]),
+    ...lookLines(o, floatBox).map(wrap),
     ...(rule === null ? [] : [wrap(rule)]),
     ...collapsedLines(o).map(wrap),
     ...buttonLines(o).map(wrap),
@@ -903,17 +905,307 @@ const pctSize = (v: number, side: 'width' | 'height'): string => (sane(v, MAX_PC
 const boxWords = (o: LayoutObject): string =>
   `left ${pct2(o.pct.x)}, top ${pct2(o.pct.y)}, ${pctSize(o.pct.w, 'width')}, ${pctSize(o.pct.h, 'height')}`;
 
-function floatStyle(o: LayoutObject): Style {
+/** Largest stored margin, in pixels, that is taken off an absolute box. A larger one is left to the comment. */
+const MAX_INSET_PX = 200;
+
+/** The margin an absolute box is drawn inside, or null when the file stores none that can be used. */
+function insetOf(style: Record<string, string> | null | undefined): { top: number; right: number; bottom: number; left: number } | null {
+  const m = zoneMargins(styleOf(style));
+  const sides = [m.top, m.right, m.bottom, m.left];
+  return sides.some((v) => v > 0) && sides.every((v) => v <= MAX_INSET_PX) ? m : null;
+}
+
+/**
+ * An absolute box in percent of the canvas. A side with no usable number is left out.
+ * With a margin, the box is drawn inside it: Tableau keeps the margin inside the stored box, around the fill,
+ * and a CSS margin would move an absolute box instead of making it smaller.
+ */
+function absBox(pct: { x: number; y: number; w: number; h: number }, inset: { top: number; right: number; bottom: number; left: number } | null = null): Style {
   const s: Style = [['position', 'absolute']];
-  const sides: Array<[string, number]> = [
-    ['left', o.pct.x],
-    ['top', o.pct.y],
-    ['width', o.pct.w],
-    ['height', o.pct.h],
+  const m = inset ?? { top: 0, right: 0, bottom: 0, left: 0 };
+  const sides: Array<[string, number, number]> = [
+    ['left', pct.x, m.left],
+    ['top', pct.y, m.top],
+    ['width', pct.w, -(m.left + m.right)],
+    ['height', pct.h, -(m.top + m.bottom)],
   ];
-  for (const [k, v] of sides) if ((k === 'left' || k === 'top' ? sane(v, MAX_PCT) : size(v, MAX_PCT)) !== null) s.push([k, pct2(v)]);
+  for (const [k, v, px] of sides) {
+    if ((k === 'left' || k === 'top' ? sane(v, MAX_PCT) : size(v, MAX_PCT)) === null) continue;
+    s.push([k, px === 0 ? pct2(v) : `calc(${pct2(v)} ${px > 0 ? '+' : '-'} ${Math.abs(px)}px)`]);
+  }
   return s;
 }
+
+const floatStyle = (o: LayoutObject): Style => absBox(o.pct, insetOf(o.style));
+
+/** What a comment says about the margin of an absolute box: taken off with calc(), or too large to take off. */
+function insetWords(style: Record<string, string> | null | undefined, css: [string, string][]): string | null {
+  const m = zoneMargins(styleOf(style));
+  if (![m.top, m.right, m.bottom, m.left].some((v) => v > 0)) return null;
+  return insetOf(style) !== null
+    ? `The stored margin of ${marginWords(css)} lies inside the stored box, around the fill, so the position and size take it off with calc() and no CSS margin is written.`
+    : `The stored margin of ${marginWords(css)} lies inside the stored box, around the fill. It is too large to take off here, so the box is written at its full stored size.`;
+}
+
+// ── Stored look: fills, borders and spacing ──────────────────────────────────
+
+/** The background color of the render in progress, already checked. Set by renderSkeleton, like the hints. */
+let activeBackground: string | null = null;
+
+/** A zone style that can be read safely whatever the caller built. */
+const styleOf = (s: Record<string, string> | null | undefined): Record<string, string> => (s != null && typeof s === 'object' ? s : {});
+
+const isMarginKey = (k: string): boolean => k === 'margin' || k.startsWith('margin-');
+const isPaddingKey = (k: string): boolean => k === 'padding' || k.startsWith('padding-');
+
+/**
+ * The CSS of an object's stored look. A margin is written only on a tiled object: a grid item that stretches is
+ * inset inside its cell by it, which is what Tableau does. On a floating object a margin would move the box, so it
+ * is left out (the comment says where it lies). box-sizing keeps a border or padding inside the stored size.
+ */
+function lookStyle(o: LayoutObject, tiled: boolean): Style {
+  const s: Style = [];
+  for (const [k, v] of zoneCss(styleOf(o.style))) if (tiled || !isMarginKey(k)) s.push([k, v]);
+  if (s.some(([k]) => k === 'background-color' || k === 'border' || isPaddingKey(k))) s.push(['box-sizing', 'border-box']);
+  return s;
+}
+
+/** True when the stored style draws a border. */
+const hasBorder = (o: LayoutObject): boolean => zoneCss(styleOf(o.style)).some(([k]) => k === 'border');
+
+/** The stored margin as words for a comment: "4px", "4px (top 8px)" or "top 8px, left 2px". */
+function marginWords(css: [string, string][]): string {
+  const all = css.find(([k]) => k === 'margin');
+  const sides = css.filter(([k]) => k.startsWith('margin-')).map(([k, v]) => `${k.slice(7)} ${v}`);
+  if (all) return sides.length > 0 ? `${all[1]} (${sides.join(', ')})` : all[1];
+  return sides.join(', ');
+}
+
+/** Comment lines that say what the file stores about how an object is drawn. Empty when it stores nothing. */
+function lookLines(o: LayoutObject, floatBox: boolean): string[] {
+  const style = styleOf(o.style);
+  const css = zoneCss(style);
+  if (css.length === 0) return [];
+  const lines = [`Stored look: ${zoneLookWords(style)}.`];
+  const inset = floatBox ? insetWords(style, css) : null;
+  if (inset !== null) lines.push(inset);
+  return lines.map(summaryComment);
+}
+
+/** A container that stores a fill or a border and is drawn as a box of its own behind the objects. */
+interface ZoneBox {
+  c: LayoutContainer;
+  /** Id of the element. Never equal to any other id the starter writes. */
+  id: string;
+}
+
+/** A container that stores a fill or a border and is not drawn, with the reason in words. */
+interface UndrawnZone {
+  c: LayoutContainer;
+  why: string;
+}
+
+/** What one render knows about stored looks. */
+interface LookReport {
+  boxes: ZoneBox[];
+  undrawn: UndrawnZone[];
+  /** Objects and containers that store a fill or a border. */
+  objects: number;
+  containers: number;
+  /** Containers that store a margin or padding and no fill or border. They are not elements here, so nothing is written for them. */
+  spacingOnly: number;
+  /** The dashboard background, or null. */
+  background: string | null;
+}
+
+const MAX_ZONE_NAMES = 20;
+const MAX_ZONE_CHAIN = 64;
+const MAX_ZONE_BUTTONS = 5;
+const MAX_ZONE_ID = 40;
+const ID_SUFFIXES = ['', '-graph', '-input', '-input-min', '-input-max'];
+
+/** Why a container with a stored look is not drawn, or null when it is drawn. */
+function zoneVerdict(
+  c: LayoutContainer,
+  byId: ReadonlyMap<string, LayoutContainer>,
+  buttonsOf: ReadonlyMap<string, string[]>,
+): string | null {
+  let hiddenAbove = false;
+  let rule = c.shownWhile ?? null;
+  const buttons: string[] = [];
+  const seen = new Set<string>();
+  let cur: LayoutContainer | undefined = c;
+  for (let step = 0; cur !== undefined && step < MAX_ZONE_CHAIN && !seen.has(cur.id); step++) {
+    seen.add(cur.id);
+    if (cur !== c && cur.hidden) hiddenAbove = true;
+    if (rule === null && cur.shownWhile != null) rule = cur.shownWhile;
+    for (const b of buttonsOf.get(cur.id) ?? []) if (!buttons.includes(b) && buttons.length < MAX_ZONE_BUTTONS) buttons.push(b);
+    cur = cur.parentId == null ? undefined : byId.get(cur.parentId);
+  }
+  if (rule !== null) return `shown only while "${safeComment(String(rule.field)) || 'unnamed field'}" is true`;
+  if (buttons.length > 0) return `shown and hidden by ${buttonNames(buttons)}`;
+  if (c.hidden) return 'stored as hidden';
+  if (hiddenAbove) return 'inside a container stored as hidden';
+  const pct = toPctRect(c.rect);
+  const noWidth = size(pct.w, MAX_PCT) === null;
+  const noHeight = size(pct.h, MAX_PCT) === null;
+  if (noWidth && noHeight) return 'stored with no height and no width';
+  if (noHeight) return 'stored with no height';
+  if (noWidth) return 'stored with no width';
+  return null;
+}
+
+/** Which containers are drawn as boxes, which are not and why, and how many objects and containers store a look. */
+function lookReport(variant: LayoutVariant): LookReport {
+  const stored = variant.containers.filter((c) => zoneIsDrawn(styleOf(c.style)));
+  const report: LookReport = {
+    boxes: [],
+    undrawn: [],
+    objects: variant.objects.filter((o) => zoneIsDrawn(styleOf(o.style))).length,
+    containers: stored.length,
+    spacingOnly: variant.containers.filter((c) => !zoneIsDrawn(styleOf(c.style)) && zoneCss(styleOf(c.style)).length > 0).length,
+    background: activeBackground,
+  };
+  if (stored.length === 0) return report;
+  const byId = new Map(variant.containers.map((c) => [c.id, c]));
+  const buttonsOf = new Map<string, string[]>();
+  for (const o of variant.objects) {
+    for (const zone of o.button?.toggles ?? []) {
+      const list = buttonsOf.get(zone) ?? [];
+      if (list.length < MAX_ZONE_BUTTONS) list.push(o.slot);
+      buttonsOf.set(zone, list);
+    }
+  }
+  // Every id the starter writes for an object or a section, so a box never takes one of them.
+  const used = new Set<string>(['tl-canvas', 'tl-collapsed', 'tl-hidden', 'tl-no-size']);
+  for (const o of variant.objects) for (const suffix of ID_SUFFIXES) used.add(safeSlot(o.slot) + suffix);
+  const panelCount = panelsOf(variant.objects, variant.containers).length;
+  for (let i = 1; i <= panelCount; i++) used.add(`tl-panel-${i}`);
+  // Outermost container first, so an inner box paints over the box around it.
+  const order = stored.map((c, i) => ({ c, i })).sort((a, b) => a.c.depth - b.c.depth || a.i - b.i);
+  for (const { c } of order) {
+    const why = zoneVerdict(c, byId, buttonsOf);
+    if (why !== null) {
+      report.undrawn.push({ c, why });
+      continue;
+    }
+    const base = 'zone-fill-' + safeSlot(c.id).slice(0, MAX_ZONE_ID);
+    let id = base;
+    for (let n = 2; used.has(id); n++) id = `${base}-${n}`;
+    used.add(id);
+    report.boxes.push({ c, id });
+  }
+  return report;
+}
+
+/** The container in words for a comment: its zone id, and the name the author gave it. */
+function zoneName(c: LayoutContainer): string {
+  const name = c.name == null ? '' : clipWithMark(safeComment(c.name), 40);
+  return `zone ${safeComment(c.id)}${name === '' ? '' : ` "${name}"`}`;
+}
+
+/** A short list of containers, at most 20, then "and N more". */
+function zoneList(zones: ReadonlyArray<{ c: LayoutContainer }>): string {
+  const shown = zones.slice(0, MAX_ZONE_NAMES).map((z) => zoneName(z.c)).join(', ');
+  return zones.length > MAX_ZONE_NAMES ? `${shown} and ${zones.length - MAX_ZONE_NAMES} more` : shown;
+}
+
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/** Objects that Streamlit writes as an st.container, which is where border=True can go. */
+const hasStContainer = (o: LayoutObject): boolean => o.kind !== 'filter' && o.kind !== 'parameter' && o.kind !== 'button';
+
+/** Lines for the top of a starter: the background, and which containers were drawn and which were not. */
+function lookHeader(look: LookReport, streamlit: boolean): string[] {
+  const out: string[] = [];
+  if (streamlit) {
+    if (look.objects + look.containers > 0) {
+      out.push(
+        `${plural(look.objects, 'object', 'objects')} and ${plural(look.containers, 'container', 'containers')} store a fill or a border. ` +
+          (look.background !== null ? `The dashboard background is ${look.background}. ` : '') +
+          'Streamlit needs custom CSS (st.markdown with a style block, or a theme) to draw them. Each object has a "Stored look" comment.',
+      );
+    } else if (look.background !== null) {
+      out.push(`The dashboard background is ${look.background}. Streamlit needs custom CSS (st.markdown with a style block, or a theme) to draw it.`);
+    }
+    return out;
+  }
+  if (look.background !== null) out.push(`Dashboard background: ${look.background}, written on the canvas.`);
+  if (look.boxes.length > 0) out.push(`Containers drawn as a box behind the objects: ${zoneList(look.boxes)}.`);
+  if (look.undrawn.length > 0) out.push(`Containers with a stored fill or border that are not drawn: ${zoneList(look.undrawn)}. The notes say why.`);
+  return out;
+}
+
+/** A container with only a margin or padding has no box here, so its spacing is said to be unwritten. */
+const spacingNote = (look: LookReport): string[] =>
+  look.spacingOnly > 0
+    ? [`${plural(look.spacingOnly, 'container stores', 'containers store')} a margin or padding and no fill or border. A container is not an element in this starter, so that spacing is not written.`]
+    : [];
+
+const NOTE_MAX = 2000;
+
+/** A note may be a few sentences, so it is cleaned like a comment but clipped later than one. */
+function safeNote(text: string): string {
+  const c = cleanComment(text, NOTE_MAX);
+  return clipWithMark(c.text, NOTE_MAX, c.cut);
+}
+
+/** Notes for the result of a starter about stored looks. Empty when the file stores none. */
+function lookNotes(look: LookReport, streamlit: boolean, variant: LayoutVariant): string[] {
+  if (streamlit) {
+    const out = lookHeader(look, true).map(safeNote);
+    const bordered = variant.objects.filter((o) => hasBorder(o) && hasStContainer(o)).length;
+    if (bordered > 0) {
+      out.push(
+        `${plural(bordered, 'object with a stored border is', 'objects with a stored border are')} written with border=True on its st.container. That draws Streamlit's own border, not the stored color or width.`,
+      );
+    }
+    out.push(...spacingNote(look));
+    return out;
+  }
+  const out: string[] = [];
+  if (look.background !== null) out.push(`The dashboard background ${look.background} is the background-color of the canvas.`);
+  if (look.objects > 0) {
+    out.push(
+      `${plural(look.objects, 'object stores', 'objects store')} a fill or a border. Each object's stored fill, border and spacing are written as CSS on its element. A margin is written only on a tiled object; on a floating object it lies inside the box, around the fill.`,
+    );
+  }
+  if (look.boxes.length > 0) {
+    out.push(
+      `${plural(look.boxes.length, 'container stores', 'containers store')} a fill or a border and ${look.boxes.length === 1 ? 'is' : 'are'} drawn as a box behind the objects (position absolute at the stored box, z-index -1, pointer-events none; the canvas has isolation isolate): ${zoneList(look.boxes)}.`,
+    );
+  }
+  for (const z of look.undrawn.slice(0, MAX_ZONE_NAMES)) {
+    out.push(`Container ${zoneName(z.c)} is not drawn: ${z.why}. Stored look: ${zoneLookWords(styleOf(z.c.style))}.`);
+  }
+  if (look.undrawn.length > MAX_ZONE_NAMES) {
+    out.push(`and ${look.undrawn.length - MAX_ZONE_NAMES} more containers store a look and are not drawn.`);
+  }
+  out.push(...spacingNote(look));
+  return out.map(safeNote);
+}
+
+/** The elements of the drawn containers, outermost first, each after its comment lines. */
+function zoneBoxLines(look: LookReport, wrap: (text: string) => string, write: (id: string, style: Style) => string): string[] {
+  const out: string[] = [];
+  for (const z of look.boxes) {
+    const css = zoneCss(styleOf(z.c.style));
+    const style = absBox(toPctRect(z.c.rect), insetOf(z.c.style));
+    for (const [k, v] of css) if (k === 'background-color' || k === 'border') style.push([k, v]);
+    style.push(['box-sizing', 'border-box'], ['z-index', -1], ['pointer-events', 'none']);
+    out.push(
+      wrap(summaryComment(`Box for the container ${zoneName(z.c)}: its stored fill and border, drawn behind the objects. It is not an object of the dashboard, so it has no marker.`)),
+      wrap(summaryComment(`Stored look: ${zoneLookWords(styleOf(z.c.style))}.`)),
+    );
+    const inset = insetWords(z.c.style, css);
+    if (inset !== null) out.push(wrap(summaryComment(inset)));
+    out.push(write(z.id, style));
+  }
+  return out;
+}
+
+/** True for the style of a floating (absolutely positioned) object. */
+const isFloatStyle = (s: Style | null): boolean => s !== null && s.length > 0 && s[0][0] === 'position';
 
 interface PlacedObject {
   o: LayoutObject;
@@ -932,6 +1224,7 @@ interface Plan {
   noSize: LayoutObject[];
   floatCount: number;
   notes: string[];
+  look: LookReport;
 }
 
 const isDrawn = (o: LayoutObject): boolean => !o.hidden && o.rect.w > 0 && o.rect.h > 0;
@@ -954,6 +1247,7 @@ function planGrid(variant: LayoutVariant): Plan {
   const cell = new Map(grid.placements.map((p) => [p.slot, p]));
   const { panels, unshown, closed, noSize } = splitHidden(variant);
 
+  const look = lookReport(variant);
   const all: PlacedObject[] = [];
   let floatCount = 0;
   for (const o of variant.objects) {
@@ -965,11 +1259,12 @@ function planGrid(variant: LayoutVariant): Plan {
         style: [
           ['grid-column', `${p.colStart} / ${p.colEnd}`],
           ['grid-row', `${p.rowStart} / ${p.rowEnd}`],
+          ...lookStyle(o, true),
         ],
       });
     } else {
       if (o.floating) floatCount++;
-      all.push({ o, style: floatStyle(o) });
+      all.push({ o, style: [...floatStyle(o), ...lookStyle(o, false)] });
     }
   }
   // Backdrops first so they sit underneath; tiled ones next, floats last, each group in document order.
@@ -1007,15 +1302,19 @@ function planGrid(variant: LayoutVariant): Plan {
   if (variant.canvas.sizing === 'range' && variant.canvas.height != null) {
     notes.push('The canvas is a range size in the file. Its height is set to the largest declared height, so the grid rows have something to share out.');
   }
-  notes.push(...ruleNotes(variant, grid.overlapping), ...hiddenNotes(variant));
-  return { grid, canvas: canvasStyle(variant.canvas, grid), placed, panels, unshown, closed, noSize, floatCount, notes };
+  notes.push(...ruleNotes(variant, grid.overlapping), ...hiddenNotes(variant), ...lookNotes(look, false, variant));
+  const canvas = canvasStyle(variant.canvas, grid);
+  if (look.background !== null) canvas.push(['background-color', look.background]);
+  // The boxes of containers sit at z-index -1; isolation keeps them above the canvas background and below every object.
+  if (look.boxes.length > 0) canvas.push(['isolation', 'isolate']);
+  return { grid, canvas, placed, panels, unshown, closed, noSize, floatCount, notes, look };
 }
 
 // ── Shared pieces ────────────────────────────────────────────────────────────
 
 const ind = (lines: string[], n: number): string[] => lines.map((l) => (l === '' ? l : ' '.repeat(n) + l));
 
-function headerLines(name: string, variant: LayoutVariant): string[] {
+function headerLines(name: string, variant: LayoutVariant, look: LookReport, streamlit: boolean): string[] {
   const rules = ruleCount(variant);
   const behind = variant.objects.filter(isPanelObject).length;
   const unshown = variant.objects.filter(isUnshown).length;
@@ -1036,6 +1335,7 @@ function headerLines(name: string, variant: LayoutVariant): string[] {
       ? [`${unshown === 1 ? '1 object is' : `${unshown} objects are`} stored as hidden and nothing in the file shows ${unshown === 1 ? 'it' : 'them'}. ${unshown === 1 ? 'It' : 'They'} can be left out.`]
       : []),
     ...(collapsed > 0 ? [collapsedSentence(collapsed)] : []),
+    ...lookHeader(look, streamlit),
   ];
 }
 
@@ -1203,8 +1503,10 @@ function stElement(o: LayoutObject, placed: Set<string>): string[] {
   const key = quoted(o.slot);
   const comments = commentLines(o, pyComment);
   // border=False: a container with a fixed height draws a border and scrolls unless told not to.
+  // A stored border is written as border=True, which is Streamlit's own border.
+  const border = hasBorder(o) ? 'True' : 'False';
   const withContainer = (body: string[], height?: number | null): string[] => [
-    `with st.container(key=${key}${height != null ? `, height=${height}` : ''}, border=False):`,
+    `with st.container(key=${key}${height != null ? `, height=${height}` : ''}, border=${border}):`,
     ...ind([...comments, ...body], 4),
   ];
   switch (o.kind) {
@@ -1221,7 +1523,7 @@ function stElement(o: LayoutObject, placed: Set<string>): string[] {
     case 'button':
       return [...comments, `st.button(${pyString(o.label)}, key=${key})`];
     case 'blank':
-      return [...comments, `st.container(key=${key}, border=False)`];
+      return [...comments, `st.container(key=${key}, border=${border})`];
     default:
       return withContainer(['st.empty()']);
   }
@@ -1308,7 +1610,8 @@ function renderStreamlit(name: string, variant: LayoutVariant, platform: BriefPl
     flattened: false,
   };
 
-  const out: string[] = [...headerLines(name, variant).map(pyComment), ''];
+  const look = lookReport(variant);
+  const out: string[] = [...headerLines(name, variant, look, true).map(pyComment), ''];
   if (databricks) out.push('import os');
   out.push('import streamlit as st');
   if (databricks) out.push('', ...DATABRICKS_HELPER, '', '');
@@ -1371,7 +1674,7 @@ function renderStreamlit(name: string, variant: LayoutVariant, platform: BriefPl
   }
 
   const notes = [...flow.notes];
-  notes.push(...ruleNotes(variant, buildGrid(variant).overlapping), ...hiddenNotes(variant));
+  notes.push(...ruleNotes(variant, buildGrid(variant).overlapping), ...hiddenNotes(variant), ...lookNotes(look, true, variant));
   notes.push(
     'Streamlit keeps the order, the proportions and the sheet heights of this layout, but not pixel positions. Row heights, gaps and widths can differ from the Tableau dashboard.',
   );
@@ -1454,7 +1757,7 @@ function dashControl(o: LayoutObject, slot: string): string[] {
 function dashElement(o: LayoutObject, style: Style | null): string[] {
   const id = quoted(o.slot);
   const styleArg = style ? `, style=${pyStyle(style)}` : '';
-  const comments = commentLines(o, pyComment);
+  const comments = commentLines(o, pyComment, isFloatStyle(style));
   const div = (children: string[]): string[] =>
     children.length === 0
       ? [`html.Div(id=${id}${styleArg}, children=[]),`]
@@ -1481,12 +1784,13 @@ function dashElement(o: LayoutObject, style: Style | null): string[] {
 function renderDash(name: string, variant: LayoutVariant, platform: BriefPlatform): SkeletonResult {
   const plan = planGrid(variant);
   const databricks = platform === 'databricks-apps';
-  const out: string[] = [...headerLines(name, variant).map(pyComment), '', 'import os', '', 'from dash import Dash, dcc, html'];
+  const out: string[] = [...headerLines(name, variant, plan.look, false).map(pyComment), '', 'import os', '', 'from dash import Dash, dcc, html'];
   if (databricks) out.push(...DATABRICKS_HELPER, '', '');
   else out.push('', '');
   out.push('app = Dash(__name__)', '', 'app.layout = html.Div(', '    id="tl-canvas",', `    style=${pyStyle(plan.canvas)},`, '    children=[');
 
   const kids: string[] = [];
+  kids.push(...zoneBoxLines(plan.look, pyComment, (id, style) => `html.Div(id=${quoted(id)}, style=${pyStyle(style)}),`));
   for (const p of plan.placed) kids.push(...dashElement(p.o, p.style));
   const extraSection = (label: string, id: string, objects: LayoutObject[]): void => {
     if (objects.length === 0) return;
@@ -1594,7 +1898,7 @@ function htmlElement(o: LayoutObject, style: Style | null, tile: boolean): strin
   const cls = tile ? ' class="tile"' : '';
   const styleAttr = style ? ` style="${cssStyle(style)}"` : '';
   const open = `<div id=${id}${cls}${styleAttr}`;
-  const comments = commentLines(o, htmlComment);
+  const comments = commentLines(o, htmlComment, isFloatStyle(style));
   switch (o.kind) {
     case 'filter':
     case 'parameter':
@@ -1612,6 +1916,7 @@ function htmlElement(o: LayoutObject, style: Style | null, tile: boolean): strin
 function renderHtml(name: string, variant: LayoutVariant): SkeletonResult {
   const plan = planGrid(variant);
   const body: string[] = [];
+  body.push(...zoneBoxLines(plan.look, htmlComment, (id, style) => `<div id=${quoted(id)} style="${cssStyle(style)}"></div>`));
   for (const p of plan.placed) body.push(...htmlElement(p.o, p.style, p.style[0][0] !== 'position'));
   const extraSection = (label: string, id: string, objects: LayoutObject[]): void => {
     if (objects.length === 0) return;
@@ -1628,7 +1933,7 @@ function renderHtml(name: string, variant: LayoutVariant): SkeletonResult {
   const out = [
     '<!DOCTYPE html>',
     '<!--',
-    ...headerLines(name, variant).map((l) => '  ' + l),
+    ...headerLines(name, variant, plan.look, false).map((l) => '  ' + l),
     '-->',
     '<html lang="en">',
     '<head>',
@@ -1734,7 +2039,7 @@ function reactElement(o: LayoutObject, style: Style | null): string[] {
   const id = quoted(o.slot);
   const styleAttr = style ? ` style=${jsStyle(style)}` : '';
   const open = `<div id=${id} data-slot=${id}${styleAttr}`;
-  const comments = commentLines(o, jsxComment);
+  const comments = commentLines(o, jsxComment, isFloatStyle(style));
   switch (o.kind) {
     case 'filter':
     case 'parameter':
@@ -1752,6 +2057,7 @@ function reactElement(o: LayoutObject, style: Style | null): string[] {
 function renderReact(name: string, variant: LayoutVariant, platform: BriefPlatform): SkeletonResult {
   const plan = planGrid(variant);
   const body: string[] = [];
+  body.push(...zoneBoxLines(plan.look, jsxComment, (id, style) => `<div id=${quoted(id)} style=${jsStyle(style)} />`));
   for (const p of plan.placed) body.push(...reactElement(p.o, p.style));
   const extraSection = (label: string, id: string, objects: LayoutObject[]): void => {
     if (objects.length === 0) return;
@@ -1766,7 +2072,7 @@ function renderReact(name: string, variant: LayoutVariant, platform: BriefPlatfo
   extraSection(NO_SIZE_LABEL, 'tl-no-size', plan.noSize);
 
   const out = [
-    ...headerLines(name, variant).map(jsComment),
+    ...headerLines(name, variant, plan.look, false).map(jsComment),
     '',
     'export default function Dashboard() {',
     '  return (',
@@ -1791,12 +2097,22 @@ export function renderSkeleton(
   dashboardName: string,
   variant: LayoutVariant,
   framework: SkeletonFramework,
-  opts?: { platform?: BriefPlatform; hints?: ReadonlyMap<string, SlotHint> },
+  opts?: {
+    platform?: BriefPlatform;
+    hints?: ReadonlyMap<string, SlotHint>;
+    /**
+     * The dashboard background color. A DashboardLayout carries its own and needs nothing here. A device layout has
+     * none of its own: pass the dashboard's `background` to give it the dashboard's.
+     */
+    background?: { color: string };
+  },
 ): SkeletonResult {
   const platform: BriefPlatform = opts?.platform ?? 'none';
   activeHints = opts?.hints ?? null;
-  const shown = prepareVariant(variant, framework);
+  // Checked again here: only #rrggbb or #rrggbbaa reaches generated code, whoever built the layout.
+  activeBackground = storedColor(opts?.background?.color ?? (variant as Partial<DashboardLayout>).background?.color);
   try {
+    const shown = prepareVariant(variant, framework);
     switch (framework) {
       case 'streamlit':
         return renderStreamlit(dashboardName, shown, platform);
@@ -1809,5 +2125,6 @@ export function renderSkeleton(
     }
   } finally {
     activeHints = null;
+    activeBackground = null;
   }
 }
