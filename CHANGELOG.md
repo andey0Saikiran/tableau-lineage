@@ -45,10 +45,10 @@ Changed and fixed in the tools that already existed:
 - The audit no longer lists what Tableau generates itself as an unused column. Neither of the two
   below is a column of the data, and both are left out of the list and out of the count the unused
   share is taken from.
-  - The row count of a table. Tableau generates one for every table of a data source with
-    relationships ("Orders (Count)") and stores it as a column named by the table's id, with the
-    table's name as its caption. The audit listed it under the table's name, for example
-    `netflix-titles.csv`: 123 entries in 66 workbooks.
+  - The row count of a table. A data source with relationships stores one for every table, as a
+    column of the data type `table` that is named by the table's id and has the table's name as
+    its caption. Tableau's help calls this field `TableName(Count)`. The audit listed it under
+    the table's name, for example `netflix-titles.csv`: 123 entries in 66 workbooks.
   - Measure Names, which the file stores as a column once it carries aliases: 4 entries in 4
     workbooks.
 - An unused parameter is listed once. A data source can hold a copy of a parameter, and the audit
@@ -62,18 +62,18 @@ Changed and fixed in the tools that already existed:
 - Known limit of the audit: it decides by the name Tableau shows. Two columns shown under the same
   name are judged together, so when one of them is in use the other is not listed. 2 unused
   columns in 1 of the test workbooks are not listed for this reason, and 1.0.1 listed them.
-- A formula that counts the rows of a table, which Tableau shows as `COUNT([Orders])`, names the
-  table apart from the fields it depends on. The file writes the reference with an internal marker
-  and the table's id, and the tools returned those as two dependencies that are not fields. The
-  table is now in `depends_on_table_row_counts` (`list_calculated_fields`) and in
-  `table_row_counts` (`get_field`, and on the nodes of `trace_dependencies` and
-  `get_lineage_graph`). It is not in `depends_on_fields`, it is not a node of the graph and it is
-  not counted in `raw_fields`. The formula is printed as Tableau shows it.
+- A formula that counts the rows of a table names the table apart from the fields it depends on.
+  The file writes the reference with an internal marker and the table's id,
+  `COUNT([__tableau_internal_object_id__].[Orders_1A2B...])`, and the tools returned those as two
+  dependencies that are not fields. The table is now in `depends_on_table_row_counts`
+  (`list_calculated_fields`) and in `table_row_counts` (`get_field`, and on the nodes of
+  `trace_dependencies` and `get_lineage_graph`). It is not in `depends_on_fields`, it is not a
+  node of the graph and it is not counted in `raw_fields`. The formula is printed with the table's
+  name, `COUNT([Orders])`.
 - A field of another data source in a formula (a blend) is one dependency. The file writes it as
   `[federated.0abc].[Sales]`, with the internal name of the other data source in front, and the
-  tools returned that name as a field. The formula now shows the data source by its caption, as
-  Tableau does, and the field by its name in that data source (8 references in 1 of the 283 test
-  workbooks).
+  tools returned that name as a field. The formula now shows the data source by its caption and
+  the field by its name in that data source (8 references in 1 of the 283 test workbooks).
 - Names in the older tools, compared with 1.0.1 on the same 280 workbooks:
   - A calculated field without a caption is named without the brackets of its stored name,
     `Number of Records` and not `[Number of Records]`: 195 fields in 110 workbooks.
@@ -83,15 +83,23 @@ Changed and fixed in the tools that already existed:
     calculation carrying the column's old name.
   - The row count of a table on a shelf is named by the table. 1.0.1 printed the internal marker
     and the table's id (35 sheets in 14 workbooks).
+  - A set or a group on a shelf is named by its caption. 1.0.1 printed its stored name, such as
+    `Set 1` (7 sheets in 2 workbooks).
   - A parameter that has the same name as a field keeps its prefix in a formula,
     `[Parameters].[State]`, so the two can be told apart.
 - Known limit of `get_lineage_graph` and `trace_dependencies`: fields are matched by name, without
   regard to capital letters and outer spaces. When a column or a parameter has the same name as a
   calculation that uses it, the graph draws the calculation as depending on itself: 22 edges in 20
-  of the 283 test workbooks, and 19 with 1.0.1. `trace_dependencies` does the same for a column.
+  of the 283 test workbooks, as many as with 1.0.1. `trace_dependencies` does the same for a column.
   Two calculations of the same name in different data sources are one node of the graph.
 - A workbook that starts with a byte-order mark, blank lines or a pasted note before the XML
   declaration now parses. `.twb` files with a byte-order mark failed in the MCP server before.
+- A file that holds one of the control characters U+0001, U+0002 or U+0003 is refused with a
+  message, whether it is written as a character or as a character reference such as `&#2;`. XML
+  allows none of them. The parser the MCP server uses read such a file, and the reader uses these
+  three characters itself to mark what a reference names while it rewrites a formula, so a field
+  whose stored name began with one was reported as a parameter or a counted table, or left out.
+  None of the 283 test workbooks holds one.
 - `list_parameters` returns the bounds and step of a range parameter.
 - The dashboard reader finds phone and tablet layouts. It looked for the wrong tag name.
 - The audit panel and the landing page say only what the audit established ("likely unused"
@@ -257,7 +265,9 @@ Fixed before release (found by testing the five new tools on 283 public workbook
   and the brief says which of the two names the relationships and the column list use.
 - The brief no longer lists the row count Tableau generates for a table as a column of the data,
   with an internal id as its name (10 test dashboards). A calculation that uses such a row count
-  says that the name in its formula is a table, not a field. A column whose table an extract
+  says that the name in its formula is a table, not a field. A formula the brief has only as the
+  file stores it (a calculation behind a filter that is not in the workbook's list of
+  calculations) prints the row count with the table's name, not with the marker and the id. A column whose table an extract
   stores as an internal id is listed with the table's name (2 test dashboards).
 - The MCP Registry description is within the registry's 100 character limit, with a test for it.
   The test runner is vitest 4.1.12, which clears its advisory.

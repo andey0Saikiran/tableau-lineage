@@ -58,12 +58,17 @@ const TABLE_CALC_RE = new RegExp(
 // LOD expression: a curly brace immediately followed by FIXED/INCLUDE/EXCLUDE.
 const LOD_RE = /\{\s*(FIXED|INCLUDE|EXCLUDE)\b/i;
 
-// Invisible marker stamped onto resolved PARAMETER references (e.g. from
-// `[Parameters].[X]`) so they stay distinguishable from a same-named field
-// reference. Stripped from the stored formula before output.
-const PARAM_TAG = String.fromCharCode(1); // U+0001, cannot appear in a real caption
+// Invisible markers stamped onto a resolved reference while a formula is
+// rewritten, so a parameter, a counted table and a data source stay apart from
+// a field of the same name. They are stripped from the formula before output.
+// A workbook cannot bring one in: parseXmlDocument refuses a document that
+// holds any of the three, whether as a character or as a character reference.
+const PARAM_TAG = String.fromCharCode(1); // U+0001, marks a parameter
 const TABLE_TAG = String.fromCharCode(2); // U+0002, marks a table whose generated row count a formula uses
 const DS_TAG = String.fromCharCode(3); // U+0003, marks the data source written in front of another data source's field
+const MARKER_CHARS = /[\u0001-\u0003]/;
+const MARKER_CHARACTER_MESSAGE =
+  'This file is not valid XML: it holds a control character (U+0001, U+0002 or U+0003) that XML does not allow.';
 /** Tableau writes this in front of a table's id where a formula or a column means the table's row count. */
 const TABLE_ROW_COUNT_PREFIX = '[__tableau_internal_object_id__].';
 /** The stored name of Measure Names, the field Tableau generates to hold the names of the measures. */
@@ -193,7 +198,7 @@ function extractParameters(root: Element, s: ExtractState): void {
       const internalName = col.getAttribute('name') || ''; // e.g. [Parameter 1]
       if (!internalName) continue;
       const caption = col.getAttribute('caption') || '';
-      // A string value is stored with quotes around it and its own escapes inside; Tableau shows the plain text.
+      // A string value is stored with quotes around it and its own escapes inside; the value is the plain text.
       const value = unquoteStored(col.getAttribute('value') || '');
       const datatype = col.getAttribute('datatype') || 'string';
 
@@ -307,9 +312,9 @@ function collectFieldNames(root: Element, s: ExtractState): void {
 
 /**
  * The tables of the newer data model, by the id the file uses for them. Tableau
- * generates a row count per table ("Orders (Count)") and a formula names it by
+ * generates a row count per table (its help calls the field TableName(Count)) and a formula names it by
  * that id, which ends in a 32-character code: COUNT([__tableau_internal_object_id__].[Orders_1A2B...]).
- * Tableau itself shows COUNT([Orders]).
+ * The readers print it with the table's name, COUNT([Orders]).
  */
 function collectTableCaptions(root: Element, s: ExtractState): void {
   const objects = root.getElementsByTagName('object');
@@ -436,7 +441,7 @@ function extractCalculatedFields(root: Element, s: ExtractState): void {
  * The formula as a person reads it: parameter, table and data source markers
  * removed. A parameter whose caption is also a field's caption keeps its
  * [Parameters]. qualifier, otherwise the two cannot be told apart. A table's
- * row count reads [Orders], as Tableau shows it. Every other reference is unchanged.
+ * row count reads [Orders], the table's name. Every other reference is unchanged.
  */
 function untagReferences(tagged: string, s: ExtractState): string {
   if (tagged.indexOf(PARAM_TAG) < 0 && tagged.indexOf(TABLE_TAG) < 0 && tagged.indexOf(DS_TAG) < 0) return tagged;
@@ -476,8 +481,8 @@ function replaceFieldNames(formula: string, s: ExtractState, scoped?: DsCaptions
   //
   // A field of another data source (a blend) is also written with two groups,
   // [federated.0abc...].[Sales]. The first group names the data source: it is
-  // not a dependency, it is shown by the data source's caption as Tableau shows
-  // it, and the field after it is resolved with that data source's own captions.
+  // not a dependency, it is shown by the data source's caption, and the field
+  // after it is resolved with that data source's own captions.
   let other: DsCaptions | null = null; // set by a data source in front of a dot, used by the next reference
   return formula.replace(/\[__tableau_internal_object_id__\]\s*\.\s*\[([^\]]+)\]|\[([^\]]+)\]/g, (whole, tableId: string | undefined, inner: string, offset: number) => {
     if (tableId !== undefined) {
@@ -637,7 +642,7 @@ function collectAllColumns(root: Element): WorkbookColumn[] {
     for (const col of ownColumns(ds)) {
       const internalName = col.getAttribute('name') || '';
       if (!internalName) continue;
-      // The row count Tableau generates for each table of the data model ("Orders (Count)") is
+      // The row count Tableau generates for each table of the data model (TableName(Count) in its help) is
       // stored as a column named by the table's id. It is not a column of the data, and its
       // caption is the table's name, so listing it would call a table an unused column.
       if (internalName.startsWith(TABLE_ROW_COUNT_PREFIX)) continue;
@@ -853,6 +858,61 @@ function shortLabel(text: string): string {
   return clean.length > 40 ? clean.slice(0, 40) + '...' : clean;
 }
 
+/**
+ * Whether the digits at `at` read as 1, 2 or 3: leading zeros, one of the
+ * three digits, and no further digit. What follows the number is not looked
+ * at, so a reference a lenient parser would still decode (`&#2abc;`) counts.
+ */
+function readsAsMarker(xml: string, at: number, hex: boolean): boolean {
+  let i = at;
+  while (xml.charCodeAt(i) === 48) i++; // leading zeros
+  const c = xml.charCodeAt(i);
+  if (!(c >= 49 && c <= 51)) return false; // not 1, 2 or 3 (also at the end of the text)
+  const next = xml.charCodeAt(i + 1);
+  const moreDigits = (next >= 48 && next <= 57) || (hex && ((next >= 65 && next <= 70) || (next >= 97 && next <= 102)));
+  return !moreDigits; // a longer number is another character
+}
+
+/**
+ * Whether `xml` holds text that could be a character reference to one of the
+ * marker characters: `&#2;`, `&#02;`, `&#x2;`, and the forms only a lenient
+ * parser decodes (`&#X2;`, `&#0x2;`, a missing semicolon). One linear scan. It
+ * may say yes for text that is no reference (inside a comment or CDATA), never
+ * no for one that is.
+ */
+export function mayReferenceMarker(xml: string): boolean {
+  for (let i = xml.indexOf('&#'); i >= 0; i = xml.indexOf('&#', i + 2)) {
+    const c = xml.charCodeAt(i + 2);
+    if (c === 120 || c === 88) {
+      if (readsAsMarker(xml, i + 3, true)) return true; // &#x2;
+    } else {
+      if (readsAsMarker(xml, i + 2, false)) return true; // &#2;
+      const d = xml.charCodeAt(i + 3);
+      if (c === 48 && (d === 120 || d === 88) && readsAsMarker(xml, i + 4, true)) return true; // &#0x2;
+    }
+  }
+  return false;
+}
+
+/** Whether any attribute value or text of the parsed document holds a marker character. */
+function documentHoldsMarker(doc: Document): boolean {
+  const all = doc.getElementsByTagName('*');
+  for (let i = 0; i < all.length; i++) {
+    const el = all.item(i);
+    if (!el) continue;
+    const attrs = el.attributes;
+    for (let a = 0; a < attrs.length; a++) {
+      const attr = attrs.item(a);
+      if (attr && MARKER_CHARS.test(attr.value)) return true;
+    }
+    for (let n = el.firstChild; n; n = n.nextSibling) {
+      // Text (3) and CDATA (4).
+      if ((n.nodeType === 3 || n.nodeType === 4) && MARKER_CHARS.test(n.nodeValue || '')) return true;
+    }
+  }
+  return false;
+}
+
 // Every reader of one workbook parses the same text; the last parse is kept so
 // they share it. No reader changes the tree it is given. Dropping it after each
 // request was tried and measured worse: the next tool call parses again, and
@@ -869,6 +929,11 @@ let lastParsed: { xml: string; doc: Document } | null = null;
 export function parseXmlDocument(xml: string): Document {
   if (lastParsed && lastParsed.xml === xml) return lastParsed.doc;
   const text = cleanXmlText(xml);
+  // XML allows none of the three marker characters anywhere, and a browser
+  // refuses a file that holds one. The parser used in Node reads it.
+  if (text.indexOf(PARAM_TAG) >= 0 || text.indexOf(TABLE_TAG) >= 0 || text.indexOf(DS_TAG) >= 0) {
+    throw new TableauExtractionError(MARKER_CHARACTER_MESSAGE);
+  }
   const count = countXmlElements(text);
   if (count > MAX_XML_ELEMENTS) {
     throw new TableauExtractionError(
@@ -889,6 +954,13 @@ export function parseXmlDocument(xml: string): Document {
         `This file is not a Tableau workbook. Its root element is <${shortLabel(root.nodeName)}>, not <workbook>.`,
       );
     }
+  }
+  // A character reference such as &#2; gives the same character after parsing.
+  // The text is searched first, so the tree is only walked for a file that
+  // could hold one; the walk decides, because the same text inside a comment
+  // or a CDATA section is not a reference.
+  if (mayReferenceMarker(text) && documentHoldsMarker(doc)) {
+    throw new TableauExtractionError(MARKER_CHARACTER_MESSAGE);
   }
   lastParsed = { xml, doc };
   return doc;

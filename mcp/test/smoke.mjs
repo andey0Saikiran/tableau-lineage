@@ -1015,6 +1015,40 @@ try {
 
   const badPath = await rpc('tools/call', { name: 'analyze_workbook', arguments: { path: '/nonexistent/nope.twbx' } });
   check('missing file returns a clean error', badPath.isError === true);
+
+  // The reader marks references with U+0001 to U+0003 while it rewrites a formula. XML allows none
+  // of them, so a file that holds one, as a character or as a reference, is refused. Hand-written.
+  const ctrlDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-smoke-ctrl-'));
+  try {
+    const ctrlWorkbook = (name) => `<?xml version='1.0' encoding='utf-8' ?>
+<workbook version='18.1'><datasources><datasource caption='Shop' name='ds.shop'>
+<column caption='Secret Col' datatype='real' name='[${name}]' role='measure' />
+<column caption='My Calc' datatype='real' name='[Calculation_1]'><calculation class='tableau' formula='[${name}] + 1' /></column>
+</datasource></datasources>
+<worksheets><worksheet name='Sheet 1'><table><view><datasource-dependencies datasource='ds.shop'>
+<column caption='My Calc' datatype='real' name='[Calculation_1]' /></datasource-dependencies></view></table></worksheet></worksheets></workbook>`;
+    const byRef = path.join(ctrlDir, 'by-reference.twb');
+    const byChar = path.join(ctrlDir, 'by-character.twb');
+    const clean = path.join(ctrlDir, 'clean.twb');
+    fs.writeFileSync(byRef, ctrlWorkbook('&#2;Secret'));
+    fs.writeFileSync(byChar, ctrlWorkbook(String.fromCharCode(3) + 'Secret'));
+    fs.writeFileSync(clean, ctrlWorkbook('Secret'));
+    const refused = [];
+    for (const file of [byRef, byChar]) {
+      for (const tool of ['analyze_workbook', 'list_calculated_fields', 'audit_workbook', 'list_filters', 'list_dashboards']) {
+        const r = await rpc('tools/call', { name: tool, arguments: { path: file } });
+        refused.push(r.isError === true && /control character \(U\+0001, U\+0002 or U\+0003\)/.test(textOf(r)));
+      }
+    }
+    check('a workbook that holds a marker character, as a character or a reference, is refused by every reader', refused.length === 10 && refused.every(Boolean), `${refused.filter(Boolean).length} of ${refused.length}`);
+    const after = jsonOf(await rpc('tools/call', { name: 'list_calculated_fields', arguments: { path: clean } }));
+    const myCalc = (after.fields ?? []).find((f) => f.field_name === 'My Calc');
+    check('the same workbook without the character is read, and the server is still up',
+      myCalc?.formula === '[Secret Col] + 1' && JSON.stringify(myCalc.depends_on_fields) === '["Secret Col"]' && !('depends_on_table_row_counts' in myCalc),
+      JSON.stringify(myCalc ?? after).slice(0, 120));
+  } finally {
+    fs.rmSync(ctrlDir, { recursive: true, force: true });
+  }
 } catch (e) {
   console.error('  ❌ FATAL:', e.message);
   failures++;

@@ -11,7 +11,7 @@ import { extractFromXml } from '../src/lib/extractor';
 import { extractFiltersFromXml, extractWorksheetsFromXml } from '../src/lib/filterExtractor';
 import { extractSqlFromXml } from '../src/lib/sqlExtractor';
 import { auditWorkbook } from '../src/lib/audit';
-import { bracketRefs } from '../src/lib/migrationBrief';
+import { bracketRefs, showTableCounts } from '../src/lib/migrationBrief';
 
 const FILE = 'table-count-and-blend.twb';
 const xml = fs.readFileSync(path.join(__dirname, 'fixtures', FILE), 'utf8');
@@ -172,5 +172,45 @@ describe('names in the text of a calculation the reader knows only by its captio
     expect(bracketRefs('[a] + [b')).toEqual({ fields: ['a'], tables: [] });
     const many = Array.from({ length: 80 }, (_, i) => `[f${i}]`).join('+');
     expect(bracketRefs(many).fields).toHaveLength(50);
+  });
+});
+
+describe('a formula the reader has only as the file stores it', () => {
+  const ID = '0123456789ABCDEF0123456789ABCDEF';
+  const M = '[__tableau_internal_object_id__]';
+
+  it('is printed with the table name in place of the marker and the code', () => {
+    expect(showTableCounts(`SUM([amount]) / COUNT(${M}.[Orders_${ID}])`)).toBe('SUM([amount]) / COUNT([Orders])');
+    expect(showTableCounts(`COUNT(${M}.[orders.csv_${ID.toLowerCase()}]) + COUNT(${M} . [Returns_${ID}]) - 1`)).toBe('COUNT([orders.csv]) + COUNT([Returns]) - 1');
+    expect(showTableCounts(`COUNT(${M}.\n  [Orders_${ID}])`)).toBe('COUNT([Orders])');
+    expect(showTableCounts(`COUNT(${M}.[Orders])`)).toBe('COUNT([Orders])');
+  });
+
+  it('is returned as it is when it holds no table row count', () => {
+    for (const text of ['', 'SUM([amount])', '[Parameters].[Rate] * [federated.om1].[amount]', '__tableau_internal_object_id__']) {
+      expect(showTableCounts(text)).toBe(text);
+    }
+  });
+
+  it('leaves what it cannot read as a table row count', () => {
+    for (const text of [
+      `${M} + 1`, // no second group
+      `${M}.5`, // a dot and no group
+      `COUNT(${M}.[Orders_${ID}`, // the group never closes
+      `COUNT(${M}.[_${ID}])`, // nothing left of the name
+      `COUNT(${M}${' '.repeat(80)}.[Orders_${ID}])`, // more blanks than a formula holds between the two
+    ]) {
+      expect(showTableCounts(text)).toBe(text);
+    }
+    // One it can read after one it cannot.
+    expect(showTableCounts(`${M} + COUNT(${M}.[Orders_${ID}])`)).toBe(`${M} + COUNT([Orders])`);
+  });
+
+  it('stays linear on a long run of markers', () => {
+    const text = (M + ' ').repeat(20000) + `${M}.[Orders_${ID}]`;
+    const started = Date.now();
+    const out = showTableCounts(text);
+    expect(out.endsWith(' [Orders]')).toBe(true);
+    expect(Date.now() - started).toBeLessThan(2000);
   });
 });

@@ -576,7 +576,7 @@ export interface FieldRef {
   /**
    * Where the field comes from. generated covers Tableau's own fields:
    * Latitude and Longitude (generated), Number of Records, and the row count of
-   * a table ("Orders (Count)", shown here as COUNT of the table's name).
+   * a table (TableName(Count) in Tableau's help, shown here as COUNT of the table's name).
    */
   source:
     | 'field'

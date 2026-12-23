@@ -12,9 +12,10 @@ export interface CalculatedField {
   /** The fields the formula names, calculated or not. Parameters and tables are listed apart. */
   ingredients: string[];
   /**
-   * Tables of the data model whose rows the formula counts. Tableau generates a row count for each
-   * table ("Orders (Count)") and a formula writes it COUNT([Orders]). A table is not a field, so it
-   * is not in `ingredients`. Left out when the formula counts none.
+   * Tables of the data model whose rows the formula counts. A data source with relationships holds
+   * a row count for each table (Tableau's help calls the field TableName(Count)); the formula here
+   * reads COUNT([Orders]). A table is not a field, so it is not in `ingredients`. Left out when the
+   * formula counts none.
    */
   table_row_counts?: string[];
   parameter_dependencies: string[];

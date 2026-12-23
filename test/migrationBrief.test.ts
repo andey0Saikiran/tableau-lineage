@@ -1674,6 +1674,62 @@ describe('parameters that no control shows', () => {
     expect(out).toContain('- Pick: type string, current value `All`.');
     expect(out).toContain('Read by `calc-gate`.');
   });
+
+  // A calculation the reader knows only by its text gets its dependencies from the brackets in
+  // that text. The row count of a table is written with two bracket groups; it names a table.
+  const TABLE_COUNT = 'COUNT([__tableau_internal_object_id__].[Orders_0123456789ABCDEF0123456789ABCDEF])';
+  const calcBlock = (md: string, id: string): string[] => {
+    const lines = md.split('\n');
+    const from = lines.findIndex((l) => l.startsWith('### `' + id + '`'));
+    expect(from).toBeGreaterThanOrEqual(0);
+    const rest = lines.slice(from + 1);
+    const to = rest.findIndex((l) => l.startsWith('#'));
+    return to < 0 ? rest : rest.slice(0, to);
+  };
+
+  it('names a counted table apart from the fields of a calculation behind a filter that the workbook list lacks', () => {
+    const spec = specOf('Chart', {
+      filters: [
+        {
+          field: 'Share',
+          kind: 'quantitative',
+          isContext: false,
+          members: [],
+          exclude: false,
+          min: null,
+          max: null,
+          sharedWith: [],
+          calculation: { name: 'Share', internalName: 'Calculation_7', formula: `SUM([Amount]) / ${TABLE_COUNT}` },
+        },
+      ],
+    });
+    const out = buildMigrationBrief(inputOf([box('Chart', 0, 0, 500, 300)], { specs: [spec], workbook: workbookOf([calcOf('Other')]) }), 'Main').markdown;
+    const block = calcBlock(out, 'calc-share');
+    expect(block).toContain('- Depends on: `Amount`');
+    expect(block).toContain('- `Orders` in the formula is a table of the data model, not a field: COUNT of a table is the row count Tableau generates for it.');
+    expect(block.join('\n')).not.toContain('__tableau_internal_object_id__].[');
+  });
+
+  it('does the same for a calculation typed on a shelf, and prints no such line without a table', () => {
+    const typed = `${TABLE_COUNT} / COUNTD([Order Id])`;
+    const withTable = buildMigrationBrief(
+      inputOf([box('Chart', 0, 0, 500, 300)], { specs: [specOf('Chart', { rows: { expression: '', fields: [calcRef(typed)] } })], workbook: workbookOf([calcOf('Other')]) }),
+      'Main',
+    );
+    const item = withTable.manifest.items.find((i) => i.kind === 'calculation')!;
+    const block = calcBlock(withTable.markdown, item.id);
+    expect(block).toContain('- Depends on: `Order Id`');
+    expect(block).toContain('- `Orders` in the formula is a table of the data model, not a field: COUNT of a table is the row count Tableau generates for it.');
+
+    const plain = buildMigrationBrief(
+      inputOf([box('Chart', 0, 0, 500, 300)], { specs: [specOf('Chart', { rows: { expression: '', fields: [calcRef('SUM([Amount]) / COUNTD([Order Id])')] } })], workbook: workbookOf([calcOf('Other')]) }),
+      'Main',
+    );
+    const plainItem = plain.manifest.items.find((i) => i.kind === 'calculation')!;
+    const plainBlock = calcBlock(plain.markdown, plainItem.id);
+    expect(plainBlock).toContain('- Depends on: `Amount`, `Order Id`');
+    expect(plainBlock.join('\n')).not.toContain('is a table of the data model');
+  });
 });
 
 describe('filter counts and saved selections', () => {

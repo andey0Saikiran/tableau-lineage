@@ -354,7 +354,7 @@ function readColumns(ds: Element, notes: string[], stubs: StubVotes): DataColumn
   for (const el of childElements(ds, 'column')) {
     const raw = attr(el, 'name');
     if (!raw) continue;
-    // The row count Tableau generates for a logical table ("Orders (Count)") is stored as a column
+    // The row count Tableau generates for a logical table (TableName(Count) in its help) is stored as a column
     // whose name is the table's id. It is not a column of the data, so it is not listed as one.
     if (raw.startsWith(`[${TABLE_OBJECT}].`)) continue;
     const col = slot(clip(stripBrackets(raw)));

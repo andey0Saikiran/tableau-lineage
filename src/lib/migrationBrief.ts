@@ -322,6 +322,44 @@ function bracketNames(text: string, max = 50): string[] {
   return bracketRefs(text, max).fields;
 }
 
+const isBlank = (ch: string | undefined): boolean => ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n';
+
+/**
+ * `text` with each table row count written with the table's name: [Orders] in place of
+ * [__tableau_internal_object_id__].[Orders_1A2B...]. Everything else is left as it is.
+ * A formula the reader has only as the file stores it is printed this way, so the marker
+ * and the table's 32-character code do not reach the brief. Bounded, no pattern matching.
+ */
+export function showTableCounts(text: string): string {
+  const marker = '[' + TABLE_OBJECT + ']';
+  let at = text.indexOf(marker);
+  if (at < 0) return text;
+  let out = '';
+  let from = 0;
+  while (at >= 0) {
+    let k = at + marker.length;
+    const gap = k + 64;
+    while (k < gap && isBlank(text[k])) k++;
+    let end = -1;
+    if (text[k] === '.') {
+      k++;
+      while (k < gap + 64 && isBlank(text[k])) k++;
+      if (text[k] === '[') end = text.indexOf(']', k + 1);
+    }
+    if (end < 0) {
+      at = text.indexOf(marker, at + marker.length);
+      continue;
+    }
+    const shown = text.slice(k + 1, end).replace(/_[0-9A-Fa-f]{32}$/, '');
+    if (shown !== '') {
+      out += text.slice(from, at) + '[' + shown + ']';
+      from = end + 1;
+    }
+    at = text.indexOf(marker, end + 1);
+  }
+  return out + text.slice(from);
+}
+
 /** The dependency keys of a calculation the reader knows only by its text. */
 function adhocDependencies(text: string): { ingredients: string[]; table_row_counts?: string[] } {
   const refs = bracketRefs(text);
@@ -556,7 +594,7 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
       field: {
         datasource: f.scopeDatasource ?? datasource ?? '',
         field_name: c.name,
-        formula: c.formula,
+        formula: showTableCounts(c.formula),
         ...adhocDependencies(c.formula),
         parameter_dependencies: [],
         field_type: 'calculated',

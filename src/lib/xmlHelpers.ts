@@ -186,7 +186,7 @@ export interface FieldIndex {
   global: Map<string, ColumnMeta>;
   /**
    * Logical tables of the newer data model: object id to caption. Tableau
-   * generates a row-count field per table ("Orders (Count)") and refers to it
+   * generates a row-count field per table (TableName(Count) in its help) and refers to it
    * by the table's id, which ends in a 32-character code nobody would recognise.
    */
   tables: Map<string, string>;
@@ -346,7 +346,7 @@ export interface ParsedFieldRef {
   prefix: string | null;
   /** Instance suffix ("nk", "ok", "qk"); null for a plain column. */
   suffix: string | null;
-  /** True for the row count Tableau generates per logical table ("Orders (Count)"); `column` is then the table's id. */
+  /** True for the row count Tableau generates per logical table (TableName(Count) in its help); `column` is then the table's id. */
   tableCount: boolean;
 }
 
@@ -356,7 +356,7 @@ export interface ParsedFieldRef {
 // index ("...:qk:1"); it is dropped.
 const INSTANCE_TOKEN = /^([a-z][a-z0-9-]*):(.+):([a-z]{2})(?::\d+)?$/;
 
-/** Tableau puts this marker in front of a logical table's id, e.g. in the generated "Orders (Count)" field. */
+/** Tableau puts this marker in front of a logical table's id, e.g. in the generated row-count field of a table. */
 export const TABLE_OBJECT = '__tableau_internal_object_id__';
 
 export function parseFieldRef(raw: string): ParsedFieldRef {
