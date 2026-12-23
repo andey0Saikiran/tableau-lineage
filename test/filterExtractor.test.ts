@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  expressionReferences,
   extractFiltersFromTwbx,
   extractFiltersFromXml,
   extractWorksheetsFromXml,
   summarizeFilter,
+  unescapeMemberRef,
   type WorkbookFilter,
 } from '../src/lib/filterExtractor';
 import { extractInteractionsFromXml } from '../src/lib/interactions';
@@ -242,5 +244,117 @@ describe('the demo workbook', () => {
     expect(r.count).toBeGreaterThan(0);
     expect(r.filters.every((f) => f.scope === 'worksheet')).toBe(true);
     expect(r.filters.every((f) => f.worksheets.length > 0)).toBe(true);
+  });
+});
+
+// ── Counts, selections and references (fixture prefix w1-) ──
+
+const w1 = extractFiltersFromXml(fs.readFileSync(path.join(FIXTURES, 'w1-filters.twb'), 'utf8'), 'w1-filters').filters;
+const w1Field = (field: string) => w1.find((f) => f.field === field);
+
+/** One sheet per entry of `sheets`; each entry is the group filter text of a filter on the same column. */
+function twoSheets(first: string, second: string): string {
+  const sheet = (name: string, gf: string) =>
+    `<worksheet name='${name}'><table><view><datasources><datasource caption='Shop' name='ds1'/></datasources>` +
+    `<datasource-dependencies datasource='ds1'><column-instance column='[city]' derivation='None' name='[none:city:nk]' pivot='key' type='nominal'/></datasource-dependencies>` +
+    `<filter class='categorical' column='[ds1].[none:city:nk]'>${gf}</filter></view></table></worksheet>`;
+  return (
+    `<workbook xmlns:user='http://www.tableausoftware.com/xml/user'><datasources><datasource caption='Shop' name='ds1'><column caption='City' datatype='string' name='[city]' role='dimension' type='nominal'/></datasource></datasources>` +
+    `<worksheets>${sheet('A', first)}${sheet('B', second)}</worksheets></workbook>`
+  );
+}
+
+describe('the member count of a workbook filter', () => {
+  it('counts the stored members across the sheets that share the filter, once each', () => {
+    const member = (m: string) => `<groupfilter function='member' member='"${m}"'/>`;
+    const r = extractFiltersFromXml(twoSheets(`<groupfilter function='union'>${member('a')}${member('b')}</groupfilter>`, `<groupfilter function='union'>${member('b')}${member('c')}</groupfilter>`));
+    expect(r.filters).toHaveLength(1);
+    expect(r.filters[0]).toMatchObject({ members: ['a', 'b', 'c'], memberCount: 3, membersCut: false, selection: 'listed' });
+    expect(r.filters[0].summary).toBe('keeps 3 members: a, b, c');
+  });
+
+  it('keeps the stored count when a sheet lists more than the ceiling', () => {
+    const many = Array.from({ length: 700 }, (_, i) => `<groupfilter function='member' member='"m${i}"'/>`).join('');
+    const f = extractFiltersFromXml(twoSheets(`<groupfilter function='union'>${many}</groupfilter>`, `<groupfilter function='union'><groupfilter function='member' member='"m0"'/></groupfilter>`)).filters[0];
+    expect(f.members).toHaveLength(500);
+    expect(f.memberCount).toBe(700);
+    expect(f.membersCut).toBe(true);
+    expect(f.summary).toBe('keeps 700 members: m0, m1, m2, m3, m4, and 695 more');
+  });
+
+  it('sets no count on a filter that lists no member', () => {
+    expect(w1Field('Region')?.memberCount).toBeUndefined();
+    expect(w1Field('Region')?.membersCut).toBeUndefined();
+  });
+});
+
+describe('the selection of a workbook filter', () => {
+  it('carries what the file stores when no member is listed', () => {
+    expect(w1Field('Region')?.selection).toBe('all');
+    expect(w1Field('State')).toMatchObject({ selection: 'empty', summary: 'empty selection stored: no member is kept, set by a dashboard action' });
+    expect(w1Field('Plain')?.selection).toBeUndefined();
+  });
+
+  it('marks sheets that store different selections as mixed', () => {
+    const all = `<groupfilter function='level-members' level='[none:city:nk]'/>`;
+    const empty = `<groupfilter function='empty-level' member='[none:city:nk]'/>`;
+    const f = extractFiltersFromXml(twoSheets(all, empty)).filters;
+    // The shapes differ only in what they select, so they merge into one entry.
+    expect(f).toHaveLength(1);
+    expect(f[0].selection).toBe('mixed');
+    expect(f[0].summary).toBe('the sheets that carry this filter store different selections');
+  });
+
+  it('lets a listed member win over an empty selection on another sheet', () => {
+    const empty = `<groupfilter function='empty-level' member='[none:city:nk]'/>`;
+    const one = `<groupfilter function='member' member='"a"'/>`;
+    const f = extractFiltersFromXml(twoSheets(empty, one)).filters[0];
+    expect([f.selection, f.members, f.selectionDetail]).toEqual(['listed', ['a'], undefined]);
+  });
+});
+
+describe('summarizeFilter with a stored count', () => {
+  it('prints the count the file stores and not the length of the list it was given', () => {
+    const s = summarizeFilter({ kind: 'categorical', members: ['a', 'b', 'c', 'd', 'e', 'f'], memberCount: 90, exclude: true, min: null, max: null });
+    expect(s).toBe('excludes 90 members: a, b, c, d, e, and 85 more');
+  });
+});
+
+describe('references in an expression', () => {
+  it('lists each reference once, as stored, with up to three groups', () => {
+    expect(expressionReferences('SUM([a]) + SUM([ds].[b]) / COUNT([ds].[__tableau_internal_object_id__].[T_1]) - [a]')).toEqual([
+      '[a]',
+      '[ds].[b]',
+      '[ds].[__tableau_internal_object_id__].[T_1]',
+    ]);
+  });
+
+  it('stops at an unclosed bracket, and caps a very long run of brackets', () => {
+    expect(expressionReferences('[a] + [unclosed')).toEqual(['[a]']);
+    expect(expressionReferences(Array.from({ length: 5000 }, (_, i) => `[x${i}]`).join(' + ')).length).toBe(50);
+    const t0 = Date.now();
+    expressionReferences('['.repeat(200000));
+    expect(Date.now() - t0).toBeLessThan(1000);
+  });
+});
+
+describe('unescapeMemberRef', () => {
+  it('removes the file escape of a percent sign and a hash, and nothing else', () => {
+    expect(unescapeMemberRef('[ds].[sum:Discount \\% (copy):qk]')).toBe('[ds].[sum:Discount % (copy):qk]');
+    expect(unescapeMemberRef('a\\#b \\n')).toBe('a#b \\n');
+    expect(unescapeMemberRef('plain')).toBe('plain');
+  });
+});
+
+describe('the escapes of a stored member', () => {
+  it('prints a percent sign, a hash and a quote as the value holds them', () => {
+    const gf =
+      "<groupfilter function='union' user:ui-domain='database' user:ui-enumeration='inclusive' user:ui-marker='enumerate'>" +
+      "<groupfilter function='member' level='[none:city:nk]' member='&quot;growth (annual \\%)&quot;'/>" +
+      "<groupfilter function='member' level='[none:city:nk]' member='&quot;Nagaland\\#&quot;'/>" +
+      "<groupfilter function='member' level='[none:city:nk]' member='&quot;the \\&quot;old\\&quot; town&quot;'/>" +
+      "<groupfilter function='member' level='[none:city:nk]' member='%null%'/></groupfilter>";
+    const f = extractFiltersFromXml(twoSheets(gf, gf)).filters.find((x) => x.field === 'City');
+    expect(f?.members).toEqual(['growth (annual %)', 'Nagaland#', 'the "old" town', '%null%']);
   });
 });

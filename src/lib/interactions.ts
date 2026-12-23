@@ -4,6 +4,7 @@
 // null or an empty list, never a guess.
 
 import { extractFiltersFromXml } from './filterExtractor';
+import { resolveInserts } from './layoutExtractor';
 import type { FilterScope, WorkbookAction, WorkbookInteractions, WorkbookLayout } from './layoutTypes';
 import {
   attr,
@@ -350,7 +351,9 @@ function readAction(el: Element, tag: string, index: FieldIndex, layout: Workboo
         a.autoClear = autoClear;
       } else {
         a.kind = 'url';
-        a.url = clip(expression);
+        const full = resolveInserts(expression, index, true);
+        a.url = clip(full.text);
+        if (full.inserts.length > 0) a.urlInserts = full.inserts;
         readUrlTarget(a, link, layout);
       }
     } else if (command) {

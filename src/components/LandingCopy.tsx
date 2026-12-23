@@ -26,7 +26,7 @@ export function LandingCopy() {
 
       <ol className="mt-7 space-y-3">
         {[
-          { Icon: FileUp, title: 'Drop a .twbx', body: 'Any Tableau packaged workbook, up to 500 MB.' },
+          { Icon: FileUp, title: 'Drop a .twbx or .twb', body: 'Any Tableau workbook file, up to 500 MB.' },
           { Icon: Cpu, title: 'Parsed in your browser', body: 'Read locally. It never leaves your machine.' },
           { Icon: Share2, title: 'Audit and explore', body: 'Dead weight, lineage, SQL, then export a report.' },
         ].map(({ Icon, title, body }, i) => (

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DOMParser } from '@xmldom/xmldom';
 
-// The extractor calls `new DOMParser()` at runtime — provide one for Node.
+// The extractor calls `new DOMParser()` at runtime, so provide one for Node.
 (globalThis as unknown as { DOMParser: unknown }).DOMParser = DOMParser;
 
 const { extractFromTwbx, extractFromXml, stripNonCode } = await import('../src/lib/extractor.ts');
@@ -25,11 +25,11 @@ function load(file: string): ReturnType<typeof extractFromTwbx> {
 let failures = 0;
 function check(label: string, cond: boolean, detail = ''): void {
   const tag = cond ? '  ✅' : '  ❌';
-  console.log(`${tag} ${label}${detail ? ' — ' + detail : ''}`);
+  console.log(`${tag} ${label}${detail ? ': ' + detail : ''}`);
   if (!cond) failures++;
 }
 
-console.log('\n=== Tableau lineage extractor — parity & regression tests ===\n');
+console.log('\n=== Tableau lineage extractor: parity & regression tests ===\n');
 
 // ── Workbook A: dashboard.twbx (table-calc false-positive case) ───────────────
 {
@@ -137,7 +137,7 @@ console.log('\n=== Tableau lineage extractor — parity & regression tests ===\n
   </datasources></workbook>`;
   const r = extractFromXml(xml, 'collision');
   const by = new Map(r.fields.map((f) => [f.field_name, f]));
-  // [Net] uses the FIELD [Discount] (bare) — must stay an ingredient, not a param.
+  // [Net] uses the FIELD [Discount] (bare): it must stay an ingredient, not a param.
   check('collision: bare [Discount] kept as field ingredient',
     by.get('Net')?.ingredients.includes('Discount') === true);
   check('collision: bare [Discount] NOT misfiled as a param dep',
@@ -187,7 +187,7 @@ console.log('\n=== Tableau lineage extractor — parity & regression tests ===\n
   check('display formula still shows the original comment',
     marginA?.formula.includes('// was') === true);
 
-  // FIX: full column inventory — columns nothing references are now visible.
+  // FIX: full column inventory. Columns nothing references are now visible.
   check('allColumns includes a column no formula references',
     r.allColumns.some((c) => c.name === 'Never Used Column'),
     `${r.allColumns.length} columns`);

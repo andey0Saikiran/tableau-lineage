@@ -246,10 +246,11 @@ export default function App() {
                 toast={showToast}
                 failedSections={partialSections}
                 workbookHasParameters={result.parameters.length > 0}
+                t={t}
               />
               <StructurePanel dashboards={dashboards} provenance={provenance} />
               <FiltersPanel filters={filters} />
-              <SqlPanel sql={sql} toast={showToast} />
+              <SqlPanel sql={sql} toast={showToast} t={t} />
             </Suspense>
 
             <VisualizerFrame ref={iframeRef} html={reportHtml} title={`${result.fileLabel}: lineage`} />

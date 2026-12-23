@@ -1,7 +1,7 @@
 // Privacy-respecting analytics.
 //
 // Visitor / page-view counts come ONLY from the Cloudflare Web Analytics beacon
-// in index.html — cookieless, no personal data, no per-user tracking. There is
+// in index.html: cookieless, no personal data, no per-user tracking. There is
 // deliberately no event pipeline here: nothing about the workbook a user opens
 // is ever measured or transmitted. This shim exists so UI code has a single,
 // obviously-inert place to "log" intent during development.

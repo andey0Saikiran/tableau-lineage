@@ -1,4 +1,4 @@
-// Data model — mirrors the original backend `lineage/models.py` exactly so the
+// Data model: mirrors the original backend `lineage/models.py` exactly so the
 // generated report (and any CSV/JSON export) stays byte-for-byte compatible with
 // what the Python service produced.
 
@@ -32,7 +32,7 @@ export interface Parameter {
  * Every column declared in the workbook, whether or not any calculation
  * references it. The lineage extractor's `rawFields` only ever contained
  * columns mentioned inside a formula, so columns that exist but are used
- * nowhere were invisible — precisely the ones an unused-field audit must find.
+ * nowhere were invisible, precisely the ones an unused-field audit must find.
  */
 export interface WorkbookColumn {
   /** Caption when present, otherwise the de-bracketed internal name. */

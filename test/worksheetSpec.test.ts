@@ -563,3 +563,92 @@ describe('chart facts: viz extensions, mixed marks, grain, labels, inserts', () 
     }
   });
 });
+
+// ── Sorts on Measure Names, dashboards and zoom looked up once per document (fixture prefix w1-) ──
+
+const w1 = xml('w1-filters.twb');
+
+/** A sheet with one manual sort of `n` buckets, plus one dashboard that places it. */
+function sortedSheet(n: number, name = 'S'): string {
+  const buckets: string[] = [];
+  for (let i = 0; i < n; i++) buckets.push(`<bucket>&quot;V${i}&quot;</bucket>`);
+  return `<?xml version="1.0"?><workbook><datasources><datasource caption="Shop" name="ds1"><column caption="City" datatype="string" name="[city]" role="dimension" type="nominal"/></datasource></datasources>
+<worksheets><worksheet name="${name}"><table><view><datasources><datasource caption="Shop" name="ds1"/></datasources>
+<datasource-dependencies datasource="ds1"><column-instance column="[city]" derivation="None" name="[none:city:nk]" pivot="key" type="nominal"/></datasource-dependencies>
+<manual-sort column="[ds1].[none:city:nk]" direction="ASC"><dictionary>${buckets.join('')}</dictionary></manual-sort>
+</view><panes><pane><mark class="Bar"/></pane></panes><rows></rows><cols>[ds1].[none:city:nk]</cols></table></worksheet></worksheets>
+<dashboards><dashboard name="D"><zones><zone id="1" name="${name}"/></zones></dashboard></dashboards>
+<windows><window class="worksheet" name="${name}"><viewpoint><zoom type="entire-view"/></viewpoint></window></windows></workbook>`;
+}
+
+describe('a manual sort order', () => {
+  it('keeps the stored count when the list is cut at 500', () => {
+    const s = extractWorksheetSpecsFromXml(sortedSheet(620), 'x')[0].sorts[0];
+    expect(s.manualOrder).toHaveLength(500);
+    expect(s.manualOrderCount).toBe(620);
+  });
+
+  it('sets the count equal to the list when nothing is cut', () => {
+    const s = extractWorksheetSpecsFromXml(sortedSheet(12), 'x')[0].sorts[0];
+    expect([s.manualOrder.length, s.manualOrderCount]).toEqual([12, 12]);
+  });
+
+  it('prints a percent sign, a hash and a quote in a sort value as the value holds them', () => {
+    const escaped = sortedSheet(3)
+      .replace('&quot;V0&quot;', '&quot;Charge (Start \\%)&quot;')
+      .replace('&quot;V1&quot;', '&quot;Flat \\#4&quot;')
+      .replace('&quot;V2&quot;', '&quot;ERROR: column \\&quot;boink\\&quot; does not exist&quot;');
+    const s = extractWorksheetSpecsFromXml(escaped, 'x')[0].sorts[0];
+    expect(s.manualOrder).toEqual(['Charge (Start %)', 'Flat #4', 'ERROR: column "boink" does not exist']);
+  });
+
+  it('names the fields of a manual sort on Measure Names as captions, and says when a field is not defined in the file', () => {
+    const s = sheet(w1, 'Measures').sorts[0];
+    expect(s.manualOrder).toEqual(['Calculation_9999 (not defined in this file)', 'SUM(Margin)', 'SUM(Sales)']);
+    expect(s.manualOrderCount).toBe(3);
+    expect(s.usesFields?.map((u) => [u.field, u.source])).toEqual([
+      ['Calculation_9999', 'unknown'],
+      ['Margin', 'calculation'],
+      ['Sales', 'field'],
+    ]);
+  });
+
+  it('reads no fields from a manual sort on an ordinary field', () => {
+    expect(extractWorksheetSpecsFromXml(sortedSheet(3), 'x')[0].sorts[0].usesFields).toBeUndefined();
+  });
+});
+
+describe('Measure Values members', () => {
+  it('undoes the file escape of a percent sign, so the field resolves', () => {
+    expect(sheet(w1, 'Measures').measureValues).toEqual(['SUM(Sales)', 'COUNT(Orders)', 'SUM(Discount (row))']);
+  });
+});
+
+describe('dashboards and zoom are read once per document', () => {
+  it('lists every dashboard that places a sheet, in the order of the dashboards', () => {
+    expect(sheet(w1, 'ByExpr').dashboards).toEqual(['First', 'Second']);
+    expect(sheet(w1, 'Measures').dashboards).toEqual(['First']);
+  });
+
+  it('does not count a typed zone (a filter or legend) as placing the sheet', () => {
+    expect(sheet(w1, 'Loose').dashboards).toEqual([]);
+  });
+
+  it('reads the zoom of the first window of a sheet, and null when the window has none', () => {
+    expect(sheet(w1, 'ByExpr').fit).toBe('fit-width');
+    expect(sheet(w1, 'Measures').fit).toBeNull();
+    expect(sheet(w1, 'Shapes').fit).toBeNull();
+  });
+
+  it('treats a sheet named like an Object property as any other name', () => {
+    for (const name of ['constructor', '__proto__', 'toString']) {
+      const s = extractWorksheetSpecsFromXml(sortedSheet(1, name), 'x')[0];
+      expect([s.dashboards, s.fit], name).toEqual([['D'], 'entire-view']);
+    }
+  });
+
+  it('keeps a dashboard name once however many of its zones place the sheet', () => {
+    const doc = sortedSheet(1).replace('<zone id="1" name="S"/>', '<zone id="1" name="S"/><zone id="2" name="S"/>');
+    expect(extractWorksheetSpecsFromXml(doc, 'x')[0].dashboards).toEqual(['D']);
+  });
+});

@@ -1,6 +1,6 @@
 // A small, looping illustration of what the tool produces: raw fields and a
 // parameter flowing into a calculated field, then into a sheet. It shows a
-// first-time visitor "what's happening" at a glance. Decorative — animations
+// first-time visitor "what's happening" at a glance. Decorative: animations
 // collapse to a static final state under prefers-reduced-motion.
 export function HeroGraph({ className = '' }: { className?: string }) {
   return (

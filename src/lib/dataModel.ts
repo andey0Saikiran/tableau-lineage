@@ -22,6 +22,7 @@ const MAX_DEPTH = 40;
 const MAX_NOTE_NAMES = 5;
 const MAX_COLUMNS = 5000;
 const MAX_ALIASES = 200;
+const MAX_STUBS = 200000;
 
 function clip(s: string): string {
   return s.length > MAX_TEXT ? s.slice(0, MAX_TEXT) : s;
@@ -183,6 +184,61 @@ function recordText(rec: Element, tag: string): string | null {
   return el ? blankToNull(plainText(el)) : null;
 }
 
+/**
+ * What the worksheets' <datasource-dependencies> stubs store for the columns of
+ * one data source: name -> field -> value -> count. A data source often lists a
+ * column without a role or type while the worksheets that use it carry both.
+ */
+type StubVotes = Map<string, { role: Map<string, number>; type: Map<string, number>; datatype: Map<string, number> }>;
+
+function readStubVotes(root: Element): Map<string, StubVotes> {
+  const all = new Map<string, StubVotes>();
+  const vote = (m: Map<string, number>, v: string | null) => {
+    if (v) m.set(v, (m.get(v) ?? 0) + 1);
+  };
+  let stubs = 0;
+  for (const dep of descendants(root, 'datasource-dependencies')) {
+    const dsName = attr(dep, 'datasource');
+    if (!dsName) continue;
+    let votes = all.get(dsName);
+    if (!votes) {
+      if (all.size >= MAX_ITEMS) continue;
+      votes = new Map();
+      all.set(dsName, votes);
+    }
+    for (const el of childElements(dep, 'column')) {
+      if (++stubs > MAX_STUBS) return all;
+      const raw = attr(el, 'name');
+      if (!raw) continue;
+      const name = clip(stripBrackets(raw));
+      let v = votes.get(name);
+      if (!v) {
+        if (votes.size >= MAX_COLUMNS) continue;
+        v = { role: new Map(), type: new Map(), datatype: new Map() };
+        votes.set(name, v);
+      }
+      const role = attr(el, 'role');
+      vote(v.role, role === 'dimension' || role === 'measure' ? role : null);
+      vote(v.type, attr(el, 'type'));
+      vote(v.datatype, attr(el, 'datatype'));
+    }
+  }
+  return all;
+}
+
+/** The most common value; on a tie the one seen first wins, which is stable for one file. */
+function mostCommon(m: Map<string, number>): string | null {
+  let best: string | null = null;
+  let n = 0;
+  for (const [k, c] of m) {
+    if (c > n) {
+      best = k;
+      n = c;
+    }
+  }
+  return best;
+}
+
 function readAliases(col: Element): { member: string; alias: string }[] | undefined {
   const holder = firstChild(col, 'aliases');
   if (!holder) return undefined;
@@ -203,7 +259,7 @@ function readAliases(col: Element): { member: string; alias: string }[] | undefi
  * type and member aliases. Calculations have no metadata record, so their
  * database name and table stay null. Nothing is guessed to fill a gap.
  */
-function readColumns(ds: Element, notes: string[]): DataColumn[] {
+function readColumns(ds: Element, notes: string[], stubs: StubVotes): DataColumn[] {
   const byName = new Map<string, DataColumn>();
   let extra = 0;
   const blank = (name: string): DataColumn => ({
@@ -268,16 +324,28 @@ function readColumns(ds: Element, notes: string[]): DataColumn[] {
     if (aliases) col.aliases = aliases;
   }
 
+  // The data source says nothing about a role or type: use what the worksheets store for it.
+  for (const col of byName.values()) {
+    const v = stubs.get(col.name);
+    if (!v) continue;
+    if (col.role == null) {
+      const r = mostCommon(v.role);
+      if (r === 'dimension' || r === 'measure') col.role = r;
+    }
+    if (col.type == null) col.type = mostCommon(v.type);
+    if (col.datatype == null) col.datatype = mostCommon(v.datatype);
+  }
+
   if (extra > 0) notes.push(`${extra} more columns were left out after the first ${MAX_COLUMNS}.`);
   return [...byName.values()];
 }
 
-function readDatasource(ds: Element, name: string): DatasourceModel {
+function readDatasource(ds: Element, name: string, stubs: StubVotes): DatasourceModel {
   const label = attr(ds, 'caption') || name;
   const conn = firstChild(ds, 'connection');
   const published = conn != null && attr(conn, 'class') === 'sqlproxy';
   const model: DatasourceModel = { name, label, published, tables: [], joins: [], relationships: [], unions: [], notes: [] };
-  model.columns = readColumns(ds, model.notes);
+  model.columns = readColumns(ds, model.notes, stubs);
   if (published) {
     model.notes.push('Published data source: its tables and joins live on the server, not in this file.');
     return model;
@@ -309,11 +377,12 @@ function readDatasource(ds: Element, name: string): DatasourceModel {
 export function extractDataModelFromXml(xmlString: string): DataModel {
   const root = parseRoot(xmlString);
   const datasources: DatasourceModel[] = [];
+  const stubs = readStubVotes(root);
   for (const ds of descendants(root, 'datasource')) {
     if (!isTopLevelDatasource(ds, root)) continue;
     const name = attr(ds, 'name') || '';
     if (!name || name === PARAMETERS_DATASOURCE) continue;
-    datasources.push(readDatasource(ds, name));
+    datasources.push(readDatasource(ds, name, stubs.get(name) ?? new Map()));
   }
   return { datasources };
 }

@@ -7,12 +7,14 @@ import {
   buildInstanceIndex,
   childElements,
   descendants,
+  formattedRunsText,
   localName,
   parseFieldRef,
   parseRoot,
   pseudoFieldLabel,
   resolveField,
   splitBracketGroups,
+  unquoteStored,
 } from '../src/lib/xmlHelpers';
 import { TableauExtractionError } from '../src/lib/extractor';
 
@@ -183,3 +185,56 @@ describe('names that are also properties of Object', () => {
   });
 });
 
+describe('formattedRunsText', () => {
+  const AE = '\u00c6';
+  const read = (runs: string[]): string => {
+    const xml = `<workbook><formatted-text>${runs.map((r) => `<run>${r}</run>`).join('')}</formatted-text></workbook>`;
+    return formattedRunsText(childElements(parseRoot(xml), 'formatted-text')[0]);
+  };
+
+  it('reads the letter in front of a line break as the line break alone', () => {
+    expect(read(['Total Sales', `${AE}&#10;`, 'by region'])).toBe('Total Sales\nby region');
+    expect(read(['a', `${AE}&#13;&#10;`, 'b'])).toBe('a\r\nb');
+    expect(read(['a', `${AE}&#10;&#10;`, 'b'])).toBe('a\n\nb');
+  });
+
+  it('drops the letter in front of a run that is only a space, spaces or a tab', () => {
+    expect(read(['| Sales Dashboard |', `${AE} `])).toBe('| Sales Dashboard | ');
+    expect(read(['Region:', `${AE}&#9;`, 'West'])).toBe('Region:\tWest');
+    expect(read(['a', `${AE}    `, 'b'])).toBe('a    b');
+    expect(read(['a', `${AE} &#10;`, 'b'])).toBe('a \nb');
+  });
+
+  it('reads the letter and a line break at the end of a longer run as a line break', () => {
+    expect(read([`first line${AE}&#10;second line`])).toBe('first line\nsecond line');
+  });
+
+  it('keeps the letter where it is text', () => {
+    expect(read([AE])).toBe(AE);
+    expect(read([`${AE}r${AE}sk${AE}bing`])).toBe(`${AE}r${AE}sk${AE}bing`);
+    expect(read([`${AE} and more`])).toBe(`${AE} and more`);
+    expect(read(['plain'])).toBe('plain');
+    expect(read([])).toBe('');
+  });
+});
+
+describe('unquoteStored', () => {
+  it('takes the quotes off a stored string and the backslash off a quote, a percent sign and a hash', () => {
+    expect(unquoteStored('"West"')).toBe('West');
+    expect(unquoteStored('"Population growth (annual \\%)"')).toBe('Population growth (annual %)');
+    expect(unquoteStored('"Nagaland\\#"')).toBe('Nagaland#');
+    expect(unquoteStored('"\\"Usage Distribution\\""')).toBe('"Usage Distribution"');
+    expect(unquoteStored('"[ds].[sum:Discount \\% (copy):qk]"')).toBe('[ds].[sum:Discount % (copy):qk]');
+    expect(unquoteStored('""')).toBe('');
+  });
+
+  it('leaves every other backslash, and a value without the quotes, as written', () => {
+    expect(unquoteStored('"C:\\data\\new"')).toBe('C:\\data\\new');
+    expect(unquoteStored('%null%')).toBe('%null%');
+    expect(unquoteStored('#2020-01-01#')).toBe('#2020-01-01#');
+    expect(unquoteStored('12.5')).toBe('12.5');
+    expect(unquoteStored('"')).toBe('"');
+    expect(unquoteStored('"open')).toBe('"open');
+    expect(unquoteStored('annual \\%')).toBe('annual \\%');
+  });
+});

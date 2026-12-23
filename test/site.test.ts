@@ -63,6 +63,13 @@ describe('.twb and errors on the site', () => {
     expect(a.fields.length).toBe(b.fields.length);
   });
 
+  it('refuses a plain .twb over the XML size limit before decoding it', () => {
+    const big = new ArrayBuffer(150 * 1024 * 1024 + 1);
+    expect(() => workbookXml('big.twb', big)).toThrow(TableauExtractionError);
+    expect(() => workbookXml('big.twb', big)).toThrow(/larger than 150 MB/);
+    expect(workbookXml('small.TWB', new TextEncoder().encode('<workbook/>').buffer as ArrayBuffer)).toBe('<workbook/>');
+  });
+
   it('names a file that is not a workbook', () => {
     let caught: unknown;
     try {
@@ -94,15 +101,35 @@ describe('.twb and errors on the site', () => {
 });
 
 describe('translated messages', () => {
-  const keys: TranslationKey[] = ['reportDownloaded', 'csvDownloaded', 'jsonDownloaded', 'markdownDownloaded', 'sampleUnavailable', 'installCopied', 'couldNotCopy', 'notAWorkbook', 'starCta'];
-  it('has the download and copy messages in Spanish, French and German', () => {
-    for (const code of ['es', 'fr', 'de'] as const) {
-      for (const k of keys) expect(makeT(code)(k), `${code} ${k}`).not.toBe(makeT('en')(k));
+  const keys: TranslationKey[] = ['reportDownloaded', 'pngDownloaded', 'csvDownloaded', 'jsonDownloaded', 'markdownDownloaded', 'sampleUnavailable', 'installCopied', 'couldNotCopy', 'notAWorkbook', 'starCta', 'deadListCopied', 'sqlCopied'];
+  it('has the download and copy messages in every other language', () => {
+    for (const l of LANGUAGES) {
+      if (l.code === 'en') continue;
+      for (const k of keys) expect(makeT(l.code)(k), `${l.code} ${k}`).not.toBe(makeT('en')(k));
     }
   });
-  it('falls back to English for a key a language lacks, and never prints a dash', () => {
-    expect(makeT('ta')('csvDownloaded')).toBe('CSV downloaded');
+  it('never prints a dash or the word exact', () => {
     for (const l of LANGUAGES) for (const k of keys) expect(makeT(l.code)(k)).not.toMatch(/[\u2013\u2014]/);
+    for (const l of LANGUAGES) for (const k of keys) expect(makeT(l.code)(k)).not.toMatch(/exact/i);
+  });
+  it('falls back to English for a key a language lacks', () => {
+    expect(makeT('ta')('privacyNotice')).toBe(makeT('en')('privacyNotice'));
+  });
+  it('sends no English literal to the toast from the audit and SQL panels', () => {
+    for (const f of ['src/components/AuditPanel.tsx', 'src/components/SqlPanel.tsx']) {
+      expect(read(f), f).not.toMatch(/toast\(\s*['"`]/);
+    }
+  });
+  it('shows the translated copy message when the panel is given a translator', () => {
+    const t = makeT('de');
+    expect(t('sqlCopied')).toBe('SQL in die Zwischenablage kopiert');
+    expect(t('deadListCopied')).toBe('Liste ungenutzter Felder kopiert');
+  });
+});
+
+describe('vendored vis-network', () => {
+  it('carries no source-map comment', () => {
+    expect(read('src/vendor/vis-network.min.js')).not.toContain('sourceMappingURL');
   });
 });
 

@@ -143,7 +143,7 @@ export function extractSqlFromXml(
     }
 
     // RAWSQL_* / RAWSQLAGG_* calculated fields pass SQL fragments through to the
-    // database — they count as SQL the workbook runs.
+    // database. They count as SQL the workbook runs.
     for (const col of Array.from(ds.getElementsByTagName('column'))) {
       const calc = col.getElementsByTagName('calculation')[0];
       const formula = calc?.getAttribute('formula');

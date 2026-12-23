@@ -9,8 +9,8 @@
 // from the file says so in its note or reason.
 
 import { readTwbXml } from './extractor';
-import { extractFiltersFromXml, type WorkbookFilter } from './filterExtractor';
-import { filterExcludes, readSheetFilters } from './sheetFilters';
+import { MAX_FILTER_MEMBERS, extractFiltersFromXml, unescapeMemberRef, type WorkbookFilter } from './filterExtractor';
+import { filterExcludes, filtersBySheet, readSheetFilters } from './sheetFilters';
 import {
   attr,
   attrBool,
@@ -20,6 +20,7 @@ import {
   descendants,
   fcpVariant,
   firstChild,
+  formattedRunsText,
   localName,
   parseFieldRef,
   parseRoot,
@@ -27,6 +28,7 @@ import {
   resolveField,
   splitBracketGroups,
   stripBrackets,
+  unquoteStored,
   type ColumnInstance,
   type FieldIndex,
   type ParsedFieldRef,
@@ -49,7 +51,8 @@ const MAX_PANES = 50;
 const MAX_ENCODINGS = 50;
 const MAX_REFERENCE_LINES = 50;
 const MAX_SORTS = 100;
-const MAX_MEMBERS = 50;
+// The same ceiling as the filter lists, so a sort order and a filter on one field are cut alike.
+const MAX_MEMBERS = MAX_FILTER_MEMBERS;
 const MAX_TEXT = 2000;
 const MAX_NAME = 500;
 const MAX_NOTES = 40;
@@ -358,23 +361,36 @@ function direction(v: string | null): 'ASC' | 'DESC' | null {
 /**
  * A member of Measure Names is written as a field reference. Print it as the
  * field's label. Only members of Measure Names are read this way, because a
- * member of another field can look like a reference ("[18,24]").
+ * member of another field can look like a reference ("[18,24]"). A reference
+ * to a field the file does not define says so instead of passing for a caption.
  */
-function measureNameMember(member: string, ctx: RefContext): string {
-  const m = member.trim();
-  if (m.startsWith('[') && splitBracketGroups(m).length >= 2) return clip(fieldLabel(makeRef(m, ctx)));
-  return clip(m);
+function measureNameMember(member: string, ctx: RefContext): { label: string; ref: FieldRef | null } {
+  const m = unescapeMemberRef(member.trim());
+  if (m.startsWith('[') && splitBracketGroups(m).length >= 2) {
+    const ref = makeRef(m, ctx);
+    const label = fieldLabel(ref);
+    return { label: clip(ref.source === 'unknown' ? `${label} (not defined in this file)` : label), ref };
+  }
+  return { label: clip(member.trim()), ref: null };
 }
 
-function manualOrder(el: Element, ctx: RefContext, onMeasureNames: boolean): string[] {
-  const out: string[] = [];
+function manualOrder(el: Element, ctx: RefContext, onMeasureNames: boolean): { order: string[]; count: number; refs: FieldRef[] } {
+  const order: string[] = [];
+  const refs: FieldRef[] = [];
+  let count = 0;
   for (const b of descendants(el, 'bucket')) {
-    if (out.length >= MAX_MEMBERS) break;
-    let t = (b.textContent ?? '').trim();
-    if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) t = t.slice(1, -1);
-    out.push(onMeasureNames ? measureNameMember(t, ctx) : clip(t));
+    count++;
+    if (order.length >= MAX_MEMBERS) continue;
+    const t = unquoteStored((b.textContent ?? '').trim());
+    if (onMeasureNames) {
+      const m = measureNameMember(t, ctx);
+      order.push(m.label);
+      if (m.ref) refs.push(m.ref);
+    } else {
+      order.push(clip(t));
+    }
   }
-  return out;
+  return { order, count, refs };
 }
 
 function readSorts(view: Element | null, ctx: RefContext): SortSpec[] {
@@ -396,14 +412,19 @@ function readSorts(view: Element | null, ctx: RefContext): SortSpec[] {
     const column = attr(el, 'column');
     const field = labelOf(column, ctx);
     if (!field) continue;
-    add({
+    const manual = kind === 'manual' ? manualOrder(el, ctx, column != null && parseFieldRef(column.trim()).column === ':Measure Names') : null;
+    const sort: SortSpec = {
       field,
       kind,
       direction: direction(attr(el, 'direction')),
       by: kind === 'computed' ? labelOf(attr(el, 'using'), ctx) : null,
-      manualOrder:
-        kind === 'manual' ? manualOrder(el, ctx, column != null && parseFieldRef(column.trim()).column === ':Measure Names') : [],
-    });
+      manualOrder: manual ? manual.order : [],
+    };
+    if (manual) {
+      sort.manualOrderCount = manual.count;
+      if (manual.refs.length > 0) sort.usesFields = manual.refs;
+    }
+    add(sort);
   }
   for (const s of [...descendants(view, 'shelf-sort-v2'), ...descendants(view, 'shelf-sort')]) {
     const field = labelOf(attr(s, 'dimension-to-sort'), ctx);
@@ -434,9 +455,8 @@ function readMeasureValues(ws: Element, ctx: RefContext, notes: string[]): strin
     for (const g of descendants(f, 'groupfilter')) {
       const member = attr(g, 'member');
       if (!member || out.length >= MAX_MEMBERS) continue;
-      let m = member.trim();
-      if (m.length >= 2 && m.startsWith('"') && m.endsWith('"')) m = m.slice(1, -1);
-      const label = m.startsWith('[') ? clip(fieldLabel(makeRef(m, ctx))) : clip(m);
+      const m = unquoteStored(member.trim());
+      const label = m.startsWith('[') ? clip(fieldLabel(makeRef(unescapeMemberRef(m), ctx))) : clip(m);
       if (!out.includes(label)) out.push(label);
     }
     return out;
@@ -509,25 +529,23 @@ function formattedText(ws: Element, tag: 'title' | 'caption', ctx: RefContext, i
   const el = opts ? firstChild(opts, tag) : null;
   const ft = el ? firstChild(el, 'formatted-text') : null;
   if (!ft) return null;
-  const text = childElements(ft, 'run')
-    .map((r) => r.textContent ?? '')
-    .join('')
-    // Real files separate runs with "Æ" and a line break; read that pair as a newline.
-    .replace(/\u00C6\r?\n/g, '\n')
-    .trim();
+  const text = formattedRunsText(ft).trim();
   return text === '' ? null : clip(resolveInserts(text, ctx, inserts), MAX_TEXT);
 }
 
-function readFit(root: Element, sheetName: string): string | null {
+/** The zoom type of each worksheet window, read once per document. The first window of a name wins. */
+function readFits(root: Element): Map<string, string | null> {
+  const out = new Map<string, string | null>();
   for (const windows of childElements(root, 'windows')) {
     for (const w of childElements(windows, 'window')) {
-      if (attr(w, 'class') !== 'worksheet' || attr(w, 'name') !== sheetName) continue;
+      const name = attr(w, 'name');
+      if (attr(w, 'class') !== 'worksheet' || name == null || out.has(name)) continue;
       const vp = firstChild(w, 'viewpoint');
       const zoom = vp ? firstChild(vp, 'zoom') : null;
-      return zoom ? clipOrNull(attr(zoom, 'type')) : null;
+      out.set(name, zoom ? clipOrNull(attr(zoom, 'type')) : null);
     }
   }
-  return null;
+  return out;
 }
 
 function readDatasources(view: Element | null, index: FieldIndex): string[] {
@@ -542,17 +560,28 @@ function readDatasources(view: Element | null, index: FieldIndex): string[] {
   return out;
 }
 
-function readDashboards(root: Element, sheetName: string): string[] {
-  const out: string[] = [];
+/**
+ * The dashboards that place each worksheet, read once per document (a worksheet that asked for its own
+ * answer would walk every dashboard, which is quadratic in the sheets). Filter and legend zones also
+ * carry the sheet name, but they have a type, so only plain zones count.
+ */
+function readDashboardPlacement(root: Element): Map<string, string[]> {
+  const out = new Map<string, string[]>();
   for (const group of childElements(root, 'dashboards')) {
     for (const d of childElements(group, 'dashboard')) {
       const name = attr(d, 'name');
-      if (!name || out.length >= MAX_DASHBOARD_REFS || out.includes(clip(name))) continue;
-      // Filter and legend zones also carry the sheet name, but they have a type.
-      const placed = descendants(d, 'zone').some(
-        (z) => attr(z, 'name') === sheetName && attr(z, 'type-v2') == null && attr(z, 'type') == null,
-      );
-      if (placed) out.push(clip(name));
+      if (!name) continue;
+      const shown = clip(name);
+      const placed = new Set<string>();
+      for (const z of descendants(d, 'zone')) {
+        const zoneName = attr(z, 'name');
+        if (zoneName != null && attr(z, 'type-v2') == null && attr(z, 'type') == null) placed.add(zoneName);
+      }
+      for (const sheet of placed) {
+        const list = out.get(sheet);
+        if (!list) out.set(sheet, [shown]);
+        else if (list.length < MAX_DASHBOARD_REFS && !list.includes(shown)) list.push(shown);
+      }
     }
   }
   return out;
@@ -778,13 +807,16 @@ function usesMeasureNamesOrValues(fields: FieldRef[]): boolean {
   return fields.some((f) => f.source === 'measure-names' || f.source === 'measure-values');
 }
 
-function readWorksheet(
-  ws: Element,
-  root: Element,
-  index: FieldIndex,
-  filters: WorkbookFilter[],
-  worksheetNames: Set<string>,
-): WorksheetSpec {
+/** What is read once per document and looked up per worksheet. */
+interface DocumentLookups {
+  filters: WorkbookFilter[];
+  filtersBySheet: Map<string, WorkbookFilter[]>;
+  worksheetNames: Set<string>;
+  fits: Map<string, string | null>;
+  dashboards: Map<string, string[]>;
+}
+
+function readWorksheet(ws: Element, index: FieldIndex, doc: DocumentLookups): WorksheetSpec {
   const rawName = attr(ws, 'name') || '';
   const name = clip(rawName);
   const ctx: RefContext = { index, instances: buildInstanceIndex(ws), stubs: buildStubs(ws) };
@@ -863,13 +895,16 @@ function readWorksheet(
     markGrain: vizExtension ? undefined : readMarkGrain(rows, cols, panes, aggregated),
     labelsShown: readLabelsShown(ws),
     titleInserts: inserts.slice(0, MAX_INSERTS),
-    filters: readSheetFilters(ws, name, filters, worksheetNames, (raw) => makeRef(raw, ctx).field),
+    filters: readSheetFilters(ws, name, doc.filters, doc.worksheetNames, (raw) => makeRef(raw, ctx).field, {
+      refOf: (raw) => makeRef(raw, ctx),
+      bySheet: doc.filtersBySheet,
+    }),
     sorts: readSorts(view, ctx).slice(0, MAX_SORTS),
     measureValues,
     // The file's marker for a true dual axis is not verified, so this stays unknown.
     dualAxis: null,
-    fit: readFit(root, rawName),
-    dashboards: readDashboards(root, rawName),
+    fit: doc.fits.get(rawName) ?? null,
+    dashboards: doc.dashboards.get(rawName) ?? [],
     notes,
   };
 }
@@ -883,7 +918,14 @@ export function extractWorksheetSpecsFromXml(xmlString: string, fileLabel = 'Tab
     for (const ws of childElements(group, 'worksheet')) sheets.push(ws);
   }
   const names = new Set(sheets.map((s) => attr(s, 'name') || ''));
-  return sheets.map((ws) => readWorksheet(ws, root, index, filters, names));
+  const doc: DocumentLookups = {
+    filters,
+    filtersBySheet: filtersBySheet(filters),
+    worksheetNames: names,
+    fits: readFits(root),
+    dashboards: readDashboardPlacement(root),
+  };
+  return sheets.map((ws) => readWorksheet(ws, index, doc));
 }
 
 export function extractWorksheetSpecsFromTwbx(buffer: ArrayBuffer, filename = 'workbook.twbx'): WorksheetSpec[] {

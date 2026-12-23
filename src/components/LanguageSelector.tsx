@@ -7,7 +7,7 @@ interface Props {
 }
 
 /**
- * Native <select> — fully keyboard- and screen-reader-accessible by default,
+ * Native <select>: fully keyboard- and screen-reader-accessible by default,
  * styled to match the toolbar. Standard affordance over a custom listbox.
  */
 export function LanguageSelector({ value, onChange }: Props) {

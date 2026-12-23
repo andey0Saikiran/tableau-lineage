@@ -4,17 +4,17 @@ export default {
   theme: {
     extend: {
       colors: {
-        // Brand — the sky→green identity from the original tool.
+        // Brand: the sky to green identity from the original tool.
         brand: {
           50: '#ecfdf5',
           100: '#d1fae5',
           400: '#38bdf8',
-          500: '#0ea5e9', // sky — primary
+          500: '#0ea5e9', // sky, primary
           600: '#0284c7',
           700: '#0369a1',
         },
         sky: { DEFAULT: '#0ea5e9' },
-        leaf: '#22c55e', // green — secondary half of the gradient
+        leaf: '#22c55e', // green, secondary half of the gradient
         // Field-type semantics (meaningful in the graph; kept stable).
         calc: '#0ea5e9',
         raw: '#22c55e',

@@ -46,9 +46,10 @@ const MARKER_RE = new RegExp(TODO_MARKER_PATTERN, 'g');
 const COMMENT_STARTS = ['#', '//', '/*', '*', '<!--', '{/*'];
 
 /**
- * Heuristic only: a line counts as a comment when its first characters open one.
- * It does not parse any language, so a line inside a block comment that does not
- * start with "*", or a docstring, is read as code.
+ * Fallback for file types without a scanner (.vue, .svelte): a line counts as a
+ * comment when its first characters open one. It does not parse any language,
+ * so a comment after code on the same line, or a line inside a block comment
+ * that does not start with "*", is read as code.
  */
 function isCommentOnly(line: string): boolean {
   let i = 0;
@@ -57,6 +58,197 @@ function isCommentOnly(line: string): boolean {
     if (line.startsWith(s, i)) return true;
   }
   return false;
+}
+
+type Lang = 'py' | 'js' | 'html';
+
+const JS_EXTENSIONS = new Set(['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts']);
+
+/** The comment syntax scanner for a file, chosen by its extension; null when there is none. */
+function langOf(filePath: string): Lang | null {
+  const dot = filePath.lastIndexOf('.');
+  if (dot < 0) return null;
+  const ext = filePath.slice(dot + 1).toLowerCase();
+  if (ext === 'py') return 'py';
+  if (JS_EXTENSIONS.has(ext)) return 'js';
+  if (ext === 'html' || ext === 'htm') return 'html';
+  return null;
+}
+
+/** End of a quoted string that starts at i. A single-quoted string also ends at a line break. */
+function skipQuoted(text: string, i: number, triple: boolean): number {
+  const n = text.length;
+  const q = text.charCodeAt(i);
+  let j = i + (triple ? 3 : 1);
+  while (j < n) {
+    const c = text.charCodeAt(j);
+    if (c === 92) {
+      j += text.charCodeAt(j + 1) === 13 && text.charCodeAt(j + 2) === 10 ? 3 : 2;
+    } else if (c === q && (!triple || (text.charCodeAt(j + 1) === q && text.charCodeAt(j + 2) === q))) {
+      return j + (triple ? 3 : 1);
+    } else if (c === 10 && !triple) {
+      return j;
+    } else {
+      j++;
+    }
+  }
+  return n;
+}
+
+/**
+ * Comments of JS, JSX, TS or TSX text, added to `out` as start and end offsets
+ * moved by `base`. "//" and slash-star blocks (so also the JSX form), with quoted
+ * strings and template literals, including "${ }" inside them. One linear pass.
+ */
+function jsCommentRanges(text: string, base: number, out: number[]): void {
+  const n = text.length;
+  // "depth" counts open braces; a "${" in a template literal remembers the depth it opened at.
+  const exprDepths: number[] = [];
+  let depth = 0;
+  let inTemplate = false;
+  let i = 0;
+  while (i < n) {
+    const c = text.charCodeAt(i);
+    if (inTemplate) {
+      if (c === 92) i += 2;
+      else if (c === 96) {
+        inTemplate = false;
+        i++;
+      } else if (c === 36 && text.charCodeAt(i + 1) === 123) {
+        exprDepths.push(++depth);
+        inTemplate = false;
+        i += 2;
+      } else i++;
+    } else if (c === 47 && text.charCodeAt(i + 1) === 47) {
+      let e = text.indexOf('\n', i);
+      if (e < 0) e = n;
+      out.push(base + i, base + e);
+      i = e;
+    } else if (c === 47 && text.charCodeAt(i + 1) === 42) {
+      const e = text.indexOf('*/', i + 2);
+      const end = e < 0 ? n : e + 2;
+      out.push(base + i, base + end);
+      i = end;
+    } else if (c === 39 || c === 34) {
+      i = skipQuoted(text, i, false);
+    } else if (c === 96) {
+      inTemplate = true;
+      i++;
+    } else if (c === 123) {
+      depth++;
+      i++;
+    } else if (c === 125) {
+      if (exprDepths.length > 0 && exprDepths[exprDepths.length - 1] === depth) {
+        exprDepths.pop();
+        inTemplate = true;
+      }
+      if (depth > 0) depth--;
+      i++;
+    } else {
+      i++;
+    }
+  }
+}
+
+/** Slash-star comments of a style block, added to `out` moved by `base`. */
+function cssCommentRanges(text: string, base: number, out: number[]): void {
+  const n = text.length;
+  let i = text.indexOf('/*');
+  while (i >= 0) {
+    const e = text.indexOf('*/', i + 2);
+    const end = e < 0 ? n : e + 2;
+    out.push(base + i, base + end);
+    i = e < 0 ? -1 : text.indexOf('/*', end);
+  }
+}
+
+/**
+ * Comments of an HTML file: comment blocks, the JS comments inside script
+ * blocks and the slash-star comments inside style blocks. Each of the three
+ * openers is searched for again only once the scan has passed it, so the work
+ * stays linear in the text however many blocks there are.
+ */
+function htmlCommentRanges(text: string, out: number[]): void {
+  const n = text.length;
+  const lower = text.toLowerCase();
+  const OPENERS = ['<!--', '<script', '<style'];
+  const next = OPENERS.map((o) => lower.indexOf(o));
+  let i = 0;
+  for (;;) {
+    let which = -1;
+    for (let k = 0; k < next.length; k++) if (next[k] >= 0 && (which < 0 || next[k] < next[which])) which = k;
+    if (which < 0) break;
+    const at = next[which];
+    if (which === 0) {
+      const e = text.indexOf('-->', at + 4);
+      const end = e < 0 ? n : e + 3;
+      out.push(at, end);
+      i = end;
+    } else {
+      const tagEnd = text.indexOf('>', at);
+      if (tagEnd < 0) break;
+      const closer = which === 1 ? '</script' : '</style';
+      const close = lower.indexOf(closer, tagEnd + 1);
+      const end = close < 0 ? n : close;
+      const body = text.slice(tagEnd + 1, end);
+      if (which === 1) jsCommentRanges(body, tagEnd + 1, out);
+      else cssCommentRanges(body, tagEnd + 1, out);
+      i = end;
+    }
+    for (let k = 0; k < next.length; k++) if (next[k] >= 0 && next[k] < i) next[k] = lower.indexOf(OPENERS[k], i);
+  }
+}
+
+/**
+ * Start and end offsets (flat list: start, end, start, end ...) of every comment.
+ * One linear pass that knows string literals, so a "#" or "//" inside a string
+ * or a URL is not a comment. Python: "#", with quoted and triple-quoted strings.
+ * JS, JSX, TS, TSX: see jsCommentRanges. HTML: see htmlCommentRanges.
+ * An unclosed block comment runs to the end of the file.
+ */
+function commentRanges(text: string, lang: Lang): number[] {
+  const out: number[] = [];
+  const n = text.length;
+  if (lang === 'html') {
+    htmlCommentRanges(text, out);
+    return out;
+  }
+  if (lang === 'js') {
+    jsCommentRanges(text, 0, out);
+    return out;
+  }
+  let i = 0;
+  while (i < n) {
+    const c = text.charCodeAt(i);
+    if (c === 35) {
+      let e = text.indexOf('\n', i);
+      if (e < 0) e = n;
+      out.push(i, e);
+      i = e;
+    } else if (c === 39 || c === 34) {
+      i = skipQuoted(text, i, text.charCodeAt(i + 1) === c && text.charCodeAt(i + 2) === c);
+    } else {
+      i++;
+    }
+  }
+  return out;
+}
+
+/** The text with every comment (keepComments false) or everything but the comments (true) turned into spaces; line breaks stay, so offsets and line numbers do not move. */
+function withRanges(text: string, ranges: number[], keepComments: boolean): string {
+  const blank = (s: string): string => s.replace(/[^\r\n]/g, ' ');
+  const parts: string[] = [];
+  let at = 0;
+  for (let k = 0; k < ranges.length; k += 2) {
+    const piece = text.slice(at, ranges[k]);
+    parts.push(keepComments ? blank(piece) : piece);
+    const comment = text.slice(ranges[k], ranges[k + 1]);
+    parts.push(keepComments ? comment : blank(comment));
+    at = ranges[k + 1];
+  }
+  const rest = text.slice(at);
+  parts.push(keepComments ? blank(rest) : rest);
+  return parts.join('');
 }
 
 /** The tokens just before and just after a slot id inside a copied text; null at an end of the text. */
@@ -182,6 +374,12 @@ export function checkMigration(manifest: MigrationManifest, files: CheckFile[], 
   if (states.size > 0) {
     for (const file of files) {
       const text = file.text;
+      // Comments are taken out with a scanner for the file types it knows. The text keeps its length and
+      // line breaks, so every line number below is the real one.
+      const lang = langOf(file.path);
+      const ranges = lang ? commentRanges(text, lang) : [];
+      const codeText = ranges.length > 0 ? withRanges(text, ranges, false) : text;
+      const commentText = ranges.length > 0 ? withRanges(text, ranges, true) : null;
       const fileMentions = new Map<ItemState, number[]>();
       const noteMention = (st: ItemState, line: number): void => {
         const list = fileMentions.get(st);
@@ -195,45 +393,58 @@ export function checkMigration(manifest: MigrationManifest, files: CheckFile[], 
         let end = text.indexOf('\n', start);
         if (end < 0) end = text.length;
         const stop = end > start && text.charCodeAt(end - 1) === 13 ? end - 1 : end;
-        let line = text.slice(start, stop);
+        const raw = text.slice(start, stop);
+        let codePart = codeText === text ? raw : codeText.slice(start, stop);
+        let commentPart = commentText === null ? '' : commentText.slice(start, stop);
         lineNo++;
         start = end + 1;
-        if (line.length === 0) continue;
+        if (raw.length === 0) continue;
+        if (!lang && isCommentOnly(raw)) {
+          commentPart = raw;
+          codePart = '';
+        }
 
         const where = `${file.path}:${lineNo}`;
-        if (line.indexOf(MARKER_HEAD) >= 0) {
-          line = line.replace(MARKER_RE, (_m, slot: string) => {
-            const st = states.get(slot);
+        if (raw.indexOf(MARKER_HEAD) >= 0) {
+          // A marker normally sits in a comment, so it is read from the whole line and then taken out of both parts.
+          for (const m of raw.matchAll(MARKER_RE)) {
+            const st = states.get(m[1]);
             if (st && st.evidence === 'slot') pushCapped(st.marker, where);
-            return ' ';
-          });
+          }
+          codePart = codePart.replace(MARKER_RE, ' ');
+          commentPart = commentPart.replace(MARKER_RE, ' ');
         }
-        const commentOnly = isCommentOnly(line);
 
-        const note = (token: string, toks: string[] | null, k: number): void => {
+        const note = (token: string, toks: string[] | null, k: number, inComment: boolean): void => {
           const st = ownerOf(token);
           if (!st) return;
           if (st.evidence !== 'slot') {
+            // The brief asks for these ids in a comment next to the code that implements them, so a comment counts.
             noteMention(st, lineNo);
             return;
           }
           // An id that only sits inside text copied from the workbook is not a sign that its object was built.
           if (toks && st.copies.some((c) => (c.prev === null || toks[k - 1] === c.prev) && (c.next === null || toks[k + 1] === c.next))) return;
-          pushCapped(commentOnly ? st.comment : st.code, where);
+          pushCapped(inComment ? st.comment : st.code, where);
         };
-        if (anyCopies && line.length <= MAX_PHRASE_LINE) {
-          const toks = normEsc(line).match(TOKEN_RE) ?? [];
-          for (let k = 0; k < toks.length; k++) note(toks[k], toks, k);
-        } else {
-          TOKEN_RE.lastIndex = 0;
-          let m: RegExpExecArray | null;
-          while ((m = TOKEN_RE.exec(line)) !== null) note(m[0], null, 0);
-        }
+        const scanPart = (part: string, inComment: boolean): void => {
+          if (part.length === 0) return;
+          if (anyCopies && part.length <= MAX_PHRASE_LINE) {
+            const toks = normEsc(part).match(TOKEN_RE) ?? [];
+            for (let k = 0; k < toks.length; k++) note(toks[k], toks, k, inComment);
+          } else {
+            TOKEN_RE.lastIndex = 0;
+            let m: RegExpExecArray | null;
+            while ((m = TOKEN_RE.exec(part)) !== null) note(m[0], null, 0, inComment);
+          }
+        };
+        scanPart(codePart, false);
+        scanPart(commentPart, true);
       }
 
       // Label phrases: one indexOf scan per label over the lower-cased file.
       if (phraseItems.length > 0 && text.length > 0) {
-        const lower = text.toLowerCase();
+        const lower = codeText.toLowerCase();
         const starts = lineStartsOf(lower);
         for (const st of phraseItems) {
           const phrase = st.phrase as string;
@@ -246,7 +457,8 @@ export function checkMigration(manifest: MigrationManifest, files: CheckFile[], 
               const li = lineIndexAt(starts, pos);
               const lineEnd = li + 1 < starts.length ? starts[li + 1] - 1 : lower.length;
               // A name inside a comment (the starter's own description lines, say) is not a sign the thing was built.
-              if (lineEnd - starts[li] <= MAX_PHRASE_LINE && !isCommentOnly(lower.slice(starts[li], lineEnd))) {
+              // With a scanner the comments are already blank here; without one a whole-line check is all there is.
+              if (lineEnd - starts[li] <= MAX_PHRASE_LINE && (lang !== null || !isCommentOnly(lower.slice(starts[li], lineEnd)))) {
                 noteMention(st, li + 1);
                 const cur = fileMentions.get(st);
                 if (cur && cur.length >= MAX_WHERE) break;
@@ -309,8 +521,8 @@ export function checkMigration(manifest: MigrationManifest, files: CheckFile[], 
     findings,
     caveats: [
       'A slot id found in the code shows that an element carries it. It does not show that the chart uses the right fields, filters or sizes, or that it looks right. An id that only sits inside text copied from the workbook is not counted.',
-      'A calculation, action or data source marked mentioned only has its id somewhere in the text, or its name on a line that is not a comment. Names inside comments, such as the starter\'s own description lines, are not counted. An id in a comment is.',
-      'The check reads source text and does not run the app. Comment detection is a line-start heuristic, so code inside a block comment or a docstring can be misread.',
+      'A calculation, action or data source marked mentioned only has its id somewhere in the text, a comment included, or its name in the code. A name inside a comment is not counted, on its own line or after code, so the starter\'s own description lines do not count. A slot id that only sits in a comment is not counted as placed either.',
+      'The check reads source text and does not run the app. For .py, .js, .jsx, .mjs, .cjs, .ts, .tsx, .html and .htm files it takes the comments out with a small scanner that knows quoted strings and template literals; in an HTML file that covers comment blocks and the comments inside script and style blocks. What is left is an id inside a string that is not code, such as a docstring or a message: it counts as placed. Other file types, such as .vue and .svelte, only have lines that start with a comment mark ignored.',
       'Files that were not given to the check are not checked. If the app spreads its code over more files, pass them all.',
     ],
   };

@@ -5,17 +5,20 @@
 // markdownSafe, and it is never turned into a RegExp.
 
 import { buildFlow, buildGrid } from './layoutGeometry';
-import { slugify } from './layoutCore';
+import { imageFitWords, slugify } from './layoutCore';
+import { canBeShown, isPartOfDashboard } from './layoutTypes';
 import { renderSkeleton } from './layoutSkeleton';
 import { renderWireframeText } from './layoutWireframe';
 import { mdCell, mdCode, mdFence, mdText } from './markdownSafe';
 import { stripInvisible } from './textSafety';
 import { fieldLabel } from './worksheetSpec';
+import { unquoteStored } from './xmlHelpers';
 import type { SqlExtractResult } from './sqlExtractor';
 import type { CalculatedField, ExtractResult, Parameter } from './types';
 import type {
   BriefFramework,
   BriefPlatform,
+  CollapsedSheet,
   DashboardLayout,
   DataColumn,
   DataModel,
@@ -23,11 +26,13 @@ import type {
   DeviceLayout,
   FieldRef,
   FlowNode,
+  LayoutContainer,
   LayoutObject,
   ManifestItem,
   ManifestKind,
   MigrationBrief,
   MigrationManifest,
+  ShownWhile,
   SlotHint,
   WorkbookAction,
   WorkbookInteractions,
@@ -155,7 +160,40 @@ const KIND_MAP: Record<Exclude<LayoutObject['kind'], 'blank'>, ManifestKind> = {
 };
 
 const isZeroSize = (o: LayoutObject): boolean => o.rect.w <= 0 || o.rect.h <= 0;
-const isShown = (o: LayoutObject): boolean => !o.hidden && !isZeroSize(o);
+// Whether an object is left out because of its saved state is decided by `isPartOfDashboard` alone: an object
+// that a rule or a button shows, or a worksheet stored with no height or width, is part of the dashboard.
+
+/** The buttons that show and hide an object, in words ("shown and hidden by <slot>"); null when none does. */
+const buttonWords = (o: LayoutObject): string | null =>
+  o.toggledBy != null && o.toggledBy.length > 0 ? `shown and hidden by ${o.toggledBy.join(', ')}` : null;
+
+/** Which size of a collapsed worksheet the file stores as zero, in words. */
+const noSizeWords = (c: CollapsedSheet): string => (c.side === 'both' ? 'no height and no width' : c.side === 'height' ? 'no height' : 'no width');
+/** The state of a collapsed worksheet and what it is, for a plain string (the manifest) and a table note. */
+const collapsedWords = (c: CollapsedSheet): string => `stored with ${noSizeWords(c)}; the closed side of a sheet swap`;
+/** The neighbors of a collapsed worksheet. `wrap` puts each slot in the style of the place it is printed in. */
+const neighborWords = (c: CollapsedSheet, wrap: (slot: string) => string): string =>
+  c.with.length > 0 ? `same container as ${c.with.map(wrap).join(', ')}${c.withCut ? ', and more' : ''}` : 'no other object in its container';
+/**
+ * The checklist detail of a collapsed worksheet: its state, its neighbors, and a rule or button that also shows it.
+ * `wrap` puts a slot in the style of the place it is printed in and `esc` does the same for plain words.
+ */
+function collapsedDetail(o: LayoutObject, wrap: (s: string) => string, esc: (s: string) => string): string {
+  const c = o.collapsed as CollapsedSheet;
+  const byButton = buttonWords(o);
+  return [esc(collapsedWords(c)), neighborWords(c, wrap), o.shownWhile ? esc(ruleWords(o.shownWhile)) : '', byButton ? esc(byButton) : ''].filter((x) => x !== '').join('; ');
+}
+/** The state of an object stored as hidden, in the words the object table uses; null when it is not stored as hidden. */
+function hiddenState(o: LayoutObject): string | null {
+  if (!o.hidden) return null;
+  const byButton = buttonWords(o);
+  if (o.shownWhile) return `shown only while ${o.shownWhile.field} is true, stored as hidden${byButton ? `; ${byButton}` : ''}`;
+  if (byButton) return `stored as hidden; ${byButton}`;
+  return 'hidden in the saved file; nothing in the file shows it';
+}
+
+/** The rule in words, for a plain string (the manifest). */
+const ruleWords = (r: ShownWhile): string => `shown only while ${plainName(r.field)} is true`;
 
 // ── Plan: what the dashboard contains ────────────────────────────────────────
 
@@ -167,6 +205,23 @@ interface CalcEntry {
   adhoc?: boolean;
   /** Where the entry came from when it is not in the workbook's calculation list. */
   note?: string;
+  /** Set when no shelf, marks card or filter field reads it and only a filter expression or a stored sort order names it: the sheets of each. */
+  via?: { filter: string[]; sort: string[] };
+  /** Slots of the objects whose show and hide rule this calculation is. */
+  shows?: string[];
+  /** True when nothing on the dashboard reads it except through a show and hide rule (or a calculation built from it). */
+  ruleOnly?: boolean;
+}
+/** A zone that carries a show and hide rule of its own, with the objects the rule governs. */
+interface RuleEntry {
+  rule: ShownWhile;
+  /** The slot of the object that carries the rule, or `zone N` for a container. */
+  label: string;
+  container: boolean;
+  /** Slots of the objects the rule governs: the object itself, or the ones inside the container. */
+  slots: string[];
+  /** The state the file was saved in. */
+  hidden: boolean;
 }
 interface ActionEntry {
   action: WorkbookAction;
@@ -188,6 +243,9 @@ interface Plan {
   arriving: WorkbookAction[];
   data: DataEntry[];
   specs: Map<string, WorksheetSpec>;
+  rules: RuleEntry[];
+  /** The containers of the dashboard by zone id. */
+  containers: Map<string, LayoutContainer>;
   /** Worksheets on the dashboard that have no spec. */
   missingSpecs: string[];
   objectsInOrder: LayoutObject[];
@@ -242,6 +300,18 @@ function specFieldRefs(spec: WorksheetSpec): FieldRef[] {
   return refs;
 }
 
+/** Fields a sheet reads only through a filter expression (Top N, condition, Measure Names members) or a stored sort order. */
+interface ExtraRef {
+  ref: FieldRef;
+  via: 'filter' | 'sort';
+}
+function specExtraRefs(spec: WorksheetSpec): ExtraRef[] {
+  const out: ExtraRef[] = [];
+  for (const f of spec.filters) for (const ref of f.usesFields ?? []) out.push({ ref, via: 'filter' });
+  for (const s of spec.sorts) for (const ref of s.usesFields ?? []) out.push({ ref, via: 'sort' });
+  return out;
+}
+
 /** Names the sheet uses without a field reference: filters, sorts, reference lines and Measure Values members. */
 function specPlainNames(spec: WorksheetSpec): string[] {
   const names: string[] = [];
@@ -279,6 +349,47 @@ function reachesHere(a: WorkbookAction, dash: DashboardLayout, sheetSet: Set<str
   return a.targetDashboard === dash.name || a.targetWorksheets.some((w) => sheetSet.has(w));
 }
 
+const MAX_RULES = 100;
+
+/**
+ * One entry per zone that carries a rule of its own. A container's entry lists every object inside it, at any
+ * depth, also those that have a rule of their own. A rule an object takes from a container the dashboard
+ * does not list (it should not happen) gets an entry of its own.
+ */
+function collectRules(dash: DashboardLayout, objects: LayoutObject[]): RuleEntry[] {
+  const byZone = new Map<string, RuleEntry>();
+  const containerById = new Map<string, LayoutContainer>();
+  for (const c of dash.containers) {
+    containerById.set(c.id, c);
+    if (c.shownWhile?.own && byZone.size < MAX_RULES) {
+      byZone.set(c.id, { rule: c.shownWhile, label: `zone ${c.id}`, container: true, slots: [], hidden: c.hidden });
+    }
+  }
+  const add = (e: RuleEntry, slot: string): void => {
+    if (e.slots.length < MAX_SLOT_MEMBERS && !e.slots.includes(slot)) e.slots.push(slot);
+  };
+  for (const o of objects) {
+    if (o.kind === 'blank') continue;
+    let up = o.parentId;
+    for (let depth = 0; up != null && depth < 100; depth++) {
+      const e = byZone.get(up);
+      if (e && e.container) add(e, o.slot);
+      up = containerById.get(up)?.parentId ?? null;
+    }
+    const r = o.shownWhile;
+    if (!r) continue;
+    let e = byZone.get(r.zoneId);
+    if (!e && byZone.size < MAX_RULES) {
+      e = r.own
+        ? { rule: r, label: o.slot, container: false, slots: [], hidden: o.hidden }
+        : { rule: r, label: `zone ${r.zoneId}`, container: true, slots: [], hidden: o.hidden };
+      byZone.set(r.zoneId, e);
+    }
+    if (e) add(e, o.slot);
+  }
+  return [...byZone.values()];
+}
+
 function makePlan(input: BriefInput, dashboardName: string): Plan {
   const dash = resolveDashboard(input.layout, dashboardName);
   const used = new Set<string>();
@@ -291,13 +402,19 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
     let detail: string | null = null;
     if (o.kind === 'legend') {
       required = false;
-      detail = 'a chart library draws its own legend';
-    } else if (o.hidden) {
+      detail = 'a chart library draws its own legend' + (o.shownWhile ? `; ${ruleWords(o.shownWhile)}` : '') + (buttonWords(o) ? `; ${buttonWords(o)}` : '');
+    } else if (o.collapsed != null) {
+      // The closed side of a sheet swap: part of the dashboard, stored with no height or no width.
+      detail = collapsedDetail(o, (s) => `\`${s}\``, (s) => s);
+    } else if (!isPartOfDashboard(o)) {
       required = false;
-      detail = 'hidden in the saved file';
-    } else if (isZeroSize(o)) {
-      required = false;
-      detail = 'zero size in the saved file';
+      detail = o.hidden ? 'hidden in the saved file; nothing in the file shows it' : 'zero size in the saved file';
+    } else if (canBeShown(o)) {
+      // Part of the dashboard: the file stores it as hidden only because its rule's field was false, or its panel
+      // was closed, when it was saved.
+      detail = [o.controlLabel, o.shownWhile ? ruleWords(o.shownWhile) : null, o.hidden ? 'stored as hidden' : null, buttonWords(o)]
+        .filter((x) => x != null && x !== '')
+        .join('; ');
     } else if (o.controlLabel) {
       detail = o.controlLabel;
     }
@@ -318,25 +435,40 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
   // Calculations: direct uses first, then everything they are built from.
   const index = indexCalcs(input.workbook);
   const direct = new Set<CalculatedField>();
+  // Calculations that are only named by a filter expression or a stored sort order, with the sheets that name them.
+  const viaOnly = new Map<CalculatedField, { filter: string[]; sort: string[] }>();
+  const plainDirect = new Set<CalculatedField>();
   const extra: CalcEntry[] = [];
   const extraKey = new Set<string>();
-  const addName = (name: string, datasource: string | null): boolean => {
+  // Calculations that a show and hide rule is, with the slots they show and hide.
+  const ruleSlots = new Map<CalculatedField, string[]>();
+  const addName = (name: string, datasource: string | null, via?: { kind: 'filter' | 'sort'; sheet: string }, forRule?: string[]): boolean => {
     let found = false;
-    for (const f of lookupCalc(index, name, datasource)) {
+    const mark = (f: CalculatedField): void => {
       direct.add(f);
       found = true;
-    }
-    const inner = innerName(name);
-    if (inner) {
-      for (const f of lookupCalc(index, inner, datasource)) {
-        direct.add(f);
-        found = true;
+      if (forRule) {
+        const list = ruleSlots.get(f) ?? [];
+        ruleSlots.set(f, list);
+        for (const s of forRule) if (!list.includes(s) && list.length < MAX_SLOT_MEMBERS) list.push(s);
+        return;
       }
-    }
+      if (!via) {
+        plainDirect.add(f);
+        return;
+      }
+      const hit = viaOnly.get(f) ?? { filter: [], sort: [] };
+      viaOnly.set(f, hit);
+      if (!hit[via.kind].includes(via.sheet)) hit[via.kind].push(via.sheet);
+    };
+    for (const f of lookupCalc(index, name, datasource)) mark(f);
+    // A rule's field is a caption, not a shelf label, so there is no aggregate to peel off.
+    const inner = forRule ? null : innerName(name);
+    if (inner) for (const f of lookupCalc(index, inner, datasource)) mark(f);
     return found;
   };
   // A calculation typed on a shelf has no column in the data source list. Follow the names inside its caption.
-  const addAdhoc = (name: string, datasource: string | null, sheet: string): void => {
+  const addAdhoc = (name: string, datasource: string | null, sheet: string, via?: 'filter' | 'sort'): void => {
     const key = `${datasource ?? ''}\u0000${name}`;
     if (extraKey.has(key) || extra.length >= MAX_ADHOC) return;
     extraKey.add(key);
@@ -355,7 +487,7 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
       id: '',
       direct: true,
       adhoc: true,
-      note: `used by the sheet ${sheet}`,
+      note: via === 'sort' ? `named in a stored sort order of the sheet ${sheet}` : via === 'filter' ? `named by a filter of the sheet ${sheet}` : `used by the sheet ${sheet}`,
     });
   };
   // A calculation behind a filter that the workbook's calculation list does not hold: use the formula the filter carries.
@@ -391,10 +523,19 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
       if (ref.source !== 'calculation') continue;
       if (!addName(ref.field, ref.datasource)) addAdhoc(ref.field, ref.datasource ?? ds, w);
     }
+    for (const { ref, via } of specExtraRefs(spec)) {
+      if (ref.source !== 'calculation') continue;
+      if (!addName(ref.field, ref.datasource, { kind: via, sheet: w })) addAdhoc(ref.field, ref.datasource ?? ds, w, via);
+    }
     for (const n of specPlainNames(spec)) addName(n, null);
     for (const f of spec.filters) addFilterCalc(f, ds);
   }
   for (const o of dash.objects) if (o.kind === 'filter') addName(o.field ?? o.label, null);
+  // A calculation that shows or hides a zone is part of the dashboard, even when no sheet reads it.
+  const rules = collectRules(dash, objectsInOrder);
+  for (const r of rules) {
+    if (r.rule.kind === 'calculation') addName(r.rule.field, r.rule.datasource, undefined, r.slots.length > 0 ? r.slots : [r.label]);
+  }
   const reached = new Set<CalculatedField>(direct);
   const queue = [...direct];
   while (queue.length > 0) {
@@ -411,14 +552,21 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
   const calcs: CalcEntry[] = [];
   const addCalc = (f: CalculatedField, isDirect: boolean, rest: Pick<CalcEntry, 'adhoc' | 'note'>): void => {
     const id = uniqueId('calc-' + (slugify(f.field_name) || 'field'), used);
-    calcs.push({ field: f, id, direct: isDirect, ...rest });
+    const via = isDirect && !plainDirect.has(f) ? viaOnly.get(f) : undefined;
+    const shows = ruleSlots.get(f);
+    const ruleOnly = isDirect && shows != null && !plainDirect.has(f) && !viaOnly.has(f);
+    calcs.push({ field: f, id, direct: isDirect, ...rest, ...(via ? { via } : {}), ...(shows ? { shows } : {}), ...(ruleOnly ? { ruleOnly } : {}) });
     items.push({
       id,
       kind: 'calculation',
       label: f.field_name,
       evidence: 'name',
       required: isDirect,
-      detail: isDirect ? 'used directly by a sheet or filter on this dashboard' : 'only reached through another calculation',
+      detail: ruleOnly
+        ? `shows and hides ${limited((shows as string[]).map((x) => plainName(x)), 10)}`
+        : isDirect
+          ? 'used directly by a sheet or filter on this dashboard'
+          : 'only reached through another calculation',
     });
   };
   for (const f of input.workbook?.fields ?? []) {
@@ -472,7 +620,9 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
     }
   }
 
-  return { dash, items, calcs, actions, arriving, data, specs, missingSpecs, objectsInOrder };
+  const containers = new Map<string, LayoutContainer>();
+  for (const c of dash.containers) if (!containers.has(c.id)) containers.set(c.id, c);
+  return { dash, items, calcs, actions, arriving, data, specs, rules, containers, missingSpecs, objectsInOrder };
 }
 
 export function buildManifest(input: BriefInput, dashboardName: string): MigrationManifest {
@@ -520,7 +670,15 @@ function objectNotes(o: LayoutObject): string {
   }
   if (o.kind === 'sheet' && o.fit) bits.push(`fit ${o.fit}`);
   if (o.kind === 'sheet' && o.showTitle === false) bits.push('title hidden');
-  if (o.visibleWhen) bits.push(`shown when ${o.visibleWhen}`);
+  bits.push(...imageFitWords(o));
+  if (o.itemName != null && o.itemName.trim() !== '') bits.push(`named "${clipChars(o.itemName, 60)}" by the author`);
+  if (o.collapsed != null) bits.push(collapsedWords(o.collapsed));
+  if (o.shownWhile) {
+    const r = o.shownWhile;
+    bits.push(`shown only while ${r.field} is true${o.hidden ? ', stored as hidden' : ''}${r.own ? '' : ' (rule of the enclosing container)'}`);
+  }
+  const byButton = buttonWords(o);
+  if (byButton) bits.push(o.hidden && !o.shownWhile ? `stored as hidden; ${byButton}` : byButton);
   if (o.kind === 'blank') bits.push('blank spacer');
   return bits.join('; ');
 }
@@ -528,7 +686,7 @@ function objectNotes(o: LayoutObject): string {
 function layoutRows(objects: LayoutObject[], withNotes: boolean): string[][] {
   return objects.map((o) => {
     const row = [String(o.order), cellCode(o.slot), o.kind, mdCell(o.label), positionText(o), sizeText(o)];
-    if (withNotes) row.push(mdCell(objectNotes(o), 200));
+    if (withNotes) row.push(mdCell(objectNotes(o), 300));
     return row;
   });
 }
@@ -572,18 +730,28 @@ function sectionHowTo(framework: BriefFramework): string[] {
   return lines;
 }
 
+/** A size where either side may be missing, as a plain phrase. */
+function sizeWords(w: number | null, h: number | null): string {
+  if (w != null && h != null) return `${w} x ${h} px`;
+  if (w != null) return `width ${w} px, height not stored`;
+  if (h != null) return `height ${h} px, width not stored`;
+  return 'not stored';
+}
+
 function sectionCanvas(dash: DashboardLayout): string[] {
   const c = dash.canvas;
   const lines = ['## Canvas', ''];
   const declared = c.declaredSizing ? ` The file says ${code(c.declaredSizing)}.` : ' The file does not state a sizing mode.';
-  const dim = (w: number | null, h: number | null): string => `${w ?? '?'} x ${h ?? '?'} px`;
+  const dim = sizeWords;
+  const limit = (word: string, w: number | null, h: number | null): string => (w == null && h == null ? `no ${word} stored` : `${word} ${dim(w, h)}`);
   if (c.sizing === 'fixed') {
     lines.push(
-      `Fixed size, ${dim(c.width, c.height)}.${declared} The author locked one exact size, so build the dashboard at this size. Where the window is smaller, the page has to scroll; the file stores nothing else about that case.`,
+      `Fixed size, ${dim(c.width, c.height)}.${declared} The author set one fixed size, so build the dashboard at this size. Where the window is smaller, the page has to scroll; the file stores nothing else about that case.`,
     );
   } else if (c.sizing === 'range') {
+    const reference = c.width == null && c.height == null ? 'The file stores no reference size.' : `Pixel figures below are for the reference size ${dim(c.width, c.height)}.`;
     lines.push(
-      `Size range: minimum ${dim(c.minWidth, c.minHeight)}, maximum ${dim(c.maxWidth, c.maxHeight)}. Pixel figures below are for the reference size ${dim(c.width, c.height)}.${declared} The dashboard flexes between the limits, so use the percentages for placement. What happens outside the limits is not stored in the file.`,
+      `Size range: ${limit('minimum', c.minWidth, c.minHeight)}, ${limit('maximum', c.maxWidth, c.maxHeight)}. ${reference}${declared} The dashboard flexes between the limits, so use the percentages for placement. What happens outside the limits is not stored in the file.`,
     );
   } else if (c.sizing === 'vscroll') {
     lines.push(
@@ -598,9 +766,27 @@ function sectionCanvas(dash: DashboardLayout): string[] {
   return lines;
 }
 
+/** The fields and parameters written into an address, named next to it. Empty when there are none. */
+function insertsText(inserts: string[] | undefined): string {
+  return inserts != null && inserts.length > 0 ? `. Filled in from: ${limited(inserts.map(code), 10)}` : '';
+}
+
+/** Web page objects and image links whose address has inserts. */
+function sectionAddresses(plan: Plan): string[] {
+  const withInserts = plan.objectsInOrder.filter((o) => o.urlInserts != null && o.urlInserts.length > 0);
+  if (withInserts.length === 0) return [];
+  const lines = ['Addresses with inserts. A name in angle brackets inside an address is a field or parameter value that Tableau writes into it:'];
+  for (const o of withInserts.slice(0, MAX_LISTED_NAMES * 2)) {
+    lines.push(`- ${code(o.slot)} (${o.kind}): address ${o.url ? codeMax(o.url, 500) : 'not stored'}${insertsText(o.urlInserts)}`);
+  }
+  if (withInserts.length > MAX_LISTED_NAMES * 2) lines.push(`- and ${withInserts.length - MAX_LISTED_NAMES * 2} more`);
+  lines.push('');
+  return lines;
+}
+
 /** The text of text and title objects, which the table above only names. */
-function sectionTexts(plan: Plan): string[] {
-  const texts = plan.objectsInOrder.filter((o) => isShown(o) && (o.kind === 'text' || o.kind === 'title') && o.text != null && o.text.trim() !== '');
+function sectionTexts(plan: Plan, framework: BriefFramework): string[] {
+  const texts = plan.objectsInOrder.filter((o) => isPartOfDashboard(o) && (o.kind === 'text' || o.kind === 'title') && o.text != null && o.text.trim() !== '');
   if (texts.length === 0) return [];
   const lines = ['Text and title objects. A name in angle brackets, such as `<Region>`, is a field or parameter value that Tableau fills in:', ''];
   for (const o of texts.slice(0, MAX_LISTED_NAMES * 2)) {
@@ -609,11 +795,53 @@ function sectionTexts(plan: Plan): string[] {
     const total = o.textLength ?? chars.length;
     const notes: string[] = [];
     if (o.textInserts && o.textInserts.length > 0) notes.push(`inserts ${limited(o.textInserts.map(code), 10)}`);
-    if (chars.length > SHOWN_TEXT_CLIP) notes.push(`shown: the first ${SHOWN_TEXT_CLIP} of ${total} characters`);
-    else if (o.textCutAt != null) notes.push(`cut at ${o.textCutAt} of ${total} characters`);
+    if (o.textCutAt != null) {
+      // The reader itself keeps only part of a very long text; the starter code cannot hold more than the reader returns.
+      notes.push(`clipped: ${Math.min(chars.length, SHOWN_TEXT_CLIP)} of ${total} stored characters are shown here, because the reader keeps only the first ${o.textCutAt}`);
+    } else if (chars.length > SHOWN_TEXT_CLIP) {
+      notes.push(
+        `clipped: ${SHOWN_TEXT_CLIP} of ${total} stored characters are shown here; ${framework === 'none' ? 'no starter code was requested, so the rest is not in this brief' : 'the starter code carries the whole text'}`,
+      );
+    }
     lines.push(`${code(o.slot)} (${o.kind})${notes.length > 0 ? `, ${notes.join('; ')}` : ''}:`, '', mdFence(chars.length > SHOWN_TEXT_CLIP ? chars.slice(0, SHOWN_TEXT_CLIP).join('') : text, 'text'), '');
   }
   if (texts.length > MAX_LISTED_NAMES * 2) lines.push(`And ${texts.length - MAX_LISTED_NAMES * 2} more text objects, not listed.`, '');
+  return lines;
+}
+
+const MAX_NAMED_SLOTS = 12;
+
+/** `named "X" by the author` for a container the author named, else an empty string. Workbook text goes through `txtMax`. */
+function nameWords(plan: Plan, zoneId: string): string {
+  const name = plan.containers.get(zoneId)?.name;
+  return name != null && name.trim() !== '' ? `named "${txtMax(name, 80)}" by the author` : '';
+}
+/** The same in brackets after a zone id. */
+function namedBy(plan: Plan, zoneId: string): string {
+  const w = nameWords(plan, zoneId);
+  return w !== '' ? ` (${w})` : '';
+}
+
+/** The containers the author gave a name in Tableau's item hierarchy, with the objects directly inside each. */
+function sectionNamedContainers(plan: Plan): string[] {
+  const named = plan.dash.containers.filter((c) => c.name != null && c.name.trim() !== '');
+  if (named.length === 0) return [];
+  const inside = new Map<string, string[]>();
+  for (const o of plan.objectsInOrder) {
+    if (o.parentId == null) continue;
+    const list = inside.get(o.parentId) ?? [];
+    inside.set(o.parentId, list);
+    list.push(o.slot);
+  }
+  const lines = ['Containers the author named:'];
+  for (const c of named.slice(0, MAX_LISTED_NAMES * 2)) {
+    const slots = inside.get(c.id) ?? [];
+    const inner = c.childIds.filter((id) => plan.containers.has(id)).length;
+    const holds = slots.length > 0 ? `holds ${limited(slots.slice(0, MAX_NAMED_SLOTS).map(code), MAX_NAMED_SLOTS)}${slots.length > MAX_NAMED_SLOTS ? `, and ${slots.length - MAX_NAMED_SLOTS} more objects not listed` : ''}` : 'holds no object directly';
+    lines.push(`- zone ${txt(c.id)}, "${txtMax(c.name as string, 80)}", ${txt(c.flow)}: ${holds}${inner > 0 ? `; ${inner} container${inner === 1 ? '' : 's'} inside it` : ''}`);
+  }
+  if (named.length > MAX_LISTED_NAMES * 2) lines.push(`- and ${named.length - MAX_LISTED_NAMES * 2} more named containers, not listed`);
+  lines.push('');
   return lines;
 }
 
@@ -626,19 +854,22 @@ function sectionLayout(plan: Plan, framework: BriefFramework): string[] {
     if (dash.storyPoints.length === 0) lines.push('- none stored');
     lines.push('');
   }
-  // The wireframe's own object list repeats the table below, so it is cut off here.
-  const visible = dash.objects.filter((o) => !o.hidden);
-  const hiddenCount = dash.objects.filter((o) => o.hidden).length;
-  const wire = renderWireframeText(dash, { title: clipChars(dash.name, NAME_CLIP) }).split('\n');
-  const drop = visible.length + (hiddenCount > 0 ? 1 : 0) + 1;
-  lines.push(mdFence(wire.slice(0, Math.max(2, wire.length - drop)).join('\n')), '');
-
-  const shown = plan.objectsInOrder.filter(isShown);
-  lines.push(...table(['#', 'id', 'kind', 'label', 'position', 'size', 'notes'], layoutRows(shown, true)));
-  if (shown.length < plan.objectsInOrder.filter((o) => o.kind !== 'blank').length) {
-    lines.push('The # column counts every object in reading order. Hidden objects and objects with zero size are not in this table; they are listed below.', '');
+  // The wireframe's own object list repeats the table below, so it is left out.
+  lines.push(mdFence(renderWireframeText(dash, { title: clipChars(dash.name, NAME_CLIP), list: false })), '');
+  if (plan.objectsInOrder.some((o) => canBeShown(o) && o.hidden)) {
+    lines.push('The drawing leaves out every object that is stored as hidden. Objects that a rule or a show/hide button shows, and that are stored as hidden, are part of the dashboard. The table below has their position.', '');
   }
-  lines.push(...sectionTexts(plan));
+  if (plan.objectsInOrder.some((o) => o.collapsed != null)) {
+    lines.push('The drawing leaves out every object with no size, so it does not show a worksheet stored with no height or no width. Such a worksheet is part of the dashboard. The table below has its stored position and size.', '');
+  }
+
+  const shown = plan.objectsInOrder.filter(isPartOfDashboard);
+  lines.push(...table(['#', 'id', 'kind', 'label', 'position', 'size', 'notes'], layoutRows(shown, true)));
+  if (plan.objectsInOrder.some((o) => o.kind !== 'blank' && !isPartOfDashboard(o))) {
+    lines.push('The # column counts every object in reading order. This table leaves out objects with no size that are not collapsed worksheets, and hidden objects that nothing in the file shows; they are listed below.', '');
+  }
+  lines.push(...sectionNamedContainers(plan));
+  lines.push(...sectionTexts(plan, framework), ...sectionAddresses(plan));
 
   const flow = buildFlow(dash);
   if (framework === 'none') {
@@ -693,22 +924,22 @@ function sectionLayout(plan: Plan, framework: BriefFramework): string[] {
     for (const s of flow.backdrops) lines.push(`- ${nameOf(s)}`);
     lines.push('');
   }
-  const hidden = plan.objectsInOrder.filter((o) => o.hidden);
+  const hidden = plan.objectsInOrder.filter((o) => o.hidden && !isPartOfDashboard(o));
   if (hidden.length > 0) {
-    lines.push('Hidden objects, in the file but collapsed or switched off when it was saved:');
-    for (const o of hidden) lines.push(`- ${nameOf(o.slot)}, ${o.kind}`);
+    lines.push('Hidden objects that nothing in the file shows (no show/hide button and no rule):');
+    for (const o of hidden) lines.push(`- number ${o.order}: ${nameOf(o.slot)}, ${o.kind}`);
     lines.push('');
   }
-  const flat = plan.objectsInOrder.filter((o) => !o.hidden && isZeroSize(o));
+  const flat = plan.objectsInOrder.filter((o) => !o.hidden && !isPartOfDashboard(o));
   if (flat.length > 0) {
     lines.push('Objects with zero size in the saved file:');
-    for (const o of flat) lines.push(`- ${nameOf(o.slot)}, ${o.kind}`);
+    for (const o of flat) lines.push(`- number ${o.order}: ${nameOf(o.slot)}, ${o.kind}`);
     lines.push('');
   }
   const warnings = dash.diagnostics.warnings;
   if (warnings.length > 0) {
     lines.push('Layout warnings from the reader:');
-    for (const w of warnings) lines.push(`- ${txt(w)}`);
+    for (const w of warnings) lines.push(`- ${txtMax(w, 600)}`);
     lines.push('');
   }
   return lines;
@@ -777,21 +1008,42 @@ const isTruncation = (d: string | null): boolean => d != null && d.endsWith('-Tr
 /** The Detail shelf is stored as "lod"; that word reads like a level-of-detail expression. */
 const channelName = (c: string): string => (c === 'lod' ? 'detail' : c);
 
+/** The listed members of a filter, with the stored count when the reader holds fewer. */
+function memberPhrase(f: WorksheetFilterSpec): string {
+  const total = f.memberCount ?? f.members.length;
+  const first = f.members.slice(0, 10);
+  return `${f.exclude ? 'excludes' : 'keeps'} ${total} member${total === 1 ? '' : 's'}: ${first.map(code).join(', ')}${total > first.length ? `, and ${total - first.length} more` : ''}`;
+}
+
 /** A filter's saved facts, on one line. The reader's own sentence comes first; the old fields fill in when it has none. */
 function filterText(f: WorksheetFilterSpec): string {
   const bits = f.summary && f.summary.startsWith(f.kind) ? [] : [txt(f.kind)];
   if (f.isContext) bits.push('context filter');
+  const total = f.memberCount ?? f.members.length;
   if (f.summary) bits.push(txtMax(f.summary, 400));
   else {
-    if (f.members.length > 0) bits.push(`${f.exclude ? 'excludes' : 'keeps'} ${limited(f.members.map(code), 10)}`);
+    if (f.members.length > 0) bits.push(memberPhrase(f));
+    else if (f.selectionDetail) bits.push(txtMax(f.selectionDetail, 300));
     if (f.min != null || f.max != null) bits.push(`range ${f.min != null ? code(f.min) : 'open'} to ${f.max != null ? code(f.max) : 'open'}`);
   }
+  if (f.membersCut) bits.push(`the workbook stores ${total} members and the reader lists ${f.members.length} of them`);
   if (f.scope === 'datasource') bits.push(`stored once for every sheet that uses ${f.scopeDatasource ? txt(f.scopeDatasource) : 'its data source'}`);
   return bits.join('; ');
 }
 
 const filterSubject = (f: WorksheetFilterSpec): string =>
   code(f.field) + (f.derivation != null && f.derivation !== '' && f.derivation !== 'None' && f.derivation !== 'User' ? ` (${txt(f.derivation)})` : '');
+
+/** Pill names on the shelves and marks card that carry an aggregate, such as SUM(GDP). */
+function aggregatePills(spec: WorksheetSpec): string[] {
+  const out: string[] = [];
+  for (const ref of specFieldRefs(spec)) {
+    if (ref.derivation == null || !AGGREGATE_DERIVATIONS.has(ref.derivation)) continue;
+    const label = fieldLabel(ref);
+    if (!out.includes(label)) out.push(label);
+  }
+  return out;
+}
 
 function marksLine(spec: WorksheetSpec): string | null {
   if (spec.vizExtension != null || spec.markGrain === undefined) return null;
@@ -869,6 +1121,10 @@ function sectionCharts(plan: Plan): string[] {
     );
     const grain = marksLine(spec);
     if (grain) lines.push(grain);
+    const applied = spec.aggregated === false && spec.vizExtension == null ? aggregatePills(spec) : [];
+    if (applied.length > 0) {
+      lines.push(`- Aggregation: the view is stored as not aggregated, so the aggregate in the pill name (${limited(applied.map(code), 6)}) is not applied; each mark is one row.`);
+    }
     if (spec.labelsShown === true) lines.push('- Mark labels: shown');
     else if (spec.labelsShown === false) lines.push('- Mark labels: not shown');
     const shelf = (label: string, fields: FieldRef[], expression: string): void => {
@@ -889,12 +1145,18 @@ function sectionCharts(plan: Plan): string[] {
       const bits = [txt(s.kind)];
       if (s.direction) bits.push(s.direction);
       if (s.by) bits.push(`by ${code(s.by)}`);
-      if (s.manualOrder.length > 0) bits.push(`order ${limited(s.manualOrder.map(code), 10)}`);
+      if (s.manualOrder.length > 0) {
+        const count = s.manualOrderCount ?? s.manualOrder.length;
+        const first = s.manualOrder.slice(0, 10);
+        bits.push(`order of ${count} member${count === 1 ? '' : 's'}: ${first.map(code).join(', ')}${count > first.length ? `, and ${count - first.length} more` : ''}`);
+        if (count > s.manualOrder.length) bits.push(`the workbook stores ${count} and the reader lists ${s.manualOrder.length}`);
+      }
       lines.push(`- Sort on ${code(s.field)}: ${bits.join(', ')}`);
     }
     for (const f of spec.filters) {
       if (sharedKeys.has(filterKey(f))) continue;
-      const more = f.sharedWith.length > 0 ? `; the workbook also has it on ${f.sharedWith.length} other worksheet${f.sharedWith.length === 1 ? '' : 's'}` : '';
+      const others = f.sharedWithCount ?? f.sharedWith.length;
+      const more = others > 0 ? `; the workbook also has it on ${others} other worksheet${others === 1 ? '' : 's'}` : '';
       lines.push(`- Filter on ${filterSubject(f)}: ${filterText(f)}${more}`);
     }
     spec.panes.forEach((pane) => {
@@ -964,12 +1226,193 @@ function appliesText(sheets: string[], total: number, dataSource: string | null)
   return sheetListText(sheets, total);
 }
 
+const selectionOf = (f: WorksheetFilterSpec): string =>
+  f.summary ?? [f.kind, f.members.length > 0 ? memberPhrase(f) : f.selectionDetail].filter((x): x is string => x != null && x !== '').join('; ');
+
+/**
+ * Whether the filters on one field store different selections. Filters with another date part or
+ * aggregation (DAY, MONTH, YEAR of one date) are different filters, so each kind is compared on its own.
+ */
+function selectionsDiffer(stored: WorksheetFilterSpec[]): boolean {
+  if (stored.some((f) => f.selection === 'mixed')) return true;
+  const seen = new Map<string, string>();
+  for (const f of stored) {
+    const key = `${f.kind}\u0000${f.derivation ?? ''}`;
+    const text = `${selectionOf(f)}\u0000${f.selection ?? ''}`;
+    const prev = seen.get(key);
+    if (prev === undefined) seen.set(key, text);
+    else if (prev !== text) return true;
+  }
+  return false;
+}
+
+/** What the sheets that carry a card's field store as its saved selection; says so when they disagree. */
+function savedSelection(first: WorksheetFilterSpec, stored: WorksheetFilterSpec[]): string {
+  const differ = selectionsDiffer(stored);
+  const cut = first.membersCut ? `; the reader lists ${first.members.length} of them` : '';
+  return differ ? `${selectionOf(first)} (as stored on one sheet; the sheets store different selections, see the Filter lines of each sheet under Charts)${cut}` : `${selectionOf(first)}${cut}`;
+}
+
+const MAX_UNCONTROLLED = 40;
+
+/** Parameters a formula reads as [Parameters].[Parameter 1], by their stored internal name. A bounded scan, no pattern. */
+function parametersInFormula(formula: string, max = 50): string[] {
+  const out: string[] = [];
+  const key = '[Parameters].[';
+  let at = formula.indexOf(key);
+  while (at >= 0 && out.length < max) {
+    const start = at + key.length - 1;
+    const end = formula.indexOf(']', start + 1);
+    if (end < 0) break;
+    if (end - start <= NAME_CLIP) out.push(formula.slice(start, end + 1));
+    at = formula.indexOf(key, end + 1);
+  }
+  return out;
+}
+
+interface ParamUse {
+  param: Parameter;
+  calcs: CalcEntry[];
+  /** The same calculations as a set, so a long list is not searched for each addition. */
+  calcSet: Set<CalcEntry>;
+  setBy: ActionEntry[];
+  /** Other places on this dashboard that name it, as ready-to-print phrases. */
+  places: string[];
+  /** Slots of its control cards that are not part of the dashboard (hidden, and nothing shows them). */
+  deadControls: string[];
+}
+
+/**
+ * Parameters this dashboard uses and shows no control for. A parameter counts as used when a calculation on
+ * the dashboard reads it (this includes a calculation that only shows or hides a zone), a parameter action
+ * that starts here sets it, a show and hide rule is the parameter itself, or a shelf, mark, reference line,
+ * sheet title, text object or address names it. Not detected: a calculation typed on a shelf (the reader returns no
+ * formula for it) and a parameter named only inside a tooltip.
+ */
+function uncontrolledParameters(plan: Plan, input: BriefInput): ParamUse[] {
+  const params = input.workbook?.parameters ?? [];
+  if (params.length === 0) return [];
+  const byName = new Map<string, Parameter>();
+  for (const p of params) if (!byName.has(p.name)) byName.set(p.name, p);
+  // A control card that is hidden with nothing that shows it is no control: the viewer cannot use it.
+  const controlled = new Set<Parameter>();
+  const dead = new Map<Parameter, string[]>();
+  for (const o of plan.objectsInOrder) {
+    if (o.kind !== 'parameter') continue;
+    const p = findParameter(input.workbook, o);
+    if (!p) continue;
+    if (isPartOfDashboard(o)) controlled.add(p);
+    else dead.set(p, [...(dead.get(p) ?? []), o.slot]);
+  }
+  const uses = new Map<Parameter, ParamUse>();
+  const entry = (p: Parameter): ParamUse => {
+    let u = uses.get(p);
+    if (!u) {
+      u = { param: p, calcs: [], calcSet: new Set(), setBy: [], places: [], deadControls: [] };
+      uses.set(p, u);
+    }
+    return u;
+  };
+  const use = (name: string): ParamUse | null => {
+    const p = byName.get(name);
+    return !p || controlled.has(p) ? null : entry(p);
+  };
+  const place = (name: string, text: string): void => {
+    const u = use(name);
+    if (u && u.places.length < 10 && !u.places.includes(text)) u.places.push(text);
+  };
+  const byInternal = new Map<string, Parameter>();
+  for (const p of params) if (p.internal_name !== '' && !byInternal.has(p.internal_name)) byInternal.set(p.internal_name, p);
+  for (const c of plan.calcs) {
+    for (const n of c.field.parameter_dependencies) {
+      const u = use(n);
+      if (u && !u.calcSet.has(c)) {
+        u.calcSet.add(c);
+        u.calcs.push(c);
+      }
+    }
+    // A calculation behind a filter that the workbook's list lacks has a formula but no parameter list.
+    if (c.note != null && !c.adhoc) {
+      for (const internal of parametersInFormula(c.field.formula)) {
+        const p = byInternal.get(internal);
+        const u = p ? use(p.name) : null;
+        if (u && !u.calcSet.has(c)) {
+          u.calcSet.add(c);
+          u.calcs.push(c);
+        }
+      }
+    }
+  }
+  for (const e of plan.actions) {
+    if (e.action.kind === 'parameter' && e.action.parameter) use(e.action.parameter)?.setBy.push(e);
+    for (const n of e.action.urlInserts ?? []) place(n, `the address of ${code(e.id)}`);
+  }
+  for (const w of plan.dash.worksheets) {
+    const spec = plan.specs.get(w);
+    if (!spec) continue;
+    for (const ref of [...specFieldRefs(spec), ...specExtraRefs(spec).map((e) => e.ref)]) {
+      if (ref.source === 'parameter') place(ref.field, `the shelves, marks or filters of ${txt(w)}`);
+    }
+    for (const n of spec.titleInserts ?? []) place(n, `the title or caption of ${txt(w)}`);
+    for (const pane of spec.panes) {
+      for (const r of pane.referenceLines) {
+        for (const n of [r.axisField, r.value, r.computedFrom]) if (n) place(n, `a reference line of ${txt(w)}`);
+      }
+    }
+  }
+  for (const r of plan.rules) if (r.rule.kind === 'parameter') place(r.rule.field, `the show and hide rule of ${code(r.label)}`);
+  for (const o of plan.dash.objects) {
+    for (const n of o.textInserts ?? []) place(n, `the text of ${code(o.slot)}`);
+    for (const n of o.urlInserts ?? []) place(n, `the address of ${code(o.slot)}`);
+  }
+  for (const [p, slots] of dead) if (!controlled.has(p)) entry(p).deadControls = slots.slice(0, 10);
+  return params.filter((p) => uses.get(p) != null).map((p) => uses.get(p) as ParamUse);
+}
+
+/** Allowed values or range of a parameter, with stored string values taken out of their quotes. */
+function allowedText(p: Parameter): string {
+  if (!p.allowed_values) return rangeText(p);
+  const shown = p.allowed_values.slice(0, MAX_PARAM_VALUES).map((v) => code(unquote(v.value)) + (v.alias ? ` (${txt(v.alias)})` : ''));
+  const more = p.allowed_values.length > MAX_PARAM_VALUES ? `, and ${p.allowed_values.length - MAX_PARAM_VALUES} more (${p.allowed_values.length} in all)` : '';
+  return `Allowed: ${shown.join(', ')}${more}.`;
+}
+
+function sectionUncontrolled(plan: Plan, input: BriefInput): string[] {
+  const list = uncontrolledParameters(plan, input);
+  if (list.length === 0) return [];
+  const lines = [
+    'Parameters without a control on this dashboard:',
+    '',
+    'The viewer has no control for these parameters, so the app starts with the current value and only the actions listed with each one change it.',
+    '',
+  ];
+  const startsHere = new Set(plan.actions.map((e) => e.action));
+  for (const u of list.slice(0, MAX_UNCONTROLLED)) {
+    const p = u.param;
+    const reads = u.calcs.length > 0 ? `Read by ${limited(u.calcs.map((c) => code(c.id)), 10)}.` : 'No calculation on this dashboard reads it.';
+    const elsewhere = input.interactions.actions.filter((a) => a.kind === 'parameter' && a.parameter === p.name && !startsHere.has(a)).length;
+    const sets =
+      u.setBy.length > 0
+        ? `Set by ${limited(u.setBy.map((e) => code(e.id)), 10)}${elsewhere > 0 ? `, and by ${elsewhere} action${elsewhere === 1 ? '' : 's'} that start on other dashboards` : ''}.`
+        : `No action that starts on this dashboard sets it${elsewhere > 0 ? `; ${elsewhere} action${elsewhere === 1 ? '' : 's'} that start on other dashboards do` : ''}.`;
+    const also = u.places.length > 0 ? ` Also named in ${limited(u.places, 10)}.` : '';
+    const why =
+      u.deadControls.length > 0
+        ? ` No usable control: its ${u.deadControls.length === 1 ? 'control' : 'controls'} ${limited(u.deadControls.map(code), 10)} ${u.deadControls.length === 1 ? 'is' : 'are'} hidden in the saved file and nothing shows ${u.deadControls.length === 1 ? 'it' : 'them'}.`
+        : '';
+    lines.push(`- ${txt(p.name)}: type ${txt(p.datatype)}, current value ${code(unquote(p.value))}. ${allowedText(p)} ${reads} ${sets}${also}${why}`);
+  }
+  if (list.length > MAX_UNCONTROLLED) lines.push(`- and ${list.length - MAX_UNCONTROLLED} more parameters, not listed.`);
+  lines.push('');
+  return lines;
+}
+
 function sectionControls(plan: Plan, input: BriefInput): string[] {
   const lines = ['## Filters and parameters', ''];
   const filters = plan.objectsInOrder.filter((o) => o.kind === 'filter');
   const params = plan.objectsInOrder.filter((o) => o.kind === 'parameter');
   if (filters.length === 0 && params.length === 0) {
-    lines.push('This dashboard has no filter or parameter controls.', '');
+    lines.push('This dashboard has no filter or parameter controls.', '', ...sectionUncontrolled(plan, input));
     return lines;
   }
   const scopes = input.interactions.filterScopes.filter((s) => s.dashboard === plan.dash.name);
@@ -987,12 +1430,14 @@ function sectionControls(plan: Plan, input: BriefInput): string[] {
       let control = o.controlLabel ?? o.control ?? 'not named in the file';
       if (first?.kind === 'quantitative' && /slider/.test(control)) control = `range slider (quantitative filter; stored mode ${o.control ?? control})`;
       const opts = Object.entries(o.options).map(([k, v]) => `${k}=${v}`).join(' ');
+      const state = hiddenState(o);
+      const shownControl = opts ? `${control} (${opts})` : control;
       return [
         cellCode(o.slot),
         mdCell(field),
-        mdCell(opts ? `${control} (${opts})` : control, 300),
+        mdCell(state ? `${shownControl}; ${state}` : shownControl, 400),
         s || stored.length > 0 ? mdCell(appliesText(sheets, plan.dash.worksheets.length, dsFilter ? dsFilter.scopeDatasource ?? 'its data source' : null), 400) : 'not computed',
-        first ? mdCell(first.summary ?? first.kind, 300) : 'none stored',
+        first ? mdCell(savedSelection(first, stored), 400) : 'none stored',
         s?.ownerSheet ? mdCell(s.ownerSheet) : '-',
       ];
     });
@@ -1005,13 +1450,15 @@ function sectionControls(plan: Plan, input: BriefInput): string[] {
     for (const o of params) {
       const p = findParameter(input.workbook, o);
       const control = o.controlLabel ?? o.control ?? 'control type not named in the file';
+      const state = hiddenState(o);
+      const saved = state ? ` Saved state: ${txt(state)}.` : '';
       if (!p) {
-        lines.push(`- ${code(o.slot)}: ${txt(o.field ?? o.label)}, ${txt(control)}. No parameter details were available for it.`);
+        lines.push(`- ${code(o.slot)}: ${txt(o.field ?? o.label)}, ${txt(control)}. No parameter details were available for it.${saved}`);
         continue;
       }
       const values = p.allowed_values
         ? 'Allowed: ' + limited(
-            p.allowed_values.slice(0, MAX_PARAM_VALUES).map((v) => code(v.value) + (v.alias ? ` (${txt(v.alias)})` : '')),
+            p.allowed_values.slice(0, MAX_PARAM_VALUES).map((v) => code(unquote(v.value)) + (v.alias ? ` (${txt(v.alias)})` : '')),
             MAX_PARAM_VALUES,
           ) + (p.allowed_values.length > MAX_PARAM_VALUES ? `, and ${p.allowed_values.length - MAX_PARAM_VALUES} more (${p.allowed_values.length} in all)` : '') + '.'
         : rangeText(p);
@@ -1022,10 +1469,11 @@ function sectionControls(plan: Plan, input: BriefInput): string[] {
         dependants.length === 0
           ? 'No calculation reads it.'
           : `Read by ${ids.length > 0 ? ids.join(', ') : 'no calculation on this dashboard'}${rest > 0 ? `${ids.length > 0 ? ' and ' : '; '}${rest} other calculation${rest === 1 ? '' : 's'} in the workbook` : ''}.`;
-      lines.push(`- ${code(o.slot)}: ${txt(p.name)}, type ${txt(p.datatype)}, ${txt(control)}. Current value ${code(p.value)}. ${values} ${dep}`);
+      lines.push(`- ${code(o.slot)}: ${txt(p.name)}, type ${txt(p.datatype)}, ${txt(control)}. Current value ${code(unquote(p.value))}. ${values} ${dep}${saved}`);
     }
     lines.push('');
   }
+  lines.push(...sectionUncontrolled(plan, input));
   return lines;
 }
 
@@ -1091,10 +1539,126 @@ function actionExtras(a: WorkbookAction): string {
   return bits.join('; ');
 }
 
+/** Whether the box of a rule object overlaps the box of another object. A bounded pass: rules times objects. */
+function ruleOverlaps(plan: Plan): boolean {
+  const boxes = plan.objectsInOrder.filter((o) => o.kind !== 'blank' && !isZeroSize(o));
+  for (const r of plan.objectsInOrder) {
+    if (r.shownWhile == null || isZeroSize(r)) continue;
+    const a = r.rect;
+    for (const o of boxes) {
+      if (o === r) continue;
+      const b = o.rect;
+      if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) return true;
+    }
+  }
+  return false;
+}
+
+/** What each show and hide rule of the dashboard is tied to, and the state the file was saved in. */
+function sectionRules(plan: Plan, input: BriefInput): string[] {
+  if (plan.rules.length === 0) return [];
+  const find = calcLookup(plan);
+  const lines = [
+    'Show and hide rules:',
+    '',
+    'Tableau ties a zone to one field, a true or false parameter or calculation. It shows the zone while the field is true and hides it otherwise. The file stores which field, and no comparison. A zone whose field was false when the file was saved is stored as hidden, so an object stored as hidden that has a rule is part of the dashboard and is not left out. Build each one to appear and disappear with its field.',
+    '',
+  ];
+  for (const r of plan.rules.slice(0, MAX_LISTED_NAMES * 2)) {
+    const f = r.rule;
+    let what: string;
+    if (f.kind === 'parameter') {
+      const p = (input.workbook?.parameters ?? []).find((x) => x.name === f.field);
+      what = p ? `a parameter, current value ${code(unquote(p.value))}` : 'a parameter that is not in the workbook parameter list';
+    } else if (f.kind === 'calculation') {
+      const hit = find(f.field, f.datasource);
+      what = hit ? `the calculation ${code(hit.id)}` : 'a calculation that is not in the calculation list of this brief';
+    } else {
+      what = 'a field of the data';
+    }
+    const subject = r.container ? `${code(r.label)}${namedBy(plan, f.zoneId)}${r.slots.length > 0 ? `, which holds ${limited(r.slots.map(code), 10)}` : ', which holds no object'}` : code(r.label);
+    lines.push(`- ${subject}: shown only while ${code(f.field)} is true. The field is ${what}. ${r.hidden ? 'Stored as hidden' : 'Shown in the saved file'}.`);
+  }
+  if (plan.rules.length > MAX_LISTED_NAMES * 2) lines.push(`- and ${plan.rules.length - MAX_LISTED_NAMES * 2} more rules, not listed.`);
+  lines.push('');
+  if (ruleOverlaps(plan)) {
+    lines.push('Objects with a rule can share one box, where the rule swaps them, or float above the rest, where the rule opens a panel. Their boxes overlap other boxes on purpose.', '');
+  }
+  return lines;
+}
+
+const MAX_SWAP_SHEETS = 40;
+const MAX_SWAP_NEIGHBORS = 10;
+const MAX_SWAP_FILTERS = 5;
+
+/**
+ * The worksheets stored with no height or no width: what the file says, what Tableau does with it, and the filter
+ * that looks like the switch. A switch is named only when a neighbor worksheet filters the same field and the
+ * two store different selections; nothing is guessed from the names.
+ */
+function sectionSheetSwaps(plan: Plan): string[] {
+  const closed = plan.objectsInOrder.filter((o) => o.collapsed != null);
+  if (closed.length === 0) return [];
+  const find = calcLookup(plan);
+  const bySlot = new Map<string, LayoutObject>();
+  for (const o of plan.objectsInOrder) bySlot.set(o.slot, o);
+  const lines = [
+    'Sheet swaps:',
+    '',
+    'The file stores each worksheet below with no height or no width. Tableau gives a worksheet in a layout container no space while its filters leave it nothing to show, so the other objects in the container take the room. The worksheet is part of the dashboard: it is the closed side of a sheet swap. Build it to take the place of the neighbor it is swapped with when its filters let rows through, and to give up the room otherwise.',
+    '',
+  ];
+  const filterKey = (f: WorksheetFilterSpec): string => `${f.field}\u0000${f.derivation ?? ''}`;
+  for (const o of closed.slice(0, MAX_SWAP_SHEETS)) {
+    const c = o.collapsed as CollapsedSheet;
+    lines.push(`- ${code(o.slot)}: stored with ${noSizeWords(c)}, in zone ${txt(c.containerId)}${namedBy(plan, c.containerId)}; ${neighborWords(c, code)}.`);
+    const own = o.sheet != null ? plan.specs.get(o.sheet) : undefined;
+    const ownFilters = new Map<string, WorksheetFilterSpec>();
+    for (const f of own?.filters ?? []) if (!ownFilters.has(filterKey(f))) ownFilters.set(filterKey(f), f);
+    let shared = 0;
+    let switches = 0;
+    const sameFields: string[] = [];
+    for (const slot of c.with.slice(0, MAX_SWAP_NEIGHBORS)) {
+      const n = bySlot.get(slot);
+      if (n == null || n.kind !== 'sheet' || n.sheet == null || n.sheet === o.sheet) continue;
+      const state = n.collapsed != null ? 'also stored with no size' : n.hidden ? 'stored as hidden' : 'shown in the saved file';
+      const seen = new Set<string>();
+      for (const nf of plan.specs.get(n.sheet)?.filters ?? []) {
+        const key = filterKey(nf);
+        const cf = ownFilters.get(key);
+        if (cf == null || seen.has(key)) continue;
+        seen.add(key);
+        shared++;
+        if (filterText(cf) === filterText(nf)) {
+          if (sameFields.length < MAX_SWAP_FILTERS && !sameFields.includes(nf.field)) sameFields.push(nf.field);
+          continue;
+        }
+        if (++switches > MAX_SWAP_FILTERS) continue;
+        const hit = find(nf.field, null);
+        lines.push(
+          `  - Filter on ${filterSubject(nf)}${hit ? ` (the calculation ${code(hit.id)})` : ''} is also on ${code(n.slot)}, with another saved selection. ` +
+            `${code(o.slot)} (closed): ${filterText(cf)}. ${code(n.slot)} (${state}): ${filterText(nf)}.`,
+        );
+      }
+    }
+    if (switches > MAX_SWAP_FILTERS) lines.push(`  - and ${switches - MAX_SWAP_FILTERS} more filters with another saved selection, not listed.`);
+    if (switches === 0) {
+      const where = o.sheet != null ? `the Filter lines of ${txt(o.sheet)} under Charts` : 'the Filter lines of its worksheet under Charts';
+      lines.push(
+        shared === 0
+          ? `  - The file does not show which filter is the switch: no worksheet in the same container has a filter on a field that this worksheet also filters. See ${where}.`
+          : `  - The file does not show which filter is the switch: the worksheets in the same container filter ${limited(sameFields.map(code), MAX_SWAP_FILTERS)} with the same saved selection. See ${where}.`,
+      );
+    }
+  }
+  if (closed.length > MAX_SWAP_SHEETS) lines.push(`- and ${closed.length - MAX_SWAP_SHEETS} more worksheets stored with no size, not listed.`);
+  lines.push('');
+  return lines;
+}
+
 function sectionInteractions(plan: Plan, input: BriefInput): string[] {
   const lines = ['## Interactions', ''];
   const buttons = plan.objectsInOrder.filter((o) => o.kind === 'button');
-  const dynamic = [...plan.objectsInOrder, ...plan.dash.containers].filter((o) => o.visibleWhen);
   if (plan.actions.length === 0) {
     lines.push('No actions are stored for this dashboard.', '');
   } else {
@@ -1116,7 +1680,7 @@ function sectionInteractions(plan: Plan, input: BriefInput): string[] {
     lines.push(...table(['id', 'kind', 'trigger', 'source', 'target', 'fields', 'on clear', 'other stored facts'], rows));
     lines.push('A dash means the file records nothing for that cell. On clear and the other facts are the stored words, not Tableau menu names.', '');
     for (const { action: a, id } of plan.actions) {
-      if (a.kind === 'url' && a.url) lines.push(`- ${code(id)} URL: ${codeMax(a.url, 500)}`);
+      if (a.kind === 'url' && a.url) lines.push(`- ${code(id)} URL: ${codeMax(a.url, 500)}${insertsText(a.urlInserts)}`);
     }
     if (plan.actions.some(({ action: a }) => a.kind === 'url' && a.url)) lines.push('');
   }
@@ -1131,6 +1695,16 @@ function sectionInteractions(plan: Plan, input: BriefInput): string[] {
   if (buttons.length > 0) {
     const slotOf = new Map<string, string>();
     for (const o of plan.dash.objects) slotOf.set(o.id, o.slot);
+    // The objects each button shows and hides, counted from what the reader marked, and how many were closed when saved.
+    const toggled = new Map<string, { total: number; hidden: number }>();
+    for (const t of plan.dash.objects) {
+      for (const b of t.toggledBy ?? []) {
+        const c = toggled.get(b) ?? { total: 0, hidden: 0 };
+        toggled.set(b, c);
+        c.total++;
+        if (t.hidden) c.hidden++;
+      }
+    }
     lines.push('Buttons:');
     for (const o of buttons) {
       const b = o.button;
@@ -1141,21 +1715,27 @@ function sectionInteractions(plan: Plan, input: BriefInput): string[] {
         const names = b.toggles.map((z, i) => {
           const t = b.toggleTargets?.[i];
           if (t && !t.found) return `zone ${txt(z)}, which is no longer in the file`;
-          if (t && t.slots.length > 0) return t.slots.map(code).join(' and ') + (t.slotsCut ? ' and more' : '');
-          if (t) return `zone ${txt(z)}, which holds no object`;
+          if (t && t.slots.length > 0) {
+            const name = nameWords(plan, z);
+            return t.slots.map(code).join(' and ') + (t.slotsCut ? ' and more' : '') + (name !== '' ? ` (zone ${txt(z)}, ${name})` : '');
+          }
+          if (t) return `zone ${txt(z)}${namedBy(plan, z)}, which holds no object`;
           return slotOf.has(z) ? code(slotOf.get(z) as string) : `zone ${txt(z)}`;
         });
         what = `shows or hides ${names.length > 0 ? names.join('; ') : 'zones not named in the file'}`;
+        const c = toggled.get(o.slot);
+        if (c && c.total > 0) {
+          const who = c.total === 1 ? 'the object is' : `all ${c.total} objects are`;
+          if (c.hidden === 0) what += `. Saved state: ${who} shown`;
+          else if (c.hidden === c.total) what += `. Saved state: ${who} stored as hidden, so the panel was closed when the file was saved`;
+          else what += `. Saved state: ${c.hidden} of ${c.total} objects are stored as hidden, the rest are shown`;
+        }
       }
       lines.push(`- ${code(o.slot)} ${txt(o.label)}: ${what}`);
     }
     lines.push('');
   }
-  if (dynamic.length > 0) {
-    lines.push('Zones shown only when a field is true:');
-    for (const z of dynamic) lines.push(`- ${code('slot' in z ? z.slot : `zone ${z.id}`)} is shown when ${code(z.visibleWhen ?? '')}`);
-    lines.push('');
-  }
+  lines.push(...sectionRules(plan, input), ...sectionSheetSwaps(plan));
   if (input.interactions.notes.length > 0) {
     lines.push('Notes from the reader:');
     for (const n of input.interactions.notes) lines.push(`- ${txtMax(n, 400)}`);
@@ -1214,8 +1794,19 @@ function sectionCalcs(plan: Plan, input: BriefInput): string[] {
       lines.push(`- Found because ${c.note ?? 'a sheet uses it'}.`);
     } else {
       lines.push(`- Kind: ${calcKind(f)}. Data source: ${txt(f.datasource)}.`);
-      lines.push(`- ${c.direct ? 'Used directly by a sheet or filter on this dashboard.' : 'Only reached through another calculation.'}${c.note ? ` Found ${txt(c.note)}.` : ''}`);
+      const named: string[] = [];
+      if (c.via && c.via.sort.length > 0) named.push(`named in a stored sort order (${limited(c.via.sort.map(txt), 8)})`);
+      if (c.via && c.via.filter.length > 0) named.push(`named by a filter, in its expression or its Measure Names list (${limited(c.via.filter.map(txt), 8)})`);
+      const reach = c.via
+        ? `Not on a shelf, marks card or filter field of this dashboard; ${named.join('; ')}.`
+        : c.ruleOnly
+          ? 'Not on a shelf, marks card or filter field of this dashboard; it is the field of a show and hide rule.'
+          : c.direct
+            ? 'Used directly by a sheet or filter on this dashboard.'
+            : 'Only reached through another calculation.';
+      lines.push(`- ${reach}${c.note ? ` Found ${txt(c.note)}.` : ''}`);
     }
+    if (c.shows && c.shows.length > 0) lines.push(`- Shows and hides: ${limited(c.shows.map(code), 20)}. Each is shown only while this calculation is true (see Show and hide rules under Interactions).`);
     const deps = f.ingredients.map((n) => {
       const hit = byName(n, f.datasource);
       return code(n) + (hit ? ` (${code(hit.id)})` : '');
@@ -1259,6 +1850,11 @@ interface ColumnUse {
   type: string | null;
   role: string | null;
   aliases: { member: string; alias: string }[];
+  /** False when the only reads are a filter expression or a stored sort order. */
+  direct: boolean;
+  /** Sheets whose filter expression names the column, and sheets whose stored sort order names it. */
+  viaFilter: string[];
+  viaSort: string[];
 }
 
 /** The columns of one data source: the data model's list when it has one, else the workbook's own column list. */
@@ -1325,6 +1921,9 @@ function columnsRead(plan: Plan, input: BriefInput): Map<string, ColumnUse[]> {
       // The data source's column list wins; a sheet's own reference fills what it leaves blank.
       if (prev.type == null) prev.type = use.type;
       if (prev.role == null) prev.role = use.role;
+      prev.direct = prev.direct || use.direct;
+      for (const s of use.viaFilter) if (!prev.viaFilter.includes(s)) prev.viaFilter.push(s);
+      for (const s of use.viaSort) if (!prev.viaSort.includes(s)) prev.viaSort.push(s);
     }
   };
   const fromColumn = (c: DataColumn): ColumnUse => ({
@@ -1335,8 +1934,11 @@ function columnsRead(plan: Plan, input: BriefInput): Map<string, ColumnUse[]> {
     type: c.datatype,
     role: c.role,
     aliases: c.aliases ?? [],
+    direct: true,
+    viaFilter: [],
+    viaSort: [],
   });
-  const addName = (name: string, from: typeof lookups, ref?: FieldRef): boolean => {
+  const addName = (name: string, from: typeof lookups, ref?: FieldRef, via?: { kind: 'filter' | 'sort'; sheet: string }): boolean => {
     if (PSEUDO_NAMES.has(name)) return true;
     let hit = false;
     for (const l of from) {
@@ -1345,6 +1947,10 @@ function columnsRead(plan: Plan, input: BriefInput): Map<string, ColumnUse[]> {
         if (ref) {
           use.type = use.type ?? ref.dataType;
           use.role = use.role ?? ref.role;
+        }
+        if (via) {
+          use.direct = false;
+          (via.kind === 'filter' ? use.viaFilter : use.viaSort).push(via.sheet);
         }
         put(l.entry, use);
         hit = true;
@@ -1363,7 +1969,7 @@ function columnsRead(plan: Plan, input: BriefInput): Map<string, ColumnUse[]> {
       const from = own ? [own] : here;
       if (addName(ref.field, from, ref) || from.length === 0 || from.some((l) => l.notPlain.has(ref.field))) continue;
       // The data source does not list it: keep what the shelf says, and say the rest is not stored.
-      put(from[0].entry, { caption: null, name: ref.field, remoteName: null, table: null, type: ref.dataType, role: ref.role, aliases: [] });
+      put(from[0].entry, { caption: null, name: ref.field, remoteName: null, table: null, type: ref.dataType, role: ref.role, aliases: [], direct: true, viaFilter: [], viaSort: [] });
     }
     for (const f of spec.filters) {
       const scoped = f.scopeDatasource ? entryFor(f.scopeDatasource) : null;
@@ -1373,6 +1979,31 @@ function columnsRead(plan: Plan, input: BriefInput): Map<string, ColumnUse[]> {
       addName(n, here);
       const inner = innerName(n);
       if (inner) addName(inner, here);
+    }
+  }
+  // Reads that only a filter expression or a stored sort order makes come after the sheets' own reads, so the list keeps its order of first use.
+  for (const w of plan.dash.worksheets) {
+    const spec = plan.specs.get(w);
+    if (!spec) continue;
+    const here = sheetEntries(spec);
+    for (const { ref, via } of specExtraRefs(spec)) {
+      if (ref.source !== 'field' || PSEUDO_NAMES.has(ref.field)) continue;
+      const own = entryFor(ref.datasource);
+      const from = own ? [own] : here;
+      const mark = { kind: via, sheet: w };
+      if (addName(ref.field, from, ref, mark) || from.length === 0 || from.some((l) => l.notPlain.has(ref.field))) continue;
+      put(from[0].entry, {
+        caption: null,
+        name: ref.field,
+        remoteName: null,
+        table: null,
+        type: ref.dataType,
+        role: ref.role,
+        aliases: [],
+        direct: false,
+        viaFilter: via === 'filter' ? [w] : [],
+        viaSort: via === 'sort' ? [w] : [],
+      });
     }
   }
   for (const o of plan.objectsInOrder) {
@@ -1388,6 +2019,40 @@ function columnsRead(plan: Plan, input: BriefInput): Map<string, ColumnUse[]> {
   const result = new Map<string, ColumnUse[]>();
   for (const [caption, per] of out) result.set(caption, [...per.values()]);
   return result;
+}
+
+const MAX_GENERATED = 30;
+
+/**
+ * Fields Tableau makes itself (Number of Records, Latitude (generated), the row count of a table) that the
+ * dashboard's sheets use. They are not columns of the data, so the column tables above leave them out.
+ */
+function sectionGenerated(plan: Plan, input: BriefInput): string[] {
+  const found = new Map<string, { ref: FieldRef; sheets: string[] }>();
+  for (const w of plan.dash.worksheets) {
+    const spec = plan.specs.get(w);
+    if (!spec) continue;
+    for (const ref of [...specFieldRefs(spec), ...specExtraRefs(spec).map((e) => e.ref)]) {
+      if (ref.source !== 'generated') continue;
+      const key = `${ref.datasource ?? ''}\u0000${ref.field}`;
+      const hit = found.get(key);
+      if (!hit) found.set(key, { ref, sheets: [w] });
+      else if (!hit.sheets.includes(w)) hit.sheets.push(w);
+    }
+  }
+  if (found.size === 0) return [];
+  const index = indexCalcs(input.workbook);
+  const lines = ['Generated by Tableau, not columns of the data:'];
+  for (const { ref, sheets } of [...found.values()].slice(0, MAX_GENERATED)) {
+    // Only a calculation the file itself stores with the formula 1 says what the value is; otherwise the name stands alone.
+    const stored = lookupCalc(index, ref.field, ref.datasource);
+    const one = stored.length > 0 && stored.every((f) => f.formula.trim() === '1');
+    const from = ref.datasource != null ? `, data source ${txt(ref.datasource)}` : '';
+    lines.push(`- ${code(ref.field)}${from}: used by ${limited(sheets.map(txt), 10)}${one ? '. The file stores the formula `1` for it, so its value is 1 on every row' : ''}`);
+  }
+  if (found.size > MAX_GENERATED) lines.push(`- and ${found.size - MAX_GENERATED} more`);
+  lines.push('');
+  return lines;
 }
 
 /** A physical table name without its brackets, to compare with the display name. */
@@ -1437,6 +2102,18 @@ function sectionData(plan: Plan, input: BriefInput): string[] {
       lines.push(...table(['caption', 'name in the data', 'table', 'type', 'role'], rows));
       if (cols.length > MAX_COLUMNS) lines.push(`And ${cols.length - MAX_COLUMNS} more columns, not listed.`, '');
       lines.push('Caption is the name Tableau shows. "(local)" means the file stores no remote name for the column, so the name given is the one Tableau uses inside the workbook; the database name may differ.', '');
+      const indirect = cols.slice(0, MAX_COLUMNS).filter((c) => !c.direct);
+      if (indirect.length > 0) {
+        lines.push('Columns that no shelf or marks card of this dashboard uses, but a sheet names elsewhere:');
+        for (const c of indirect.slice(0, MAX_LISTED_NAMES)) {
+          const where: string[] = [];
+          if (c.viaFilter.length > 0) where.push(`named by a filter, in its expression or its Measure Names list (${limited(c.viaFilter.map(txt), 8)})`);
+          if (c.viaSort.length > 0) where.push(`named in a stored sort order (${limited(c.viaSort.map(txt), 8)})`);
+          lines.push(`- ${code(c.caption ?? c.name)}: ${where.join('; ')}`);
+        }
+        if (indirect.length > MAX_LISTED_NAMES) lines.push(`- and ${indirect.length - MAX_LISTED_NAMES} more`);
+        lines.push('');
+      }
       const aliased = cols.filter((c) => c.aliases.length > 0).slice(0, MAX_ALIAS_COLUMNS);
       if (aliased.length > 0) {
         lines.push('Member aliases stored on these columns (a value is shown under another name):');
@@ -1454,6 +2131,7 @@ function sectionData(plan: Plan, input: BriefInput): string[] {
       if (chars.length > SQL_CLIP) lines.push(`SQL clipped: the first ${SQL_CLIP} of ${chars.length} characters are shown.`, '');
     }
   }
+  lines.push(...sectionGenerated(plan, input));
   return lines;
 }
 
@@ -1526,8 +2204,33 @@ function deviceBlock(dev: DeviceLayout): string[] {
     });
     lines.push('', 'Tableau stacks these objects at the device width and stores no positions for them. The boxes in the file are the desktop boxes and are not shown here.', '');
   } else {
-    const shown = [...dev.objects].filter(isShown).sort((a, b) => a.order - b.order);
+    const shown = [...dev.objects].filter(isPartOfDashboard).sort((a, b) => a.order - b.order);
     lines.push(...table(['#', 'id', 'kind', 'label', 'position', 'size'], layoutRows(shown, false)));
+  }
+  const ruled = [...dev.objects].filter((o) => o.kind !== 'blank' && canBeShown(o)).sort((a, b) => a.order - b.order);
+  if (ruled.length > 0) {
+    lines.push('Objects in this layout that a rule or a show/hide button shows. They are part of the layout whether or not they are stored as hidden:');
+    for (const o of ruled.slice(0, MAX_LISTED_NAMES * 2)) {
+      const r = o.shownWhile;
+      const parts: string[] = [];
+      if (r) parts.push(`shown only while ${code(r.field)} is true${o.hidden ? ', stored as hidden' : ''}${r.own ? '' : ' (rule of the enclosing container)'}`);
+      else if (o.hidden) parts.push('stored as hidden');
+      const byButton = buttonWords(o);
+      if (byButton) parts.push(txt(byButton));
+      lines.push(`- ${code(o.slot)}: ${parts.join('; ')}`);
+    }
+    if (ruled.length > MAX_LISTED_NAMES * 2) lines.push(`- and ${ruled.length - MAX_LISTED_NAMES * 2} more`);
+    lines.push('');
+  }
+  const closed = [...dev.objects].filter((o) => o.collapsed != null).sort((a, b) => a.order - b.order);
+  if (closed.length > 0) {
+    lines.push('Worksheets in this layout that the file stores with no height or no width. Each is the closed side of a sheet swap and is part of the layout:');
+    for (const o of closed.slice(0, MAX_LISTED_NAMES * 2)) {
+      const c = o.collapsed as CollapsedSheet;
+      lines.push(`- ${code(o.slot)}: ${txt(collapsedWords(c))}; ${neighborWords(c, code)}`);
+    }
+    if (closed.length > MAX_LISTED_NAMES * 2) lines.push(`- and ${closed.length - MAX_LISTED_NAMES * 2} more`);
+    lines.push('');
   }
   return lines;
 }
@@ -1536,9 +2239,9 @@ function sectionDevices(plan: Plan): string[] {
   return ['## Phone and tablet layouts', '', ...plan.dash.devices.flatMap(deviceBlock)];
 }
 
-/** Tableau stores a string value with double quotes around it; the app needs the bare text. */
+/** Tableau stores a string value with double quotes around it and its own escapes inside; the app needs the bare text. */
 function unquote(v: string): string {
-  return v.length >= 2 && v.startsWith('"') && v.endsWith('"') ? v.slice(1, -1) : v;
+  return unquoteStored(v);
 }
 
 function sheetSummary(spec: WorksheetSpec): string {
@@ -1586,6 +2289,11 @@ function slotHints(plan: Plan, input: BriefInput): Map<string, SlotHint> {
       if (f.members.length > 0) {
         hint.members = f.members.slice(0, MAX_SLOT_MEMBERS).map((m) => clipChars(unquote(m), 200));
         hint.excludeMembers = f.exclude;
+        const total = f.memberCount ?? f.members.length;
+        if (total > hint.members.length) hint.membersTotal = total;
+      } else if (f.selection !== undefined) {
+        const stored = filtersOnField(plan, o.field ?? o.label, scope?.ownerSheet ?? o.sheet);
+        hint.selection = selectionsDiffer(stored) ? 'mixed' : f.selection;
       }
       hints.set(o.slot, hint);
     } else if (o.kind === 'parameter') {
@@ -1639,14 +2347,34 @@ function sectionNotCovered(plan: Plan): string[] {
     '- The data itself.',
     '- Hidden and collapsed objects reflect the state the file was saved in.',
   ];
+  const hiddenButShown = plan.objectsInOrder.some((o) => canBeShown(o) && o.hidden);
+  const closedSheets = plan.objectsInOrder.some((o) => o.collapsed != null);
+  if (hiddenButShown || closedSheets) {
+    const what = [
+      hiddenButShown ? 'An object that a rule or a show/hide button shows is not left out when it is stored as hidden' : '',
+      closedSheets ? `${hiddenButShown ? 'and a' : 'A'} worksheet stored with no height or no width (the closed side of a sheet swap) is not left out` : '',
+    ];
+    lines.push(`- ${what.filter((w) => w !== '').join(', ')}: ${hiddenButShown && closedSheets ? 'they are' : 'it is'} in the layout table and the checklist.`);
+  }
   if (specs.some((sp) => sp.labelsShown == null)) lines.push('- Whether mark labels are shown, on the sheets where the file does not say.');
   if (specs.some((sp) => sp.vizExtension != null)) lines.push('- The settings inside a viz extension.');
   lines.push('');
   return lines;
 }
 
-function sectionChecklist(items: ManifestItem[]): string[] {
-  const line = (i: ManifestItem): string => `- [ ] ${code(i.id)} (${i.kind}): ${txt(i.label)}${!i.required && i.detail ? `, ${txt(i.detail)}` : ''}`;
+function sectionChecklist(plan: Plan): string[] {
+  const { items } = plan;
+  // A required object that a rule or a button shows keeps its rule or button on its line, so the line says why it
+  // may be stored as hidden. The plan's objects are looked up by slot, which is the item id.
+  const shownBy = new Set(plan.objectsInOrder.filter(canBeShown).map((o) => o.slot));
+  const closedBy = new Map<string, LayoutObject>();
+  for (const o of plan.objectsInOrder) if (o.collapsed != null) closedBy.set(o.slot, o);
+  const detailOf = (i: ManifestItem): string => {
+    const closed = i.evidence === 'slot' ? closedBy.get(i.id) : undefined;
+    return closed ? collapsedDetail(closed, code, txt) : txt(i.detail ?? '');
+  };
+  const line = (i: ManifestItem): string =>
+    `- [ ] ${code(i.id)} (${i.kind}): ${txt(i.label)}${i.detail && (!i.required || (i.evidence === 'slot' && (shownBy.has(i.id) || closedBy.has(i.id)))) ? `, ${detailOf(i)}` : ''}`;
   const lines = ['## Checklist', '', ...items.filter((i) => i.required).map(line), ''];
   const optional = items.filter((i) => !i.required);
   if (optional.length > 0) lines.push('### Optional', '', ...optional.map(line), '');
@@ -1698,7 +2426,7 @@ export function buildMigrationBrief(
   if (platform === 'databricks-apps') lines.push(...sectionDatabricks(framework));
   if (dash.devices.length > 0) lines.push(...sectionDevices(plan));
   if (framework !== 'none') lines.push(...sectionStarter(plan, input, framework, platform));
-  lines.push(...sectionNotCovered(plan), ...sectionChecklist(plan.items));
+  lines.push(...sectionNotCovered(plan), ...sectionChecklist(plan));
 
   // Collapse runs of blank lines between blocks. Fenced blocks are single entries, so their content is never touched.
   const tight = lines.filter((l, i) => !(l === '' && (lines[i - 1] === '' || i === lines.length - 1)));

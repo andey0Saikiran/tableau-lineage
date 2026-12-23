@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { extractFromXml, readTwbXml, TableauExtractionError } from '../lib/extractor';
+import { extractFromXml, MAX_TWB_BYTES, readTwbXml, TableauExtractionError } from '../lib/extractor';
 import { extractSqlFromXml } from '../lib/sqlExtractor';
 import type { SqlExtractResult } from '../lib/sqlExtractor';
 import { extractFiltersFromXml, extractWorksheetsFromXml } from '../lib/filterExtractor';
@@ -9,7 +9,7 @@ import { extractDashboardsFromXml, extractProvenanceFromXml } from '../lib/dashb
 import type { DashboardExtractResult, ProvenanceExtractResult } from '../lib/dashboardExtractor';
 import type { ExtractResult } from '../lib/types';
 
-// 500 MB: safe because only the .twb XML inside is ever decompressed — the
+// 500 MB: safe because only the .twb XML inside is ever decompressed. The
 // bundled data extract (what makes big .twbx files big) is skipped entirely.
 const MAX_BYTES = 500 * 1024 * 1024;
 
@@ -46,9 +46,14 @@ const INITIAL: WorkbookState = {
 
 /** The workbook XML of an uploaded file: a .twb is the XML itself, a .twbx is a zip around it. */
 export function workbookXml(fileName: string, buffer: ArrayBuffer): string {
-  return /\.twb$/i.test(fileName)
-    ? new TextDecoder('utf-8').decode(new Uint8Array(buffer))
-    : readTwbXml(buffer);
+  if (!/\.twb$/i.test(fileName)) return readTwbXml(buffer);
+  // The same limit the packaged path applies to the XML inside a .twbx.
+  if (buffer.byteLength > MAX_TWB_BYTES) {
+    throw new TableauExtractionError(
+      `This .twb is larger than ${Math.round(MAX_TWB_BYTES / (1024 * 1024))} MB, which is too large to parse.`,
+    );
+  }
+  return new TextDecoder('utf-8').decode(new Uint8Array(buffer));
 }
 
 /**
@@ -65,7 +70,7 @@ export function errorKeyFor(err: unknown): 'noCalcFields' | 'notAWorkbook' | 'pr
 
 /**
  * Parses a .twbx or .twb entirely in the browser. The ArrayBuffer is read locally and
- * never sent anywhere — this hook makes no network requests.
+ * never sent anywhere: this hook makes no network requests.
  */
 export function useWorkbook() {
   const [state, setState] = useState<WorkbookState>(INITIAL);

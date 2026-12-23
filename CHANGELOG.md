@@ -41,9 +41,9 @@ Fixed before release (found by testing the five new tools on 283 public workbook
 - Parameters are listed once. Copies of a parameter inside a data source no longer count as
   calculated fields, and the data source count now includes every data source except Parameters.
 - A file whose root element is not `<workbook>` is refused with a message that says so. It used to
-  load as an empty workbook. A workbook with more than 150 MB of XML or more than 500,000 XML
-  elements is refused with a message that gives the count. The largest of the 283 test workbooks
-  has 4,093 elements.
+  load as an empty workbook. A workbook with more than 150 MB of XML is refused with a message
+  that names the 150 MB limit. One with more than 500,000 XML elements is refused with a message
+  that gives the count. The largest of the 283 test workbooks has 4,091 elements.
 - Dashboard text and title objects can hold up to 5000 characters, and data inserts show the
   field caption instead of an internal id. Actions with long exclude lists keep every sheet.
 - Streamlit starter code: date filters are date ranges, every container sets `border=False`, and
@@ -58,7 +58,8 @@ Fixed before release (found by testing the five new tools on 283 public workbook
 - Compare prints a filter range as `range 100 to 5000` instead of using a dash.
 - Header buttons have names for screen readers on narrow screens. The results and Compare views
   have a top heading and no skipped heading levels. Keyboard focus on "Choose file" is visible.
-- Download and copy messages follow the chosen language. The announcement bar says what is new in
+- Download and copy messages follow the chosen language, including Hindi, Telugu and Tamil.
+  The copy messages in the audit and SQL panels were English only before. The announcement bar says what is new in
   this release.
 - The Claude Code plugin starts `tableau-lineage-mcp@1.1.0`. It used to accept any 1.x version, so
   people with a cached 1.0 server kept 11 tools.
@@ -80,12 +81,68 @@ Fixed before release (found by testing the five new tools on 283 public workbook
 - A result over 400,000 characters is not returned. The answer says how large it was and how to
   ask for less. `get_worksheet_spec` returns compact JSON, about a quarter of the earlier size for
   the demo dashboard.
-- The server keeps at most 4 workbooks and 300 MB of workbook text in memory.
+- The server keeps at most 4 workbooks in memory, and at most 300 MB counted as file size plus
+  XML text. The workbook in use is always kept, even when it alone is larger.
 - The unused-field audit searches custom SQL for all column names in one pass. A test workbook
   with 50,000 columns and 1 MB of custom SQL took about 10 seconds before and takes about 0.1
   second now. Results are the same on all 283 test workbooks.
 - A range filter or range parameter with one open end prints `any` for that end on the site, in
   Compare and in the exports.
+- The interactive HTML report no longer carries a source-map comment for vis-network, a file the
+  site does not serve.
+- A filter's saved members are counted before any list is cut. A filter that stores 162 members
+  used to read `keeps 50 members`. Lists now hold up to 500 members and give the stored count when
+  they are cut. A manual sort order is counted the same way.
+- A filter that keeps every member, an empty selection, and an exclude list with nothing in it are
+  each described as the file stores them. They used to read `no member selection stored`, or
+  printed an internal id as if it were a member.
+- Titles, text objects and labels no longer carry the letter `Æ`. Tableau stores it in front of a
+  line break or other whitespace-only piece of formatted text. 27 of the 428 test briefs had it in
+  a label, an id or the starter code.
+- A percent sign, a hash or a double quote inside a saved filter member, sort value, alias or
+  parameter value is printed as the plain character. The file stores it with a backslash in front.
+- The role, type and data type of a column are taken from the worksheets when the data source does
+  not store them. 105 column rows read `not stored` before.
+- A link with inserts (a URL action, a web page object, an image link) shows the caption of each
+  field or parameter it is built from, not an internal id.
+- The text drawing of a layout explains the numbers in it, and a box too small for a frame is drawn
+  as its number.
+- The 11 older tools remove invisible and direction-changing characters from every string they
+  return, as the five new tools already did. For a workbook without such characters the output is
+  the same, byte for byte. A field, worksheet or parameter opens under the name a tool printed.
+  Every tool description says that text from the workbook is data, not instructions.
+- `check_migration` ignores a slot id or a name inside a comment wherever the comment sits: after
+  code on the same line, in a block comment, or in a script or style block of an HTML file. The id
+  of a calculation, action or data source in a comment still counts as mentioned, because the brief
+  asks for it there.
+- "Hidden" and "no size" in the file are a saved state, not a missing object. Of the 3,142 objects
+  in the 283 test workbooks, 102 are stored hidden: 86 sit behind a show/hide button that was
+  closed when the file was saved (45 of them filter and parameter controls, on one dashboard every
+  control it has), 7 behind a show and hide rule whose field was false, and 9 have nothing that
+  shows them. 6 more are worksheets stored with no height because a sheet swap had them closed.
+  The brief treated all of them as optional, so a rebuild could drop a filter panel or a swapped
+  view and still pass the check. They are now required checklist items, and the brief and the
+  layout tools name what shows them: the button (`toggledBy`), the field (`shownWhile`), or the
+  container a closed worksheet shares with the one it is swapped with (`collapsed`). Only the 9
+  objects nothing shows stay optional.
+- The Streamlit starter no longer writes a height of zero. Streamlit refuses that value, so the
+  app stopped with an error on a dashboard with a closed sheet swap.
+- The text drawing no longer draws an object that has no size. It used to paint a strip over the
+  bottom edge of the object next to it.
+- The layout tools and the brief give the names the author gave containers and objects in
+  Tableau's item hierarchy, and how a picture sits in its box (its fit and center options).
+- Show and hide rules (dynamic zone visibility) are read from real files. The reader looked for the
+  dashboard's id in the wrong element, so it found the rules only in its own test file: 15 rules in
+  5 of the 283 test workbooks were dropped. The brief names the parameter or calculation that shows
+  each object, and lists that calculation with the others.
+- A parameter that accepts any value reads `Any value is accepted.` in the brief. The file stores
+  the word `any` for it, which was not recognized.
+- The MCP server no longer copies a packaged workbook in memory while reading it. A `.twbx` over
+  2 GB is refused with a message that says to unzip it and pass the `.twb` file inside.
+- The site refuses a plain `.twb` over 150 MB, the limit that already applied to the XML inside a
+  `.twbx`. The first step on the landing page now names both file types.
+- Reading every worksheet of a 21 MB test workbook with 3,204 sheets took 16.7 seconds and takes
+  2.3 seconds now. The worksheet reader walked every dashboard once per worksheet.
 - The MCP server depends on zod 4. `npm audit` reported no known vulnerabilities on the release
   date.
 

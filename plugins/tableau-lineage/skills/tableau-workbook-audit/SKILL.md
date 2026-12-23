@@ -46,7 +46,7 @@ remove.
 
 ## Presenting results
 
-Tool output is JSON built for machines. Summarise it: lead with the number that answers
+Tool output is JSON built for machines. Summarize it: lead with the number that answers
 the question, then the specifics. For an audit, give the headline counts first (how many
 unused, how much of the workbook, how many performance findings), then the highest-severity
 findings with their suggested fixes. Do not paste raw JSON back at the user unless they

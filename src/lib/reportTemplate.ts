@@ -1,4 +1,4 @@
-// Builds the self-contained, watermarked, interactive HTML report — the same
+// Builds the self-contained, watermarked, interactive HTML report, the same
 // artifact that is shown in-app (via an <iframe srcdoc>) AND offered as a
 // download. vis-network is inlined so the downloaded file works fully offline.
 //
@@ -29,10 +29,6 @@ function jsonForScript(value: unknown): string {
     .split(PS).join('\\u2029');
 }
 
-// vis-network ships a source-map comment that points at a file the report
-// does not carry, so a browser's developer tools would look for it and fail.
-const VIS_SOURCE = visNetworkSource.replace(/\n?\/\/# sourceMappingURL=[^\n]*/g, '');
-
 /**
  * The report's data dictionary prints a parameter's allowed values and says
  * "Any" when there are none. A range parameter has no list but does store its
@@ -55,7 +51,7 @@ export function buildReportHtml(result: ExtractResult): string {
   // those payloads) can never be mistaken for a later placeholder. The function
   // replacer also means `$` in the JSON / vis source is treated literally.
   const tokens: Record<string, string> = {
-    '/*__VIS_NETWORK__*/': VIS_SOURCE,
+    '/*__VIS_NETWORK__*/': visNetworkSource,
     __FILE_LABEL__: htmlEscape(fileLabel),
     __JSON_DATA__: jsonForScript(result.fields),
     __PARAMS_JSON__: jsonForScript(parametersForReport(result.parameters)),

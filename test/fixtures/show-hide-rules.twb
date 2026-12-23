@@ -1,0 +1,121 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<!-- Hand-written test file. Shape of dynamic zone visibility as real workbooks store it: the visibility node
+     names the dashboard by the simple-id inside the dashboard element, the window has a different uuid, and a
+     zone whose field was false when the file was saved is stored with hidden-by-user. -->
+<workbook version='18.1'>
+  <datasources>
+    <datasource hasconnection='false' inline='true' name='Parameters'>
+      <column caption='Show detail' datatype='boolean' name='[Parameter 3]' param-domain-type='list' role='measure' type='nominal' value='false'>
+        <calculation class='tableau' formula='false' />
+      </column>
+    </datasource>
+    <datasource caption='Orders' inline='true' name='federated.x1'>
+      <connection class='federated' />
+      <column caption='Sales' datatype='real' name='[Sales]' role='measure' type='quantitative' />
+      <column caption='Region' datatype='string' name='[Region]' role='dimension' type='nominal' />
+      <column caption='Page two' datatype='boolean' name='[Calculation_22]' role='dimension' type='nominal'>
+        <calculation class='tableau' formula='NOT [Parameters].[Parameter 3]' />
+      </column>
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='Main'>
+      <table>
+        <view>
+          <datasources><datasource caption='Orders' name='federated.x1' /></datasources>
+          <datasource-dependencies datasource='federated.x1'>
+            <column caption='Sales' datatype='real' name='[Sales]' role='measure' type='quantitative' />
+            <column caption='Region' datatype='string' name='[Region]' role='dimension' type='nominal' />
+            <column-instance column='[Region]' derivation='None' name='[none:Region:nk]' pivot='key' type='nominal' />
+            <column-instance column='[Sales]' derivation='Sum' name='[sum:Sales:qk]' pivot='key' type='quantitative' />
+          </datasource-dependencies>
+        </view>
+        <panes><pane><mark class='Bar' /></pane></panes>
+        <rows>[federated.x1].[sum:Sales:qk]</rows>
+        <cols>[federated.x1].[none:Region:nk]</cols>
+      </table>
+    </worksheet>
+    <worksheet name='Detail'>
+      <table>
+        <view>
+          <datasources><datasource caption='Orders' name='federated.x1' /></datasources>
+          <datasource-dependencies datasource='federated.x1'>
+            <column caption='Sales' datatype='real' name='[Sales]' role='measure' type='quantitative' />
+            <column caption='Region' datatype='string' name='[Region]' role='dimension' type='nominal' />
+            <column-instance column='[Region]' derivation='None' name='[none:Region:nk]' pivot='key' type='nominal' />
+            <column-instance column='[Sales]' derivation='Sum' name='[sum:Sales:qk]' pivot='key' type='quantitative' />
+          </datasource-dependencies>
+        </view>
+        <panes><pane><mark class='Text' /></pane></panes>
+        <rows>[federated.x1].[none:Region:nk]</rows>
+        <cols>[federated.x1].[sum:Sales:qk]</cols>
+      </table>
+    </worksheet>
+    <worksheet name='Extra'>
+      <table>
+        <view>
+          <datasources><datasource caption='Orders' name='federated.x1' /></datasources>
+          <datasource-dependencies datasource='federated.x1'>
+            <column caption='Sales' datatype='real' name='[Sales]' role='measure' type='quantitative' />
+            <column-instance column='[Sales]' derivation='Sum' name='[sum:Sales:qk]' pivot='key' type='quantitative' />
+          </datasource-dependencies>
+        </view>
+        <panes><pane><mark class='Line' /></pane></panes>
+        <rows>[federated.x1].[sum:Sales:qk]</rows>
+        <cols />
+      </table>
+    </worksheet>
+  </worksheets>
+  <dashboards>
+    <dashboard name='Board'>
+      <size maxheight='800' maxwidth='1000' minheight='800' minwidth='1000' sizing-mode='fixed' />
+      <zones>
+        <zone h='100000' id='1' type-v2='layout-basic' w='100000' x='0' y='0'>
+          <zone h='50000' id='2' name='Main' w='100000' x='0' y='0' />
+          <zone h='50000' id='5' param='horz' type-v2='layout-flow' w='100000' x='0' y='50000'>
+            <zone h='50000' id='6' name='Extra' w='50000' x='0' y='50000' />
+            <zone h='50000' id='7' type-v2='text' w='50000' x='50000' y='50000'>
+              <formatted-text><run>Note for page two</run></formatted-text>
+            </zone>
+          </zone>
+        </zone>
+        <zone h='80000' hidden-by-user='true' id='3' name='Detail' w='80000' x='10000' y='10000' />
+        <zone h='10000' hidden-by-user='true' id='9' type-v2='text' w='20000' x='0' y='0'>
+          <formatted-text><run>Retired note</run></formatted-text>
+        </zone>
+      </zones>
+      <devicelayouts>
+        <devicelayout auto-generated='true' name='Phone'>
+          <size maxheight='1400' minheight='800' sizing-mode='vscroll' />
+          <zones>
+            <zone h='100000' id='1' type-v2='layout-basic' w='100000' x='0' y='0'>
+              <zone h='50000' id='2' name='Main' w='100000' x='0' y='0' />
+              <zone h='80000' hidden-by-user='true' id='3' name='Detail' w='80000' x='10000' y='10000' />
+            </zone>
+          </zones>
+        </devicelayout>
+      </devicelayouts>
+      <simple-id uuid='{11111111-AAAA-0000-0000-000000000001}' />
+    </dashboard>
+  </dashboards>
+  <windows>
+    <window class='dashboard' name='Board'>
+      <simple-id uuid='{99999999-BBBB-0000-0000-000000000009}' />
+    </window>
+  </windows>
+  <datagraph>
+    <graph>
+      <nodes>
+        <dashboard-zone-visibility-node dashboard-identifier='{11111111-AAAA-0000-0000-000000000001}' node-guid='n1' visibility-input-guid='in-3' zone-id='3' />
+        <dashboard-zone-visibility-node dashboard-identifier='{11111111-AAAA-0000-0000-000000000001}' node-guid='n2' visibility-input-guid='in-5' zone-id='5' />
+        <single-value-field-node fieldname='[Parameters].[Parameter 3]' fieldname-input-guid='f1' node-guid='n3' value-output-guid='out-p' />
+        <single-value-field-node fieldname='[federated.x1].[Calculation_22]' fieldname-input-guid='f2' node-guid='n4' value-output-guid='out-c' />
+      </nodes>
+      <edges>
+        <edge from='out-p' to='in-3' />
+        <edge from='out-c' to='in-5' />
+      </edges>
+      <pin-values />
+    </graph>
+  </datagraph>
+</workbook>

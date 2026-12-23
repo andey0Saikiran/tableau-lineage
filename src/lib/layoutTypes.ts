@@ -107,8 +107,16 @@ export interface LayoutContainer {
   childIds: string[];
   /** 0 for a top-level zone. */
   depth: number;
-  /** Field (a true/false calculation or parameter) that shows and hides this zone, when dynamic zone visibility is set. */
+  /** Field (a true/false calculation or parameter) that shows and hides this zone, when dynamic zone visibility is set on the zone itself. */
   visibleWhen: string | null;
+  /**
+   * The show and hide rule that applies to this zone: its own, or the one of the nearest enclosing container
+   * that has one. Absent when no rule applies. A zone with a rule is stored as `hidden` when the field was
+   * false at the time the file was saved, so `hidden` together with this is a state, not a removal.
+   */
+  shownWhile?: ShownWhile;
+  /** The name the author gave this container in Tableau's item hierarchy (`friendly-name`). Absent when none. */
+  name?: string;
   /** zone-style format pairs as written (margin, padding, border-*, background-color). */
   style: Record<string, string>;
 }
@@ -140,6 +148,62 @@ export interface ToggleTarget {
   slotsCut?: boolean;
 }
 
+/**
+ * True when something the file holds can show this object: a show and hide rule (`shownWhile`) or a show/hide
+ * button (`toggledBy`). For an object stored as `hidden` this is the difference between a state the file was
+ * saved in and an object nothing brings back. 102 of 3,142 objects in the test workbooks are stored hidden:
+ * 86 sit behind a button, 7 behind a rule, and 9 have nothing that shows them.
+ */
+export function canBeShown(o: { shownWhile?: ShownWhile; toggledBy?: string[] }): boolean {
+  return o.shownWhile != null || (o.toggledBy != null && o.toggledBy.length > 0);
+}
+
+/** Dynamic zone visibility: Tableau shows the zone while the field is true and hides it otherwise. */
+/**
+ * False only for an object whose saved state gives no reason to rebuild it: one that is hidden with nothing in the
+ * file that shows it, or one stored without a size that is not a collapsed worksheet. Everything else is part of the
+ * dashboard, also when it is stored as hidden or with no size. Use this one test; do not write a second.
+ */
+export function isPartOfDashboard(o: {
+  hidden: boolean;
+  rect: { w: number; h: number };
+  shownWhile?: ShownWhile;
+  toggledBy?: string[];
+  collapsed?: CollapsedSheet;
+}): boolean {
+  if (o.hidden) return canBeShown(o);
+  return (o.rect.w > 0 && o.rect.h > 0) || o.collapsed != null;
+}
+
+/**
+ * A worksheet that is shown but stored with no height or no width. Tableau gives a worksheet in a layout container
+ * no space while its filters leave it nothing to show, which is how one sheet is swapped for another; the file then
+ * stores the size as zero. Two copies of one real workbook, saved in the two states, store the two sheets the other
+ * way round. The sheet is part of the dashboard.
+ */
+export interface CollapsedSheet {
+  /** Which size is zero in the file. */
+  side: 'height' | 'width' | 'both';
+  /** The container the sheet sits in. A worksheet with no size outside a container is not marked. */
+  containerId: string;
+  /** Slots of the other objects in that container, in reading order. The sheet it is swapped with is among them. */
+  with: string[];
+  /** True when `with` was cut. */
+  withCut?: boolean;
+}
+
+export interface ShownWhile {
+  /** Caption of the field or parameter. */
+  field: string;
+  kind: 'parameter' | 'calculation' | 'field';
+  /** Caption of the data source the field belongs to, when the file names one that exists. */
+  datasource: string | null;
+  /** True when the rule is set on this zone, false when it comes from an enclosing container. */
+  own: boolean;
+  /** Id of the zone that carries the rule. */
+  zoneId: string;
+}
+
 export interface LayoutObject {
   /** Zone id from the file, unique within one layout. */
   id: string;
@@ -164,7 +228,10 @@ export interface LayoutObject {
   col12: { start: number; end: number };
   /** True when the object floats above the tiled layout. */
   floating: boolean;
-  /** hidden-by-user: in the file, but collapsed or switched off by a show/hide control. */
+  /**
+   * Stored as hidden (hidden-by-user) on the zone or a container around it. This is the state the file was
+   * saved in: see `shownWhile` and `toggledBy` for what shows the object again, and `canBeShown`.
+   */
   hidden: boolean;
   /** Position in reading order (top to bottom, then left to right), 1-based. */
   order: number;
@@ -201,14 +268,35 @@ export interface LayoutObject {
   image: string | null;
   /** Address of a web page zone, or the link target of an image. */
   url: string | null;
+  /** Web page zone or image link: captions of the fields and parameters written into the address as inserts, in order of first use. Absent when none. */
+  urlInserts?: string[];
   button: ButtonInfo | null;
   /** show-title / show-caption on a sheet zone; null when the file does not say. */
   showTitle: boolean | null;
   showCaption: boolean | null;
   /** How a sheet fits its box on this dashboard: entire-view, fit-width, fit-height, or null for standard. */
   fit: string | null;
-  /** Field (a true/false calculation or parameter) that shows and hides this zone, when dynamic zone visibility is set. */
+  /** Field (a true/false calculation or parameter) that shows and hides this zone, when dynamic zone visibility is set on the zone itself. */
   visibleWhen: string | null;
+  /**
+   * The show and hide rule that applies to this zone: its own, or the one of the nearest enclosing container
+   * that has one. Absent when no rule applies. A zone with a rule is stored as `hidden` when the field was
+   * false at the time the file was saved, so `hidden` together with this is a state, not a removal.
+   */
+  shownWhile?: ShownWhile;
+  /**
+   * Slots of the show/hide buttons that show and hide this object, directly or through a container around it.
+   * Absent when none. An object stored as `hidden` that a button toggles was collapsed when the file was saved;
+   * it is still part of the dashboard.
+   */
+  toggledBy?: string[];
+  /**
+   * Set on a worksheet that is shown but stored with no height or no width: the closed side of a sheet swap
+   * (see `CollapsedSheet`). It is part of the dashboard and is not left out.
+   */
+  collapsed?: CollapsedSheet;
+  /** The name the author gave this object in Tableau's item hierarchy (`friendly-name`). Absent when none. */
+  itemName?: string;
   /**
    * Other control settings exactly as written on the zone: values (database,
    * relevant, cascading, all), show-apply, show-all, custom-title, show-domain,
@@ -434,8 +522,15 @@ export interface SlotHint {
   optionLabels?: string[];
   /** For a categorical filter: the saved members (capped by the caller). */
   members?: string[];
+  /** How many members the workbook stores, set only when `members` holds fewer than that. */
+  membersTotal?: number;
   /** True when the saved members are the ones left out. */
   excludeMembers?: boolean;
+  /**
+   * For a categorical filter without a member list: what the workbook stores as the saved selection.
+   * `all` is every member, `empty` is no member, `mixed` is different selections on different sheets.
+   */
+  selection?: 'all' | 'empty' | 'listed' | 'mixed';
 }
 
 export interface SkeletonFile {
@@ -550,8 +645,15 @@ export interface SortSpec {
   direction: 'ASC' | 'DESC' | null;
   /** Field the order is computed from, for a computed sort. */
   by: string | null;
-  /** The fixed order, for a manual sort (capped at 50 members). */
+  /** The fixed order, for a manual sort (capped at 500 members; see manualOrderCount). */
   manualOrder: string[];
+  /** How many members the file stores in the fixed order. Greater than manualOrder.length when the list was cut. */
+  manualOrderCount?: number;
+  /**
+   * For a manual sort on Measure Names: the fields its members name, as stored. The order is only a
+   * stored list; a member that is not on the sheet's Measure Names filter is not shown by the sheet.
+   */
+  usesFields?: FieldRef[];
 }
 
 /** Top N or Bottom N: a <groupfilter function="end"> with its ordering. Words are as stored. */
@@ -605,6 +707,20 @@ export interface FilterDetail {
   relativeDate?: FilterRelativeDate;
   /** The included-values attribute of a quantitative filter, as stored (in-range, non-null, ...). */
   includedValues?: string | null;
+  /** How many members the file stores for a categorical filter, counted before any cut. Set when the file stores members. */
+  memberCount?: number;
+  /** True when `members` holds fewer than `memberCount` (the list was cut at the ceiling of 500). */
+  membersCut?: boolean;
+  /**
+   * What a categorical filter with no listed member stores. all: the whole level (every member is kept).
+   * empty: an empty selection. listed: members are listed. mixed: sheets merged into this entry store
+   * different selections. Absent when the filter stores no group filter at all, or is not categorical.
+   */
+  selection?: 'all' | 'empty' | 'listed' | 'mixed';
+  /** For an empty manual selection: whether the file says it shows all members when empty. */
+  allWhenEmpty?: boolean;
+  /** A plain sentence for `selection`, built only from what is stored. */
+  selectionDetail?: string;
   /** One sentence built only from the stored facts above. */
   summary?: string;
 }
@@ -614,14 +730,23 @@ export interface WorksheetFilterSpec extends FilterDetail {
   /** categorical, quantitative, relative-date, or as written. */
   kind: string;
   isContext: boolean;
-  /** Selected members for a categorical filter (capped at 50). */
+  /** Selected members for a categorical filter (capped at 500; see memberCount). */
   members: string[];
   /** True when the filter excludes the members instead of keeping them. */
   exclude: boolean;
   min: string | null;
   max: string | null;
-  /** Other worksheets that carry the same filter (same field and kind). */
+  /** Other worksheets that carry the same filter (same field and kind), at most 200. */
   sharedWith: string[];
+  /** How many other worksheets carry it, set only when that is more than the 200 listed. */
+  sharedWithCount?: number;
+  /**
+   * Fields the filter reads besides the filtered field: the ones named inside a Top N "by" expression or a
+   * condition expression, and the fields named by the members of a Measure Names filter. Each is resolved
+   * like a shelf field; `raw` is the reference as stored. When an expression names no data source, the
+   * data source is the filter's own (inferred, not stored). Absent when there are none.
+   */
+  usesFields?: FieldRef[];
 }
 
 export interface ChartGuess {
@@ -723,6 +848,8 @@ export interface WorkbookAction {
   /** Fields the action filters or highlights on. Empty means all fields. For a parameter action: the source field. */
   fields: string[];
   url: string | null;
+  /** URL action: captions of the fields and parameters written into the link as inserts, in order of first use. Absent when none. */
+  urlInserts?: string[];
   /** Parameter or set changed by a parameter or set action. */
   parameter: string | null;
   set: string | null;

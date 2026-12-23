@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<workbook version="18.1" xmlns:user="http://www.tableausoftware.com/xml/user">
+<datasources>
+<datasource caption="Shop Data" inline="true" name="federated.shop01" version="18.1">
+<column caption="Region" datatype="string" name="[region_code]" role="dimension" type="nominal"/>
+<column caption="Category" datatype="string" name="[category]" role="dimension" type="nominal"/>
+<column caption="Segment" datatype="string" name="[segment]" role="dimension" type="nominal"/>
+<column caption="State" datatype="string" name="[state]" role="dimension" type="nominal"/>
+<column caption="Channel" datatype="string" name="[channel]" role="dimension" type="nominal"/>
+<column caption="Channel Two" datatype="string" name="[channel2]" role="dimension" type="nominal"/>
+<column caption="Plain" datatype="string" name="[nogroup]" role="dimension" type="nominal"/>
+<column caption="Sales" datatype="real" name="[sales]" role="measure" type="quantitative"/>
+<column caption="Units" datatype="integer" name="[units]" role="measure" type="quantitative"/>
+<column caption="Discount (row)" datatype="real" name="[Discount % (copy)]" role="measure" type="quantitative"/>
+<column caption="Margin" datatype="real" name="[Calculation_0001]" role="measure" type="quantitative"><calculation class="tableau" formula="SUM([sales]) * 0.1"/></column>
+</datasource>
+<datasource hasconnection="false" inline="true" name="Parameters" version="18.1">
+<column caption="Limit" datatype="integer" name="[Parameter 1]" param-domain-type="range" role="measure" type="quantitative" value="5"/>
+</datasource>
+</datasources>
+<worksheets>
+<worksheet name="Shapes">
+<table>
+<view>
+<datasources><datasource caption="Shop Data" name="federated.shop01"/></datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column-instance column="[region_code]" derivation="None" name="[none:region_code:nk]" pivot="key" type="nominal"/>
+<column-instance column="[category]" derivation="None" name="[none:category:nk]" pivot="key" type="nominal"/>
+<column-instance column="[segment]" derivation="None" name="[none:segment:nk]" pivot="key" type="nominal"/>
+<column-instance column="[state]" derivation="None" name="[none:state:nk]" pivot="key" type="nominal"/>
+<column-instance column="[channel]" derivation="None" name="[none:channel:nk]" pivot="key" type="nominal"/>
+<column-instance column="[channel2]" derivation="None" name="[none:channel2:nk]" pivot="key" type="nominal"/>
+<column-instance column="[nogroup]" derivation="None" name="[none:nogroup:nk]" pivot="key" type="nominal"/>
+<column-instance column="[sales]" derivation="Sum" name="[sum:sales:qk]" pivot="key" type="quantitative"/>
+</datasource-dependencies>
+<filter class="categorical" column="[federated.shop01].[none:region_code:nk]"><groupfilter function="level-members" level="[none:region_code:nk]" user:ui-enumeration="all" user:ui-marker="enumerate"/></filter>
+<filter class="categorical" column="[federated.shop01].[none:category:nk]"><groupfilter function="except" user:ui-domain="relevant" user:ui-enumeration="exclusive" user:ui-marker="enumerate"><groupfilter function="level-members" level="[none:category:nk]"/><groupfilter function="empty-level" member="[none:category:nk]"/></groupfilter></filter>
+<filter class="categorical" column="[federated.shop01].[none:segment:nk]"><groupfilter function="except" user:ui-domain="database" user:ui-enumeration="inclusive" user:ui-marker="enumerate"><groupfilter function="level-members" level="[none:segment:nk]"/><groupfilter function="empty-level" member="[none:segment:nk]"/></groupfilter></filter>
+<filter class="categorical" column="[federated.shop01].[none:state:nk]"><groupfilter function="empty-level" member="[none:state:nk]" user:ui-action-filter="[Action1]" user:ui-domain="database" user:ui-enumeration="inclusive" user:ui-marker="enumerate"/></filter>
+<filter class="categorical" column="[federated.shop01].[none:channel:nk]"><groupfilter function="level-members" level="[none:channel:nk]" user:ui-manual-selection="true" user:ui-manual-selection-all-when-empty="true" user:ui-manual-selection-is-empty="true" user:ui-marker="enumerate"/></filter>
+<filter class="categorical" column="[federated.shop01].[none:channel2:nk]"><groupfilter function="level-members" level="[none:channel2:nk]" user:ui-manual-selection="true" user:ui-manual-selection-is-empty="true" user:ui-marker="enumerate"/></filter>
+<filter class="categorical" column="[federated.shop01].[none:nogroup:nk]"/>
+</view>
+<panes><pane><mark class="Bar"/></pane></panes>
+<rows>[federated.shop01].[sum:sales:qk]</rows>
+<cols>[federated.shop01].[none:region_code:nk]</cols>
+</table>
+</worksheet>
+<worksheet name="ByExpr">
+<table>
+<view>
+<datasources><datasource caption="Shop Data" name="federated.shop01"/></datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column-instance column="[region_code]" derivation="None" name="[none:region_code:nk]" pivot="key" type="nominal"/>
+<column-instance column="[category]" derivation="None" name="[none:category:nk]" pivot="key" type="nominal"/>
+<column-instance column="[sales]" derivation="Sum" name="[sum:sales:qk]" pivot="key" type="quantitative"/>
+</datasource-dependencies>
+<filter class="categorical" column="[federated.shop01].[none:category:nk]"><groupfilter count="3" end="top" function="end" units="records" user:ui-marker="end" user:ui-top-by-field="true"><groupfilter direction="DESC" expression="COUNT([units]) + SUM([federated.shop01].[sales])" function="order" user:ui-marker="order"><groupfilter function="level-members" level="[none:category:nk]" user:ui-enumeration="all" user:ui-marker="enumerate"/></groupfilter></groupfilter></filter>
+<filter class="categorical" column="[federated.shop01].[none:region_code:nk]"><groupfilter expression="SUM([sales]) &gt; [Parameters].[Parameter 1] AND COUNT([__tableau_internal_object_id__].[Orders_0A1B2C3D4E5F60718293A4B5C6D7E8F9]) &gt; 0" function="filter" user:ui-filter-by-field="true" user:ui-marker="filter-by"><groupfilter function="level-members" level="[none:region_code:nk]"/></groupfilter></filter>
+</view>
+<panes><pane><mark class="Bar"/></pane></panes>
+<rows>[federated.shop01].[sum:sales:qk]</rows>
+<cols>[federated.shop01].[none:category:nk]</cols>
+</table>
+</worksheet>
+<worksheet name="Measures">
+<table>
+<view>
+<datasources><datasource caption="Shop Data" name="federated.shop01"/></datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column-instance column="[region_code]" derivation="None" name="[none:region_code:nk]" pivot="key" type="nominal"/>
+<column-instance column="[sales]" derivation="Sum" name="[sum:sales:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Discount % (copy)]" derivation="Sum" name="[sum:Discount % (copy):qk]" pivot="key" type="quantitative"/>
+<column-instance column="[Calculation_0001]" derivation="Sum" name="[sum:Calculation_0001:qk]" pivot="key" type="quantitative"/>
+<column-instance column="[__tableau_internal_object_id__].[Orders_0A1B2C3D4E5F60718293A4B5C6D7E8F9]" derivation="Count" name="[__tableau_internal_object_id__].[cnt:Orders_0A1B2C3D4E5F60718293A4B5C6D7E8F9:qk]" pivot="key" type="quantitative"/>
+</datasource-dependencies>
+<filter class="categorical" column="[federated.shop01].[:Measure Names]"><groupfilter function="union" user:op="manual"><groupfilter function="member" level="[:Measure Names]" member="&quot;[federated.shop01].[sum:sales:qk]&quot;"/><groupfilter function="member" level="[:Measure Names]" member="&quot;[federated.shop01].[__tableau_internal_object_id__].[cnt:Orders_0A1B2C3D4E5F60718293A4B5C6D7E8F9:qk]&quot;"/><groupfilter function="member" level="[:Measure Names]" member="&quot;[federated.shop01].[sum:Discount \% (copy):qk]&quot;"/></groupfilter></filter>
+<manual-sort column="[federated.shop01].[:Measure Names]" direction="ASC">
+<dictionary>
+<bucket>&quot;[federated.shop01].[usr:Calculation_9999:qk]&quot;</bucket>
+<bucket>&quot;[federated.shop01].[sum:Calculation_0001:qk]&quot;</bucket>
+<bucket>&quot;[federated.shop01].[sum:sales:qk]&quot;</bucket>
+</dictionary>
+</manual-sort>
+</view>
+<panes><pane><mark class="Automatic"/></pane></panes>
+<rows>[federated.shop01].[Multiple Values]</rows>
+<cols>[federated.shop01].[none:region_code:nk]</cols>
+</table>
+</worksheet>
+<worksheet name="Loose">
+<table>
+<view>
+<datasources><datasource caption="Shop Data" name="federated.shop01"/></datasources>
+<datasource-dependencies datasource="federated.shop01">
+<column-instance column="[sales]" derivation="Sum" name="[sum:sales:qk]" pivot="key" type="quantitative"/>
+</datasource-dependencies>
+</view>
+<panes><pane><mark class="Bar"/></pane></panes>
+<rows>[federated.shop01].[sum:sales:qk]</rows>
+<cols></cols>
+</table>
+</worksheet>
+</worksheets>
+<dashboards>
+<dashboard name="First">
+<zones>
+<zone id="1" name="ByExpr"/>
+<zone id="2" name="Measures"/>
+<zone id="3" name="Loose" type-v2="filter"/>
+</zones>
+</dashboard>
+<dashboard name="Second">
+<zones>
+<zone id="4" name="ByExpr"/>
+</zones>
+</dashboard>
+</dashboards>
+<windows>
+<window class="worksheet" name="ByExpr"><viewpoint><zoom type="fit-width"/></viewpoint></window>
+<window class="worksheet" name="Measures"/>
+</windows>
+</workbook>

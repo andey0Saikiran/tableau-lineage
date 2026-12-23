@@ -1,4 +1,4 @@
-// Brand glyphs (GitHub, LinkedIn) — lucide v1 dropped brand logos, so these are
+// Brand glyphs (GitHub, LinkedIn). lucide v1 dropped brand logos, so these are
 // the official simple-icons paths, kept as tiny local components.
 import type { SVGProps } from 'react';
 

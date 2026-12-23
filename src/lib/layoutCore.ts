@@ -3,8 +3,9 @@
 // is a contract. The extractor assigns it, the code skeleton prints it and the
 // migration check looks for it, so all three must agree on every character.
 
-import { LAYOUT_UNITS } from './layoutTypes';
+import { LAYOUT_UNITS, canBeShown } from './layoutTypes';
 import type {
+  ShownWhile,
   CanvasSize,
   LayoutContainer,
   LayoutDiagnostics,
@@ -197,7 +198,6 @@ export function computeDiagnostics(
   const warnings = [...extraWarnings];
   const tiled = objects.filter((o) => !o.floating && !o.hidden);
   const floating = objects.filter((o) => o.floating);
-  const hidden = objects.filter((o) => o.hidden);
   const cov = coverage(tiled.map((o) => o.rect));
 
   let tiledCoveragePct = 0;
@@ -221,11 +221,7 @@ export function computeDiagnostics(
       `${floating.length} object${floating.length === 1 ? ' floats' : 's float'} above the tiled layout and may cover what is underneath.`,
     );
   }
-  if (hidden.length > 0) {
-    warnings.push(
-      `${hidden.length} object${hidden.length === 1 ? ' is' : 's are'} hidden in the saved file (collapsed or switched off by a show/hide control).`,
-    );
-  }
+  warnings.push(...hiddenWarnings(objects, 'dashboard'));
   if (canvas.width == null || canvas.height == null) {
     warnings.push(
       canvas.sizing === 'automatic'
@@ -247,6 +243,57 @@ export type RawLayoutContainer = Omit<LayoutContainer, 'px'>;
  * reading order and diagnostics. Every extractor and every test builds its
  * variants through this one function.
  */
+/**
+ * One sentence for each reason an object is stored as hidden. Only the first kind can be left out of a rebuild:
+ * an object behind a show/hide button or a show and hide rule is in the state the file was saved in.
+ * `toggledBy` is filled in after the variant is built, so a caller that marks buttons calls this again.
+ */
+export function hiddenWarnings(objects: Array<{ hidden: boolean; shownWhile?: ShownWhile; toggledBy?: string[] }>, where: 'dashboard' | 'stack'): string[] {
+  const hiddenOnes = objects.filter((o) => o.hidden);
+  const conditional = hiddenOnes.filter((o) => o.shownWhile != null).length;
+  const collapsed = hiddenOnes.filter((o) => o.shownWhile == null && canBeShown(o)).length;
+  const plain = hiddenOnes.length - conditional - collapsed;
+  const out: string[] = [];
+  const n = (count: number): string => `${count} object${count === 1 ? ' is' : 's are'}`;
+  const part = (count: number): string => `${count === 1 ? 'It is' : 'They are'} part of the ${where}.`;
+  if (plain > 0) out.push(`${n(plain)} hidden in the saved file, and the file holds nothing that shows ${plain === 1 ? 'it' : 'them'}.`);
+  if (collapsed > 0) out.push(`${n(collapsed)} stored as hidden behind a show/hide button, which is the state the file was saved in. ${part(collapsed)}`);
+  if (conditional > 0) {
+    out.push(`${n(conditional)} stored as hidden because the field that shows ${conditional === 1 ? 'it' : 'them'} was false when the file was saved. ${part(conditional)}`);
+  }
+  return out;
+}
+
+/**
+ * What the file stores about how a picture sits in its box (the image object's fit and center options), in words.
+ * Empty for other objects and when the file stores neither option.
+ */
+export function imageFitWords(o: { kind: string; options: Record<string, string> }): string[] {
+  if (o.kind !== 'image') return [];
+  const out: string[] = [];
+  const on = (v: string | undefined): boolean | null => (v === '1' || v === 'true' ? true : v === '0' || v === 'false' ? false : null);
+  const scaled = on(o.options['is-scaled']);
+  const centered = on(o.options['is-centered']);
+  if (scaled != null) out.push(scaled ? 'picture scaled to fit its box' : 'picture kept at its own size');
+  if (centered != null) out.push(centered ? 'picture centered' : 'picture not centered');
+  return out;
+}
+
+/** One sentence about worksheets stored with no height or no width (see `CollapsedSheet`). Empty when there are none. */
+export function collapsedWarnings(objects: Array<{ collapsed?: unknown }>, where: 'dashboard' | 'stack'): string[] {
+  const n = objects.filter((o) => o.collapsed != null).length;
+  if (n === 0) return [];
+  return [
+    `${n} worksheet${n === 1 ? ' is' : 's are'} stored with no height or no width. Tableau gives a worksheet in a container no space while its filters leave it nothing to show, ` +
+      `which is how one sheet is swapped for another. ${n === 1 ? 'It is' : 'They are'} part of the ${where}.`,
+  ];
+}
+
+/** True for a sentence `hiddenWarnings` writes, so a caller can replace them once buttons are marked. */
+export function isHiddenWarning(text: string): boolean {
+  return /^\d+ objects? (?:is|are) (?:hidden in the saved file, and|stored as hidden )/.test(text);
+}
+
 export function finishVariant(
   canvas: CanvasSize,
   tree: ZoneNode[],

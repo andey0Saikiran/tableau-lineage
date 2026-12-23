@@ -72,9 +72,101 @@ describe('slot evidence', () => {
 
   it('treats an id only in comments as missing, for each comment style', () => {
     const one = manifestOf([slotItem('sheet-a')]);
-    for (const t of ['# sheet-a', '// sheet-a', '/* sheet-a */', ' * sheet-a', '<!-- sheet-a -->', '{/* sheet-a */}']) {
-      expect(statusOf(one, [file(t)])).toEqual(['missing']);
-    }
+    const cases: Array<[string, string]> = [
+      ['# sheet-a', 'a.py'],
+      ['// sheet-a', 'a.js'],
+      ['/* sheet-a */', 'a.ts'],
+      ['/*\n * sheet-a\n */', 'a.tsx'],
+      ['/*\nsheet-a\n*/', 'a.mjs'],
+      ['<!-- sheet-a -->', 'a.html'],
+      ['<!--\nsheet-a\n-->', 'a.htm'],
+      ['{/* sheet-a */}', 'a.jsx'],
+      ['# sheet-a', 'a.vue'],
+      ['// sheet-a', 'a.svelte'],
+    ];
+    for (const [t, path] of cases) expect(statusOf(one, [file(t, path)]), path + ': ' + t).toEqual(['missing']);
+  });
+
+  it('HTML: a comment inside a script or style block is a comment, and code there is code', () => {
+    const one = manifestOf([slotItem('sheet-a')]);
+    const page = (script: string, style = '') => `<html><head><style>${style}</style></head><body><div></div>\n<script>\n${script}\n</script></body></html>`;
+    expect(statusOf(one, [file(page('const x = 1; // was sheet-a'), 'a.html')])).toEqual(['missing']);
+    expect(statusOf(one, [file(page('/* sheet-a\n is gone */ run();'), 'a.html')])).toEqual(['missing']);
+    expect(statusOf(one, [file(page('run();', '/* #sheet-a { color: red } */'), 'a.html')])).toEqual(['missing']);
+    expect(statusOf(one, [file('<SCRIPT type="module">\n// sheet-a\n</SCRIPT>', 'a.htm')])).toEqual(['missing']);
+    // Code in the same places counts, and keeps its line number.
+    const placed = checkMigration(one, [file(page('const u = "https://x/y"; draw("sheet-a"); // note'), 'a.html')]);
+    expect(placed.findings[0].status).toBe('placed');
+    expect(placed.findings[0].where).toEqual(['a.html:3']);
+    expect(statusOf(one, [file(page('run();', '#sheet-a { color: red }'), 'a.html')])).toEqual(['placed']);
+    // After the script block the page is HTML again: "//" in an address is not a comment there.
+    expect(statusOf(one, [file('<script>go(); // x\n</script><a href=https://x/y id="sheet-a">a</a>', 'a.html')])).toEqual(['placed']);
+    // An unclosed script block runs to the end of the file.
+    expect(statusOf(one, [file('<script>\n/* sheet-a', 'a.html')])).toEqual(['missing']);
+  });
+
+  it('treats an id after code on the same line as a comment, not as code', () => {
+    const one = manifestOf([slotItem('sheet-a')]);
+    const r = checkMigration(one, [file('pass  # was key=sheet-a')]);
+    expect(r.findings[0].status).toBe('missing');
+    expect(r.findings[0].where).toEqual(['app.py:1']);
+    expect(statusOf(one, [file('const x = 1; // key sheet-a', 'a.js')])).toEqual(['missing']);
+    expect(statusOf(one, [file('const x = 1; /* key sheet-a */', 'a.ts')])).toEqual(['missing']);
+    expect(statusOf(one, [file('<div></div> <!-- key sheet-a -->', 'a.html')])).toEqual(['missing']);
+    expect(statusOf(one, [file('<div /> {/* key sheet-a */}', 'a.tsx')])).toEqual(['missing']);
+  });
+
+  it('keeps the line number of an id after a multi-line comment', () => {
+    const r = checkMigration(manifestOf([slotItem('sheet-a')]), [file('/*\n one\n two\n*/\nconst id = "sheet-a";', 'a.js')]);
+    expect(r.findings[0].status).toBe('placed');
+    expect(r.findings[0].where).toEqual(['a.js:5']);
+  });
+
+  it('the starter pattern still works: the marker goes, the id before it counts', () => {
+    const one = manifestOf([slotItem('sheet-a')]);
+    expect(statusOf(one, [file('st.plotly_chart(fig, key="sheet-a")  # TODO(tableau-lineage:sheet-a) x')])).toEqual(['todo']);
+    expect(statusOf(one, [file('st.plotly_chart(fig, key="sheet-a")  # done')])).toEqual(['placed']);
+  });
+
+  describe('strings that hold comment marks', () => {
+    const one = manifestOf([slotItem('sheet-a')]);
+    it('Python: # inside a string is not a comment', () => {
+      expect(statusOf(one, [file('st.write("#", key="sheet-a")')])).toEqual(['placed']);
+      expect(statusOf(one, [file("x = 'a # b'; y = 'sheet-a'")])).toEqual(['placed']);
+      expect(statusOf(one, [file('x = "q\\"#"; y = "sheet-a"')])).toEqual(['placed']);
+      expect(statusOf(one, [file('x = "# sheet-a"')])).toEqual(['placed']);
+    });
+    it('Python: a triple-quoted string is a string, not a comment', () => {
+      expect(statusOf(one, [file('"""\n# not a comment, sheet-a\n"""')])).toEqual(['placed']);
+      expect(statusOf(one, [file("'''sheet-a'''")])).toEqual(['placed']);
+      expect(statusOf(one, [file('x = """a\n# b\n"""\n# sheet-a')])).toEqual(['missing']);
+    });
+    it('Python: a string left open at the end of a line does not hide a later comment', () => {
+      expect(statusOf(one, [file("x = 'abc\n# sheet-a")])).toEqual(['missing']);
+    });
+    it('JS family: // inside a string, and a URL, is not a comment', () => {
+      expect(statusOf(one, [file('const u = "https://x/y"; const k = "sheet-a";', 'a.js')])).toEqual(['placed']);
+      expect(statusOf(one, [file("fetch('https://x/y', { key: 'sheet-a' })", 'a.ts')])).toEqual(['placed']);
+      expect(statusOf(one, [file('const s = "a // b sheet-a";', 'a.tsx')])).toEqual(['placed']);
+      expect(statusOf(one, [file('const s = "a /* b */ sheet-a";', 'a.jsx')])).toEqual(['placed']);
+      expect(statusOf(one, [file('<a href="https://x/y" data-slot="sheet-a" />', 'a.jsx')])).toEqual(['placed']);
+    });
+    it('JS family: a template literal is a string, including text with // and a nested ${ }', () => {
+      expect(statusOf(one, [file('const t = `http://x // sheet-a`;', 'a.js')])).toEqual(['placed']);
+      expect(statusOf(one, [file('const t = `a ${b ? `c` : "d"} e`; // sheet-a', 'a.js')])).toEqual(['missing']);
+      expect(statusOf(one, [file('const t = `${f({ a: 1 })} // sheet-a`;', 'a.js')])).toEqual(['placed']);
+      expect(statusOf(one, [file('const t = `${x /* sheet-a */}`;', 'a.js')])).toEqual(['missing']);
+    });
+    it('JS family: a quote inside a block comment does not start a string', () => {
+      expect(statusOf(one, [file("/* don't */\nconst k = 'sheet-a';", 'a.js')])).toEqual(['placed']);
+    });
+    it('an unclosed block comment runs to the end of the file', () => {
+      expect(statusOf(one, [file('const a = 1;\n/* sheet-a', 'a.js')])).toEqual(['missing']);
+      expect(statusOf(one, [file('<p></p>\n<!-- sheet-a', 'a.html')])).toEqual(['missing']);
+    });
+    it('Python: * at the start of a line is code, not a comment', () => {
+      expect(statusOf(one, [file('f(\n  *sheet-a)')])).toEqual(['placed']);
+    });
   });
 
   it('handles CRLF and reports 1-based lines', () => {
@@ -123,10 +215,20 @@ describe('name evidence', () => {
     nameItem('calc-xy', 'xy'),
   ]);
 
-  it('is mentioned by id, comments included', () => {
-    const r = checkMigration(m, [file('# uses calc-profit-ratio here')]);
+  it('is mentioned by id, in code or in a comment, as the brief asks for it', () => {
+    const r = checkMigration(m, [file('x = "calc-profit-ratio"')]);
     expect(r.findings[0].status).toBe('mentioned');
     expect(r.findings[0].where).toEqual(['app.py:1']);
+    for (const [t, path] of [['# uses calc-profit-ratio here', 'a.py'], ['x = 1  # calc-profit-ratio', 'a.py'], ['f() // calc-profit-ratio', 'a.js'], ['<p></p><!-- calc-profit-ratio -->', 'a.html'], ['y = 2\n/* calc-profit-ratio:\n   margin */\nz = 3', 'a.ts']]) {
+      const f = checkMigration(m, [file(t, path)]).findings[0];
+      expect(f.status, t).toBe('mentioned');
+      expect(f.where, t).toEqual([`${path}:${t.split('\n').findIndex((l) => l.includes('calc-profit-ratio')) + 1}`]);
+    }
+  });
+  it('is not mentioned by its name when the name only sits in a comment', () => {
+    for (const [t, path] of [['# Profit Ratio', 'a.py'], ['x = 1  # Profit Ratio', 'a.py'], ['f() // Profit Ratio', 'a.js'], ['<p></p><!-- Profit Ratio -->', 'a.html']]) {
+      expect(checkMigration(m, [file(t, path)]).findings[0].status, t).toBe('not-mentioned');
+    }
   });
   it('is mentioned by label, case-insensitively, as a whole phrase', () => {
     expect(statusOf(m, [file('df["PROFIT ratio"] = 1')])[0]).toBe('mentioned');
@@ -139,7 +241,7 @@ describe('name evidence', () => {
   });
   it('matches labels under four characters only by id', () => {
     expect(statusOf(m, [file('xy = 1')])[3]).toBe('not-mentioned');
-    expect(statusOf(m, [file('# calc-xy')])[3]).toBe('mentioned');
+    expect(statusOf(m, [file('calc_xy = "calc-xy"')])[3]).toBe('mentioned');
   });
   it('records label hits across lines and files, capped at three', () => {
     const r = checkMigration(m, [file('orders\nx\norders\norders', 'a.py'), file('orders', 'b.py')]);
@@ -290,20 +392,20 @@ describe('mentioned and not-mentioned', () => {
 
   it('the starter\'s own description comments do not count as a mention', () => {
     const m = manifestOf([calc, slotItem('sheet-total-patients')]);
-    const text = [
-      '# TODO(tableau-lineage:sheet-total-patients) sheet "Total Patients"',
-      '# bar chart: rows Total Patients',
-      '// Total Patients again',
-      '<!-- Total Patients -->',
-      '{/* Total Patients */}',
-    ].join('\n');
-    expect(statusOf(m, [file(text)])).toEqual(['not-mentioned', 'todo']);
+    const py = ['# TODO(tableau-lineage:sheet-total-patients) sheet "Total Patients"', '# bar chart: rows Total Patients'].join('\n');
+    const js = ['// Total Patients again', '/* Total Patients */'].join('\n');
+    const html = '<!-- Total Patients -->';
+    const jsx = '{/* Total Patients */}';
+    expect(statusOf(m, [file(py), file(js, 'a.js'), file(html, 'a.html'), file(jsx, 'a.jsx')])).toEqual(['not-mentioned', 'todo']);
   });
 
-  it('the name on a line of code, or the calc id anywhere, is a mention', () => {
+  it('the name on a line of code is a mention and the name in a comment is not; the calc id is a mention anywhere', () => {
     expect(statusOf(manifestOf([calc]), [file('df["Total Patients"] = df.x.sum()')])).toEqual(['mentioned']);
-    expect(statusOf(manifestOf([calc]), [file('# calc-total-patients is built in query_total()')])).toEqual(['mentioned']);
+    expect(statusOf(manifestOf([calc]), [file('q = "calc-total-patients"  # built in query_total()')])).toEqual(['mentioned']);
     expect(statusOf(manifestOf([calc]), [file('x = 1  # unrelated')])).toEqual(['not-mentioned']);
+    expect(statusOf(manifestOf([calc]), [file('x = 1  # Total Patients')])).toEqual(['not-mentioned']);
+    expect(statusOf(manifestOf([calc]), [file('# calc-total-patients is built in query_total()')])).toEqual(['mentioned']);
+    expect(statusOf(manifestOf([calc]), [file('def q():\n    return 1  # calc-total-patients')])).toEqual(['mentioned']);
   });
 
   it('an untouched starter reports no calculation as mentioned', () => {
@@ -366,6 +468,36 @@ describe('long lines', () => {
     const m = manifestOf([slotItem('sheet-a')]);
     const r = checkMigration(m, [file('TODO(tableau-lineage:'.repeat(1000) + ' TODO(tableau-lineage:sheet-a)')]);
     expect(r.findings[0].status).toBe('todo');
+  });
+});
+
+describe('comment scanning on large and hostile text', () => {
+  const one = manifestOf([slotItem('sheet-a')]);
+  it('a megabyte of comments, quotes and braces is scanned in linear time', () => {
+    const t0 = Date.now();
+    for (const [text, path] of [
+      ['#\n'.repeat(500000), 'a.py'],
+      ['//\n'.repeat(250000), 'a.js'],
+      ['/**/'.repeat(250000), 'a.ts'],
+      ['<!---->'.repeat(150000), 'a.html'],
+      ['<script>//\n</script>'.repeat(50000), 'a.html'],
+      ['<style>/**/</style><!---->'.repeat(40000), 'a.html'],
+      ['<script'.repeat(140000), 'a.html'],
+      ['<script>' + '`${'.repeat(300000), 'a.html'],
+      ['`${'.repeat(300000), 'a.js'],
+      ["'".repeat(1000000), 'a.py'],
+      ['"""'.repeat(300000), 'a.py'],
+    ]) {
+      expect(checkMigration(one, [file(text, path)]).findings[0].status).toBe('missing');
+    }
+    expect(Date.now() - t0).toBeLessThan(8000);
+  });
+
+  it('the caveats say what is left after comments are removed', () => {
+    const c = checkMigration(one, []).caveats.join(' ');
+    expect(c).toMatch(/only has its id somewhere in the text, a comment included, or its name in the code/);
+    expect(c).toMatch(/inside a string that is not code, such as a docstring or a message/);
+    expect(c).not.toMatch(/line-start heuristic/);
   });
 });
 

@@ -471,7 +471,7 @@ function runLint(input: AuditInput): LintFinding[] {
         severity: 'medium',
         title: 'Custom SQL data source',
         detail:
-          'Custom SQL is wrapped as a subquery in every query Tableau sends, which blocks join culling and other optimisations.',
+          'Custom SQL is wrapped as a subquery in every query Tableau sends, which blocks join culling and other optimizations.',
         subject: q.datasource,
         evidence: q.sql.slice(0, 300),
         fix: 'Replace with the table/join builder, or materialise the query as a view or extract.',

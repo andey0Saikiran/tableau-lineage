@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { renderWireframeSvg, renderWireframeText } from '../src/lib/layoutWireframe';
 import { demoDashboard, makeCanvas, makeVariant } from './helpers/layoutFactory';
 import type { ObjectSpec } from './helpers/layoutFactory';
+import fs from 'node:fs';
+import path from 'node:path';
+import { extractLayoutFromXml } from '../src/lib/layoutExtractor';
 
 const canvas = makeCanvas(1000, 800);
 const box = (label: string, x: number, y: number, w: number, h: number, extra: Partial<ObjectSpec> = {}): ObjectSpec => ({
@@ -93,7 +96,7 @@ describe('renderWireframeText', () => {
     const out = renderWireframeText(v);
     expect(out).toContain('| slider | floating | fixed size 56px');
     const lines = out.split('\n');
-    expect(lines[lines.length - 1]).toBe('Hidden in the saved file: sheet-secret');
+    expect(lines[lines.length - 1]).toBe('Hidden in the saved file, not drawn: 2. sheet-secret');
     expect(lines.filter((l) => /^\d+\. /.test(l))).toHaveLength(2);
   });
 
@@ -235,5 +238,120 @@ describe('renderWireframeSvg', () => {
   it('draws nothing for hidden objects', () => {
     const v = makeVariant(canvas, [box('Shown', 0, 0, 500, 800), box('Gone', 500, 0, 500, 800, { hidden: true })]);
     expect(renderWireframeSvg(v)).not.toContain('sheet-gone');
+  });
+});
+describe('wireframe numbers', () => {
+  it('prints one legend line when a number is drawn, and none when every label fits', () => {
+    const cut = makeVariant(canvas, [box('A very long sheet name indeed', 0, 0, 100, 800), box('Rest', 100, 0, 900, 800)]);
+    const withNumber = renderWireframeText(cut).split('\n');
+    expect(withNumber.filter((l) => l.startsWith('A number in the drawing'))).toHaveLength(1);
+    const whole = makeVariant(canvas, [box('Sales', 0, 0, 1000, 800)]);
+    expect(renderWireframeText(whole)).not.toContain('A number in the drawing');
+  });
+
+  it('leaves the object list and the hidden line out when asked, and keeps the drawing and the legend', () => {
+    const v = makeVariant(canvas, [box('A very long sheet name indeed', 0, 0, 100, 800), box('Gone', 100, 0, 400, 800, { hidden: true }), box('Rest', 500, 0, 500, 800)]);
+    const full = renderWireframeText(v).split('\n');
+    const short = renderWireframeText(v, { list: false }).split('\n');
+    expect(short[short.length - 1]).toMatch(/^A number in the drawing/);
+    expect(short.some((l) => /^\d+\. /.test(l))).toBe(false);
+    expect(short.some((l) => l.startsWith('Hidden in the saved file'))).toBe(false);
+    expect(short.slice(0, 2)).toEqual(full.slice(0, 2));
+    const grid = (ls: string[]) => ls.filter((l) => l.startsWith('+') || l.startsWith('|'));
+    expect(grid(short)).toEqual(grid(full));
+    // No legend: the drawing is the last thing, with no empty line after it.
+    const plain = renderWireframeText(makeVariant(canvas, [box('Sales', 0, 0, 1000, 800)]), { list: false }).split('\n');
+    expect(plain[plain.length - 1].startsWith('+')).toBe(true);
+  });
+
+  it('shows a box too small for a frame as its number, and leaves the text under it readable', () => {
+    const v = makeVariant(canvas, [
+      box('Overview of sales', 0, 0, 1000, 300),
+      box('Tiny', 100, 0, 20, 16, { floating: true, kind: 'button' }),
+    ]);
+    const out = renderWireframeText(v);
+    const rows = out.split('\n').slice(2);
+    expect(rows[0]).toContain('2');
+    expect(rows[1]).toContain('Overview of sales');
+    expect(out).toContain('A number in the drawing');
+  });
+
+  it('names the numbers of hidden objects so the gaps in the list are explained', () => {
+    const v = makeVariant(canvas, [box('One', 0, 0, 500, 800), box('Gone', 500, 0, 250, 800, { hidden: true }), box('Three', 750, 0, 250, 800)]);
+    const out = renderWireframeText(v);
+    expect(out).toContain('Hidden in the saved file, not drawn: 2. sheet-gone');
+    expect(out).toMatch(/\n1\. .*\n3\. /);
+  });
+
+  it('gives an object hidden only by its show and hide rule a full line, apart from plainly hidden ones', () => {
+    const rule = { field: 'Show detail', kind: 'parameter' as const, datasource: 'Parameters', own: true, zoneId: '2' };
+    const v = makeVariant(canvas, [
+      box('One', 0, 0, 500, 800),
+      box('Detail', 100, 100, 800, 600, { hidden: true, floating: true, shownWhile: rule }),
+      box('Gone', 500, 0, 250, 800, { hidden: true }),
+      box('Swap', 750, 0, 250, 800, { shownWhile: { ...rule, field: 'Line\nchart', zoneId: '4' } }),
+    ]);
+    const out = renderWireframeText(v);
+    const lines = out.split('\n');
+    const at = lines.findIndex((l) => l.startsWith('Stored as hidden because the field that shows them was false'));
+    expect(at).toBeGreaterThan(0);
+    expect(lines[at + 1]).toBe('2. sheet-detail | sheet | Detail | at 100,100 size 800x600 | floating | shown only while Show detail is true');
+    expect(lines[at + 2]).toBe('Hidden in the saved file, not drawn: 3. sheet-gone');
+    // A shown object with a rule says so on its own line; a line break in the field name cannot start a new line.
+    expect(lines.some((l) => l.startsWith('4. sheet-swap') && l.endsWith('shown only while Line chart is true'))).toBe(true);
+    // The drawing itself leaves the hidden one out.
+    expect(lines.slice(2, at).join('\n')).not.toContain('Detail');
+  });
+
+  it('gives an object collapsed behind a show/hide button a full line that names the button', () => {
+    const v = makeVariant(canvas, [
+      box('One', 0, 0, 1000, 800),
+      box('Region', 700, 100, 200, 60, { hidden: true, floating: true, kind: 'filter', toggledBy: ['button-open\npanel'] }),
+      box('Open', 900, 10, 40, 40, { floating: true, kind: 'button', toggledBy: undefined }),
+    ]);
+    const out = renderWireframeText(v);
+    const lines = out.split('\n');
+    const at = lines.findIndex((l) => l.startsWith('Stored as hidden behind a show/hide button'));
+    expect(at).toBeGreaterThan(0);
+    expect(lines[at + 1]).toMatch(/^3\. filter-region \| filter \| Region \| at 700,100 size 200x60 \| floating \| shown and hidden by button-open panel$/);
+    expect(out).not.toContain('Hidden in the saved file, not drawn');
+  });
+});
+
+describe('objects stored with no size', () => {
+  const dash = extractLayoutFromXml(fs.readFileSync(path.join(__dirname, 'fixtures', 'sheet-swap.twb'), 'utf8'), 'sheet-swap.twb').dashboards[0];
+  const out = renderWireframeText(dash, { title: dash.name });
+  const lines = out.split('\n');
+
+  it('draws no box for an object without a size', () => {
+    const drawing = lines.slice(2, lines.indexOf(''));
+    expect(drawing.join('\n')).not.toContain('By month');
+    expect(drawing.join('\n')).not.toContain('Squeezed');
+    // The shown worksheet keeps its whole box: its bottom edge is the last row of the drawing.
+    expect(drawing[drawing.length - 1].startsWith('+---')).toBe(true);
+    expect(out).not.toContain('A number in the drawing');
+  });
+
+  it('lists the closed side of a sheet swap with what shares its container', () => {
+    const at = lines.findIndex((l) => l.startsWith('Worksheets stored with no height or no width.'));
+    expect(at).toBeGreaterThan(0);
+    expect(lines[at]).toContain('Part of the dashboard, not drawn:');
+    expect(lines[at + 1]).toBe('6. sheet-by-month | sheet | By month | at 0,800 size 600x0 | same container as text-pick-a-view, sheet-by-region');
+  });
+
+  it('lists other objects without a size on one line, apart from the worksheets', () => {
+    expect(lines).toContain('Stored with no width or no height, not drawn: 5. text-squeezed-note');
+    expect(lines.some((l) => l.startsWith('5. text-squeezed-note |'))).toBe(false);
+  });
+
+  it('says what the author named an object and how a picture sits in its box', () => {
+    expect(lines).toContain('4. param-view | parameter | View | at 600,160 size 400x80 | dropdown | named View picker by the author');
+    expect(lines).toContain('2. image-logo-png | image | logo.png | at 600,0 size 400x160 | picture scaled to fit its box | picture not centered');
+  });
+
+  it('leaves objects without a size out of the picture too', () => {
+    const svg = renderWireframeSvg(dash, { title: dash.name });
+    expect(svg).not.toContain('By month');
+    expect(svg).toContain('By region');
   });
 });

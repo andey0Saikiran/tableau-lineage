@@ -1,5 +1,5 @@
 // ───────────────────────────────────────────────────────────────────────────
-// Tableau workbook metadata extractor — client-side port of the original
+// Tableau workbook metadata extractor: client-side port of the original
 // Python `lineage/extractor.py` (TableauExtractor).
 //
 // Runs ENTIRELY in the browser: a .twbx is just a ZIP whose first .twb entry is
@@ -8,13 +8,13 @@
 //
 // Faithful to the original four-phase algorithm, with two correctness fixes that
 // the original got wrong on real workbooks:
-//   FIX 1 — parameter references by caption. The original keyed its parameter
+//   FIX 1: parameter references by caption. The original keyed its parameter
 //           map on the internal <name>, so a formula referencing
 //           `[Parameters].[<caption>]` (what Tableau actually writes) never
 //           resolved and leaked a phantom "Parameters" dependency. We resolve
 //           `[Parameters].[X]` for X = caption OR internal name and strip the
 //           qualifier, so no phantom node appears.
-//   FIX 2 — table-calc / LOD detection by token, not substring. The original
+//   FIX 2: table-calc / LOD detection by token, not substring. The original
 //           used a substring test, so `TOTAL` inside `[total_views]` falsely
 //           flagged a field as a table calc. We match whole function calls
 //           (`\bTOTAL\s*(`) and brace-anchored LOD keywords instead.
@@ -48,7 +48,7 @@ const TABLE_CALC_FUNCTIONS = [
   'TOTAL', 'SCRIPT_BOOL', 'SCRIPT_INT', 'SCRIPT_REAL', 'SCRIPT_STR',
 ];
 
-// `\b(FUNC|...)\s*\(` — a real function call, not an identifier substring.
+// `\b(FUNC|...)\s*\(`, a real function call, not an identifier substring.
 // (RANK_* variants are listed before RANK so the regex prefers the longer name.)
 const TABLE_CALC_RE = new RegExp(
   '\\b(' + TABLE_CALC_FUNCTIONS.join('|') + ')\\s*\\(',
@@ -106,7 +106,7 @@ function findChild(el: Element, tag: string): Element | null {
 }
 
 /**
- * Columns that belong directly to `ds` — NOT those inside a datasource nested
+ * Columns that belong directly to `ds`, not those inside a datasource nested
  * within it. `getElementsByTagName` is recursive, so without this a literal
  * <datasource> inside another would double-count its columns.
  */
@@ -150,7 +150,7 @@ function newState(): ExtractState {
   };
 }
 
-// ── Phase 1: parameters (must run first — replacement & dep-splitting need it) ─
+// ── Phase 1: parameters (must run first, replacement & dep-splitting need it) ─
 function extractParameters(root: Element, s: ExtractState): void {
   const datasources = root.getElementsByTagName('datasource');
   for (let i = 0; i < datasources.length; i++) {
@@ -191,8 +191,11 @@ function extractParameters(root: Element, s: ExtractState): void {
   }
 }
 
+// The file writes "any" for a parameter that accepts every value (142 of 538 parameters in the test
+// workbooks; "all" was never seen). Both mean the same and are returned as "all".
 function readDomainType(col: Element): 'list' | 'range' | 'all' | null {
   const t = (col.getAttribute('param-domain-type') || '').toLowerCase();
+  if (t === 'any') return 'all';
   return t === 'list' || t === 'range' || t === 'all' ? t : null;
 }
 
@@ -222,7 +225,7 @@ function extractParamMembers(col: Element): Parameter['allowed_values'] {
 //
 // Two maps, not one. A document-wide map alone is actively wrong: two data
 // sources routinely declare the same internal column name (`[sales]`,
-// `[amount]`, `[order_date]` — a dev and a prod extract, or 2023 and 2024 of the
+// `[amount]`, `[order_date]`: a dev and a prod extract, or 2023 and 2024 of the
 // same table), and a single last-write-wins map stamps one data source's caption
 // into the other's formulas. That misreports the formula, points the lineage
 // edge at a data source the calculation never touches, and makes the real column
@@ -472,7 +475,7 @@ function extractDependencies(taggedFormula: string): {
   const matches = taggedFormula.matchAll(/\[([^\]]+)\]/g);
   for (const m of matches) {
     const token = m[1];
-    // FIX 3: classify by ORIGIN (the PARAM_TAG marker), not by name membership —
+    // FIX 3: classify by ORIGIN (the PARAM_TAG marker), not by name membership,
     // so a field and a parameter that share a name don't collide and drop edges.
     if (token.startsWith(PARAM_TAG)) paramDeps.add(token.slice(PARAM_TAG.length));
     else ingredients.add(token);
@@ -612,9 +615,10 @@ export function extractFromXml(xmlString: string, fileLabel = 'Tableau Workbook'
 export const MAX_TWB_BYTES = 150 * 1024 * 1024; // guardrail: DOMParser holds the whole tree in memory
 /**
  * Most elements one workbook may hold. The largest of 283 real workbooks has
- * 4,093. The parser used in Node needs 1 to 3 kB of memory per element, so
- * 500,000 elements already cost 1 to 1.5 GB, and a small archive can inflate
- * to millions.
+ * 4,091, as a real XML parser counts them. An earlier scan said 4,093 because
+ * it also counted a "<" inside CDATA. The parser used in Node needs 1 to 3 kB
+ * of memory per element, so 500,000 elements already cost 1 to 1.5 GB, and a
+ * small archive can inflate to millions.
  */
 export const MAX_XML_ELEMENTS = 500_000;
 
@@ -655,7 +659,7 @@ export function readTwbXml(buffer: ArrayBuffer): string {
       throw new TableauExtractionError(
         `The workbook definition inside this .twbx is larger than ${Math.round(
           MAX_TWB_BYTES / (1024 * 1024),
-        )} MB, which is too large to parse in the browser. This is a limit on the .twb XML itself, not on the packaged file size.`,
+        )} MB, which is too large to parse. This is a limit on the .twb XML itself, not on the packaged file size.`,
       );
     }
     throw new TableauExtractionError('No .twb workbook was found inside the .twbx archive.');
@@ -679,16 +683,30 @@ export function cleanXmlText(xml: string): string {
 
 /**
  * Number of element start tags in `xml`, counted with one linear scan and
- * without building a tree. Comments and CDATA can add a few, which is harmless
- * for a ceiling.
+ * without building a tree. A "<" inside a comment or a CDATA section is text,
+ * not an element, so those are skipped. A comment or CDATA section that never
+ * ends is not skipped: counting on can only over-count, and the parser refuses
+ * such a file anyway, so an unclosed one cannot hide elements from the ceiling.
  */
 export function countXmlElements(xml: string): number {
   let n = 0;
   let i = xml.indexOf('<');
   while (i >= 0) {
     const c = xml.charCodeAt(i + 1);
-    // Not a closing tag, comment, declaration or processing instruction.
-    if (c !== 47 && c !== 33 && c !== 63) n++;
+    if (c === 33) {
+      // "<!--" or "<![CDATA[": jump to the end of it. Declarations such as <!DOCTYPE are not elements.
+      const close = xml.startsWith('<!--', i) ? '-->' : xml.startsWith('<![CDATA[', i) ? ']]>' : null;
+      if (close) {
+        const end = xml.indexOf(close, i + 4);
+        if (end >= 0) {
+          i = xml.indexOf('<', end + close.length);
+          continue;
+        }
+      }
+    } else if (c !== 47 && c !== 63) {
+      // Not a closing tag or a processing instruction.
+      n++;
+    }
     i = xml.indexOf('<', i + 1);
   }
   return n;
@@ -743,7 +761,7 @@ export function parseXmlDocument(xml: string): Document {
 
 /**
  * Full browser entry point: unzip a .twbx ArrayBuffer, find its .twb, and
- * extract lineage. Nothing is uploaded — this all runs locally.
+ * extract lineage. Nothing is uploaded, this all runs locally.
  */
 export function extractFromTwbx(buffer: ArrayBuffer, filename = 'workbook.twbx'): ExtractResult {
   const xml = readTwbXml(buffer);

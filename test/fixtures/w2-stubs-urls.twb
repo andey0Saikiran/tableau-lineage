@@ -1,0 +1,111 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook version='18.1'>
+  <datasources>
+    <datasource name='Parameters' caption='Parameters' hasconnection='false'>
+      <column caption='Page Link' datatype='string' name='[Parameter 1]' param-domain-type='any' role='measure' type='nominal' value='&quot;https://example.com&quot;'>
+        <calculation class='tableau' formula='&quot;https://example.com&quot;' />
+      </column>
+    </datasource>
+    <datasource name='federated.sales1' caption='Sales Data'>
+      <connection class='federated'>
+        <relation name='Orders.csv' table='[Orders#csv]' type='table'/>
+        <metadata-records>
+          <metadata-record class='column'>
+            <remote-name>Category</remote-name>
+            <local-name>[Category]</local-name>
+            <parent-name>[Orders.csv]</parent-name>
+            <local-type>string</local-type>
+          </metadata-record>
+          <metadata-record class='column'>
+            <remote-name>Sales</remote-name>
+            <local-name>[Sales]</local-name>
+            <parent-name>[Orders.csv]</parent-name>
+            <local-type>real</local-type>
+          </metadata-record>
+          <metadata-record class='column'>
+            <remote-name>Region</remote-name>
+            <local-name>[Region]</local-name>
+            <parent-name>[Orders.csv]</parent-name>
+            <local-type>string</local-type>
+          </metadata-record>
+          <metadata-record class='column'>
+            <remote-name>Profit</remote-name>
+            <local-name>[Profit]</local-name>
+            <parent-name>[Orders.csv]</parent-name>
+            <local-type>real</local-type>
+          </metadata-record>
+          <metadata-record class='column'>
+            <remote-name>constructor</remote-name>
+            <local-name>[constructor]</local-name>
+            <parent-name>[Orders.csv]</parent-name>
+            <local-type>string</local-type>
+          </metadata-record>
+          <metadata-record class='column'>
+            <remote-name>Unused</remote-name>
+            <local-name>[Unused]</local-name>
+            <parent-name>[Orders.csv]</parent-name>
+            <local-type>string</local-type>
+          </metadata-record>
+        </metadata-records>
+      </connection>
+      <column datatype='string' name='[Region]' role='dimension' type='nominal' />
+      <column caption='Profit' datatype='real' name='[Profit]' role='dimension' />
+      <column caption='Track Link' datatype='string' name='[Calculation_100]' role='dimension' type='nominal'>
+        <calculation class='tableau' formula='&quot;abc&quot;' />
+      </column>
+    </datasource>
+  </datasources>
+  <actions>
+    <action caption='Open track' name='[Action1]'>
+      <source dashboard='Main' type='sheet' worksheet='Chart' />
+      <link expression='https://example.com/track/&lt;[federated.sales1].[Calculation_100]&gt;?q=&lt;[Parameters].[Parameter 1]&gt;&amp;x=&lt;[federated.sales1].[Missing_Col]&gt;' url-action-target='9' url-action-type='specific-zone' />
+    </action>
+  </actions>
+  <worksheets>
+    <worksheet name='Chart'>
+      <table>
+        <view>
+          <datasources>
+            <datasource name='federated.sales1' caption='Sales Data' />
+          </datasources>
+          <datasource-dependencies datasource='federated.sales1'>
+            <column datatype='string' name='[Category]' role='dimension' type='nominal' />
+            <column datatype='real' name='[Sales]' role='measure' type='quantitative' />
+            <column datatype='string' name='[Region]' role='measure' type='nominal' />
+            <column datatype='real' name='[Profit]' role='measure' type='quantitative' />
+            <column-instance column='[Category]' derivation='None' name='[none:Category:nk]' pivot='key' type='nominal' />
+            <column-instance column='[Sales]' derivation='Sum' name='[sum:Sales:qk]' pivot='key' type='quantitative' />
+          </datasource-dependencies>
+        </view>
+      </table>
+    </worksheet>
+    <worksheet name='Second'>
+      <table>
+        <view>
+          <datasources>
+            <datasource name='federated.sales1' caption='Sales Data' />
+          </datasources>
+          <datasource-dependencies datasource='federated.sales1'>
+            <column datatype='real' name='[Sales]' role='measure' type='quantitative' />
+            <column datatype='string' name='[Region]' role='dimension' type='nominal' />
+            <column datatype='string' name='[constructor]' role='dimension' type='nominal' />
+          </datasource-dependencies>
+          <datasource-dependencies datasource='federated.sales1'>
+            <column datatype='string' name='[Region]' role='dimension' type='nominal' />
+          </datasource-dependencies>
+        </view>
+      </table>
+    </worksheet>
+  </worksheets>
+  <dashboards>
+    <dashboard name='Main'>
+      <size maxheight='800' maxwidth='1000' minheight='800' minwidth='1000' />
+      <zones>
+        <zone h='100000' id='1' type-v2='layout-basic' w='100000' x='0' y='0'>
+          <zone h='50000' id='4' name='Chart' w='100000' x='0' y='0' />
+          <zone h='50000' id='9' param='&lt;[Parameters].[Parameter 1]&gt;/&lt;[federated.sales1].[Calculation_100]&gt;/&lt;[federated.sales1].[Nope]&gt;' type-v2='web' w='100000' x='0' y='50000' />
+        </zone>
+      </zones>
+    </dashboard>
+  </dashboards>
+</workbook>

@@ -1,0 +1,85 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook version='18.1'>
+  <datasources>
+    <datasource name='Parameters' caption='Parameters' hasconnection='false'>
+      <column caption='Year pick' datatype='string' name='[Parameter 1]' param-domain-type='list' role='measure' type='nominal' value='&quot;2022&quot;'>
+        <calculation class='tableau' formula='&quot;2022&quot;' />
+        <members><member value='&quot;2021&quot;' /><member value='&quot;2022&quot;' /></members>
+      </column>
+      <column caption='Notes flag' datatype='boolean' name='[Parameter 2]' param-domain-type='list' role='measure' type='nominal' value='false'>
+        <calculation class='tableau' formula='false' />
+      </column>
+    </datasource>
+    <datasource name='federated.sales01' caption='Sales Data'>
+      <column caption='Region' datatype='string' name='[region]' role='dimension' type='nominal' />
+      <column caption='Sales' datatype='real' name='[sales]' role='measure' type='quantitative' />
+      <column caption='Picked year' datatype='string' name='[Calculation_1]' role='dimension' type='nominal'>
+        <calculation class='tableau' formula='[Parameters].[Parameter 1]' />
+      </column>
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='Main'>
+      <table>
+        <view>
+          <datasources><datasource caption='Sales Data' name='federated.sales01'/></datasources>
+          <datasource-dependencies datasource='federated.sales01'>
+            <column-instance column='[region]' derivation='None' name='[none:region:nk]' pivot='key' type='nominal'/>
+            <column-instance column='[sales]' derivation='Sum' name='[sum:sales:qk]' pivot='key' type='quantitative'/>
+            <column-instance column='[Calculation_1]' derivation='None' name='[none:Calculation_1:nk]' pivot='key' type='nominal'/>
+          </datasource-dependencies>
+          <filter class='categorical' column='[federated.sales01].[none:region:nk]'><groupfilter function='member' level='[none:region:nk]' member='&quot;East&quot;'/></filter>
+        </view>
+        <panes><pane><mark class='Bar'/></pane></panes>
+        <rows>[federated.sales01].[sum:sales:qk]</rows>
+        <cols>([federated.sales01].[none:region:nk] * [federated.sales01].[none:Calculation_1:nk])</cols>
+      </table>
+    </worksheet>
+  </worksheets>
+  <dashboards>
+    <dashboard name='Board'>
+      <size sizing-mode='fixed' minwidth='1000' maxwidth='1000' minheight='800' maxheight='800'/>
+      <zones>
+        <zone id='1' type-v2='layout-basic' x='0' y='0' w='100000' h='100000'>
+          <zone id='2' name='Main' x='0' y='0' w='70000' h='100000'/>
+          <zone id='3' type-v2='dashboard-object' x='72000' y='0' w='5000' h='6000'>
+            <button action=''>
+              <toggle-action>tabdoc:toggle-button-click-action window-id="{11111111-AAAA-0000-0000-0000000000D1}" zone-id="3" zone-ids=[10]</toggle-action>
+            </button>
+          </zone>
+          <zone id='4' type-v2='dashboard-object' x='78000' y='0' w='5000' h='6000'>
+            <button action=''>
+              <toggle-action>tabdoc:toggle-button-click-action window-id="{11111111-AAAA-0000-0000-0000000000D1}" zone-id="4" zone-ids=[20]</toggle-action>
+            </button>
+          </zone>
+          <zone id='10' type-v2='layout-flow' param='vert' x='72000' y='8000' w='28000' h='50000' hidden-by-user='true'>
+            <zone id='11' type-v2='filter' name='Main' param='[federated.sales01].[region]' mode='checkdropdown' x='72000' y='8000' w='28000' h='20000'/>
+            <zone id='12' type-v2='paramctrl' param='[Parameters].[Parameter 1]' mode='compact' x='72000' y='28000' w='28000' h='20000'/>
+            <zone id='13' type-v2='text' x='72000' y='48000' w='28000' h='10000'>
+              <formatted-text><run>Panel title</run></formatted-text>
+            </zone>
+          </zone>
+          <zone id='20' type-v2='text' x='72000' y='60000' w='28000' h='15000' hidden-by-user='true'>
+            <formatted-text><run>Side note</run></formatted-text>
+          </zone>
+          <zone id='30' type-v2='text' x='72000' y='80000' w='28000' h='15000' hidden-by-user='true'>
+            <formatted-text><run>Spare note</run></formatted-text>
+          </zone>
+        </zone>
+      </zones>
+      <simple-id uuid='{11111111-AAAA-0000-0000-0000000000D1}' />
+    </dashboard>
+  </dashboards>
+  <windows>
+    <window class='dashboard' name='Board'><simple-id uuid='{11111111-AAAA-0000-0000-0000000000D1}' /></window>
+  </windows>
+  <datagraph><graph>
+    <nodes>
+      <dashboard-zone-visibility-node dashboard-identifier='{11111111-AAAA-0000-0000-0000000000D1}' node-guid='n1' visibility-input-guid='in-20' zone-id='20' />
+      <single-value-field-node fieldname='[Parameters].[Parameter 2]' fieldname-input-guid='f1' node-guid='m1' value-output-guid='out-p' />
+    </nodes>
+    <edges>
+      <edge from='out-p' to='in-20' />
+    </edges>
+  </graph></datagraph>
+</workbook>

@@ -1,0 +1,122 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook version='18.1'>
+  <datasources>
+    <datasource name='Parameters' caption='Parameters' hasconnection='false'>
+      <column caption='Show detail' datatype='boolean' name='[Parameter 1]' param-domain-type='list' role='measure' type='nominal' value='false'>
+        <calculation class='tableau' formula='false' />
+      </column>
+      <column caption='Region pick' datatype='string' name='[Parameter 2]' param-domain-type='list' role='measure' type='nominal' value='&quot;All&quot;'>
+        <calculation class='tableau' formula='&quot;All&quot;' />
+        <members><member value='&quot;All&quot;' /><member value='&quot;North&quot;' /></members>
+      </column>
+      <column caption='Mode' datatype='string' name='[Parameter 3]' param-domain-type='any' role='measure' type='nominal' value='&quot;North&quot;'>
+        <calculation class='tableau' formula='&quot;North&quot;' />
+      </column>
+    </datasource>
+    <datasource name='federated.sales01' caption='Sales Data'>
+      <column caption='Region' datatype='string' name='[region]' role='dimension' type='nominal' />
+      <column caption='Sales' datatype='real' name='[sales]' role='measure' type='quantitative' />
+      <column caption='Panel flag' datatype='boolean' name='[Calculation_1]' role='dimension' type='nominal'>
+        <calculation class='tableau' formula='[Parameters].[Parameter 3] = &quot;North&quot;' />
+      </column>
+      <column caption='Chart flag' datatype='boolean' name='[Calculation_2]' role='dimension' type='nominal'>
+        <calculation class='tableau' formula='[Parameters].[Parameter 1]' />
+      </column>
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='Main'>
+      <table>
+        <view>
+          <datasources><datasource caption='Sales Data' name='federated.sales01'/></datasources>
+          <datasource-dependencies datasource='federated.sales01'>
+            <column-instance column='[region]' derivation='None' name='[none:region:nk]' pivot='key' type='nominal'/>
+            <column-instance column='[sales]' derivation='Sum' name='[sum:sales:qk]' pivot='key' type='quantitative'/>
+            <column-instance column='[Calculation_2]' derivation='None' name='[none:Calculation_2:nk]' pivot='key' type='nominal'/>
+          </datasource-dependencies>
+        </view>
+        <panes><pane><mark class='Bar'/></pane></panes>
+        <rows>[federated.sales01].[sum:sales:qk]</rows>
+        <cols>([federated.sales01].[none:region:nk] * [federated.sales01].[none:Calculation_2:nk])</cols>
+      </table>
+    </worksheet>
+    <worksheet name='Extra'>
+      <table>
+        <view>
+          <datasources><datasource caption='Sales Data' name='federated.sales01'/></datasources>
+          <datasource-dependencies datasource='federated.sales01'>
+            <column-instance column='[region]' derivation='None' name='[none:region:nk]' pivot='key' type='nominal'/>
+            <column-instance column='[sales]' derivation='Sum' name='[sum:sales:qk]' pivot='key' type='quantitative'/>
+          </datasource-dependencies>
+        </view>
+        <panes><pane><mark class='Bar'/></pane></panes>
+        <rows>[federated.sales01].[sum:sales:qk]</rows>
+        <cols>[federated.sales01].[none:region:nk]</cols>
+      </table>
+    </worksheet>
+    <worksheet name='Detail'>
+      <table>
+        <view>
+          <datasources><datasource caption='Sales Data' name='federated.sales01'/></datasources>
+          <datasource-dependencies datasource='federated.sales01'>
+            <column-instance column='[region]' derivation='None' name='[none:region:nk]' pivot='key' type='nominal'/>
+          </datasource-dependencies>
+        </view>
+        <panes><pane><mark class='Text'/></pane></panes>
+        <rows>[federated.sales01].[none:region:nk]</rows>
+        <cols />
+      </table>
+    </worksheet>
+  </worksheets>
+  <dashboards>
+    <dashboard name='Board'>
+      <size sizing-mode='fixed' minwidth='1000' maxwidth='1000' minheight='800' maxheight='800'/>
+      <zones>
+        <zone id='1' type-v2='layout-basic' x='0' y='0' w='100000' h='100000'>
+          <zone id='2' name='Main' x='0' y='0' w='100000' h='40000'/>
+          <zone id='4' type-v2='paramctrl' param='[Parameters].[Parameter 2]' mode='compact' x='0' y='40000' w='30000' h='10000'/>
+          <zone id='5' type-v2='layout-flow' param='horz' x='0' y='50000' w='100000' h='50000'>
+            <zone id='6' name='Extra' x='0' y='50000' w='60000' h='50000'/>
+            <zone id='7' type-v2='text' x='60000' y='50000' w='40000' h='50000'>
+              <formatted-text><run>Second page note</run></formatted-text>
+            </zone>
+          </zone>
+          <zone id='8' type-v2='text' x='30000' y='40000' w='30000' h='10000' hidden-by-user='true'>
+            <formatted-text><run>Spare note</run></formatted-text>
+          </zone>
+        </zone>
+        <zone id='3' name='Detail' x='10000' y='10000' w='80000' h='80000' hidden-by-user='true' />
+      </zones>
+      <devicelayouts>
+        <devicelayout auto-generated='true' name='Phone'>
+          <size maxheight='1400' minheight='800' sizing-mode='vscroll' />
+          <zones>
+            <zone id='1' type-v2='layout-basic' x='0' y='0' w='100000' h='100000'>
+              <zone id='2' name='Main' x='0' y='0' w='100000' h='50000'/>
+              <zone id='3' name='Detail' x='10000' y='10000' w='80000' h='80000' hidden-by-user='true' />
+            </zone>
+          </zones>
+        </devicelayout>
+      </devicelayouts>
+      <simple-id uuid='{11111111-AAAA-0000-0000-000000000001}' />
+    </dashboard>
+  </dashboards>
+  <windows>
+    <window class='dashboard' name='Board'><simple-id uuid='{99999999-BBBB-0000-0000-000000000009}' /></window>
+  </windows>
+  <datagraph><graph>
+    <nodes>
+      <dashboard-zone-visibility-node dashboard-identifier='{11111111-AAAA-0000-0000-000000000001}' node-guid='n1' visibility-input-guid='in-3' zone-id='3' />
+      <dashboard-zone-visibility-node dashboard-identifier='{11111111-AAAA-0000-0000-000000000001}' node-guid='n2' visibility-input-guid='in-5' zone-id='5' />
+      <dashboard-zone-visibility-node dashboard-identifier='{11111111-AAAA-0000-0000-000000000001}' node-guid='n3' visibility-input-guid='in-6' zone-id='6' />
+      <single-value-field-node fieldname='[Parameters].[Parameter 1]' fieldname-input-guid='f1' node-guid='m1' value-output-guid='out-p' />
+      <single-value-field-node fieldname='[federated.sales01].[Calculation_1]' fieldname-input-guid='f2' node-guid='m2' value-output-guid='out-c1' />
+      <single-value-field-node fieldname='[federated.sales01].[Calculation_2]' fieldname-input-guid='f3' node-guid='m3' value-output-guid='out-c2' />
+    </nodes>
+    <edges>
+      <edge from='out-p' to='in-3' />
+      <edge from='out-c1' to='in-5' />
+      <edge from='out-c2' to='in-6' />
+    </edges>
+  </graph></datagraph>
+</workbook>

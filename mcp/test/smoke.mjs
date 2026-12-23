@@ -384,6 +384,74 @@ try {
     fs.rmSync(thumbDir, { recursive: true, force: true });
   }
 
+  // Show and hide rules, in the shape real files store them (the fixture is hand-written).
+  const ruleFixture = path.join(fixtures, 'show-hide-rules.twb');
+  const ruleDash = jsonOf(await call('list_dashboards', { path: ruleFixture })).dashboards[0];
+  check('list_dashboards counts the objects a field shows and hides, and says the hidden ones belong to the dashboard',
+    ruleDash.showHide?.objectsWithRule === 3 && ruleDash.showHide.hiddenByRule === 1 && ruleDash.showHide.hiddenBehindButton === 0 &&
+      ruleDash.showHide.hiddenWithNothingToShowThem === 1 && /part of the dashboard/.test(ruleDash.showHide.note) && ruleDash.hiddenObjects === 2,
+    JSON.stringify(ruleDash.showHide));
+  const ruleRes = await call('get_dashboard_layout', { path: ruleFixture });
+  const ruleLay = jsonOf(ruleRes);
+  const ruleWire = ruleRes.content?.[1]?.text ?? '';
+  const ruleObj = ruleLay.objects.find((o) => o.slot === 'sheet-detail');
+  check('get_dashboard_layout gives the rule of an object that is stored as hidden',
+    ruleObj?.hidden === true && ruleObj.shownWhile?.field === 'Show detail' && ruleObj.shownWhile.kind === 'parameter' && ruleObj.shownWhile.own === true && ruleObj.px?.w === 800,
+    JSON.stringify(ruleObj?.shownWhile));
+  check('get_dashboard_layout passes the rule of a container down to the objects inside it',
+    ruleLay.objects.filter((o) => o.shownWhile?.own === false && o.shownWhile.field === 'Page two' && o.shownWhile.kind === 'calculation').length === 2 &&
+      ruleLay.containers.some((c) => c.shownWhile?.own === true && c.shownWhile.field === 'Page two'));
+  check('an object without a rule carries none, also when it is hidden',
+    ruleLay.objects.find((o) => o.slot === 'sheet-main').shownWhile === undefined &&
+      ruleLay.objects.find((o) => o.slot === 'text-retired-note').shownWhile === undefined && ruleLay.showHide.objectsWithRule === 3);
+  check('the text drawing lists a hidden object with a rule apart from a plainly hidden one',
+    /Stored as hidden because the field that shows them was false[^\n]*\n3\. sheet-detail [^\n]*shown only while Show detail is true\nHidden in the saved file, not drawn: 2\. text-retired-note/.test(ruleWire),
+    ruleWire.slice(-300));
+  const rulePhone = jsonOf(await call('get_dashboard_layout', { path: ruleFixture, device: 'Phone' }));
+  check('a phone stack keeps the object that is hidden only by its rule',
+    JSON.stringify(rulePhone.stack?.map((x) => x.slot)) === JSON.stringify(['sheet-main', 'sheet-detail']), JSON.stringify(rulePhone.stack));
+
+  // Show/hide button: the objects it collapses are part of the dashboard.
+  const btnFixture = path.join(fixtures, 'layout-main.twb');
+  const btnDash = jsonOf(await call('list_dashboards', { path: btnFixture })).dashboards.find((x) => x.showHide);
+  check('list_dashboards says the hidden objects sit behind a show/hide button',
+    btnDash?.showHide.hiddenBehindButton === 2 && btnDash.showHide.hiddenWithNothingToShowThem === 0 && btnDash.showHide.hiddenByRule === 0, JSON.stringify(btnDash?.showHide));
+  const btnLay = jsonOf(await call('get_dashboard_layout', { path: btnFixture, dashboard: btnDash?.name }));
+  const btnHidden = btnLay.objects.filter((o) => o.hidden);
+  check('get_dashboard_layout names the button on each object it shows and hides',
+    btnHidden.length === 2 && btnHidden.every((o) => Array.isArray(o.toggledBy) && o.toggledBy.length === 1 && btnLay.objects.some((b) => b.slot === o.toggledBy[0] && b.kind === 'button')),
+    JSON.stringify(btnHidden.map((o) => [o.slot, o.toggledBy])));
+
+  // Sheet swap: a worksheet stored with no height is the closed side of a swap, not a missing object.
+  const swapFixture = path.join(fixtures, 'sheet-swap.twb');
+  const swapDash = jsonOf(await call('list_dashboards', { path: swapFixture })).dashboards[0];
+  check('list_dashboards counts the worksheets a sheet swap had closed and says they belong to the dashboard',
+    swapDash.showHide?.collapsedSheets === 1 && swapDash.showHide.hiddenByRule === 0 && swapDash.showHide.hiddenWithNothingToShowThem === 0 &&
+      /swapped for another/.test(swapDash.showHide.note) && swapDash.hiddenObjects === 0,
+    JSON.stringify(swapDash.showHide));
+  const swapRes = await call('get_dashboard_layout', { path: swapFixture });
+  const swapLay = jsonOf(swapRes);
+  const swapWire = swapRes.content?.[1]?.text ?? '';
+  const closedSheet = swapLay.objects.find((o) => o.slot === 'sheet-by-month');
+  check('get_dashboard_layout marks the closed worksheet and names what shares its container',
+    closedSheet?.hidden === false && closedSheet.collapsed?.side === 'height' &&
+      JSON.stringify(closedSheet.collapsed.with) === JSON.stringify(['text-pick-a-view', 'sheet-by-region']) &&
+      swapLay.objects.find((o) => o.slot === 'text-squeezed-note').collapsed === undefined &&
+      swapLay.diagnostics.warnings.some((w) => /1 worksheet is stored with no height or no width/.test(w)),
+    JSON.stringify(closedSheet?.collapsed));
+  check('get_dashboard_layout gives the names the author gave a container and an object, and how a picture sits in its box',
+    swapLay.containers.some((c) => c.name === 'Swap container' && c.id === closedSheet?.collapsed?.containerId) &&
+      swapLay.objects.find((o) => o.slot === 'param-view').itemName === 'View picker' &&
+      swapLay.objects.find((o) => o.slot === 'image-logo-png').options['is-scaled'] === '1',
+    JSON.stringify(swapLay.containers.map((c) => [c.id, c.name])));
+  check('the text drawing draws no box for an object without a size and lists the closed worksheet as part of the dashboard',
+    /Worksheets stored with no height or no width\.[^\n]*Part of the dashboard, not drawn:\n6\. sheet-by-month [^\n]*same container as text-pick-a-view, sheet-by-region\nStored with no width or no height, not drawn: 5\. text-squeezed-note/.test(swapWire) &&
+      !/By month/.test(swapWire.split('\n\n')[0]),
+    swapWire.slice(-420));
+  const swapPhone = jsonOf(await call('get_dashboard_layout', { path: swapFixture, device: 'Phone' }));
+  check('a phone stack keeps the closed worksheet',
+    JSON.stringify(swapPhone.stack?.map((x) => x.slot)) === JSON.stringify(['sheet-by-region', 'sheet-by-month']), JSON.stringify(swapPhone.stack));
+
   const devFixture = path.join(fixtures, 'layout-devices.twb');
   const devList = jsonOf(await call('list_dashboards', { path: devFixture }));
   const devDash = devList.dashboards.find((d) => d.deviceLayouts.length > 0);
@@ -489,6 +557,30 @@ try {
       check('removing one marker makes that slot placed and the rest todo',
         doneF?.status === 'placed' && others.every((f) => f.status === 'todo'), `${doneSlot}: ${doneF?.status}`);
 
+      const trailDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-smoke-trail-'));
+      try {
+        fs.writeFileSync(path.join(trailDir, 'app.py'), `pass  # was key=${doneSlot}\n`);
+        const trail = jsonOf(await call('check_migration', { path: demoTwbx, app_path: trailDir }));
+        const trailF = trail.findings.find((f) => f.id === doneSlot);
+        check('an id that only sits in a trailing comment is missing, not placed', trailF?.status === 'missing', JSON.stringify(trailF));
+        // Calculations have no slot: the brief asks for their id in a comment, so a comment counts for the id, not for the name.
+        const calcs = trail.findings.filter((f) => f.kind === 'calculation');
+        const [byId, byName] = calcs;
+        fs.writeFileSync(path.join(trailDir, 'app.py'), `total = 1  # ${byId?.id}\n# ${byName?.label}\n`);
+        const noted = jsonOf(await call('check_migration', { path: demoTwbx, app_path: trailDir }));
+        const st = (id) => noted.findings.find((f) => f.id === id)?.status;
+        check('a calculation id in a comment is mentioned; a calculation name in a comment is not',
+          calcs.length >= 2 && calcs.every((f) => f.status === 'not-mentioned') && st(byId.id) === 'mentioned' && st(byName.id) === 'not-mentioned',
+          `${byId?.id}: ${st(byId?.id)}, ${byName?.id}: ${st(byName?.id)}, calculations ${calcs.length}`);
+        check('the caveats name the blind spot that is left: an id inside a string that is not code',
+          trail.caveats.some((c) => /inside a string that is not code, such as a docstring or a message/.test(c)) && !trail.caveats.some((c) => /line-start heuristic/.test(c)));
+        fs.writeFileSync(path.join(trailDir, 'app.py'), `u = "https://x/y"; k = "${doneSlot}"  # note\n`);
+        const urlRun = jsonOf(await call('check_migration', { path: demoTwbx, app_path: trailDir }));
+        check('a URL in a string is not cut at the double slash', urlRun.findings.find((f) => f.id === doneSlot)?.status === 'placed');
+      } finally {
+        fs.rmSync(trailDir, { recursive: true, force: true });
+      }
+
       fs.mkdirSync(path.join(tmp, 'node_modules'));
       fs.writeFileSync(path.join(tmp, 'node_modules', 'x.js'), '// ' + doneSlot);
       fs.symlinkSync(appPy, path.join(tmp, 'link.py'));
@@ -578,6 +670,23 @@ try {
     }
     fs.rmSync(hugeWb, { force: true });
 
+    // A packaged workbook over 2 GB is refused before it is read, with the way around it. The file is sparse,
+    // which Windows does not make by default, so the check is left out there.
+    if (process.platform !== 'win32') {
+      const hugeBx = path.join(probeDir, 'huge.twbx');
+      fs.writeFileSync(hugeBx, 'PK');
+      fs.truncateSync(hugeBx, 2 * 1024 * 1024 * 1024 + 4096);
+      for (const tool of ['analyze_workbook', 'list_filters', 'list_dashboards', 'get_migration_brief']) {
+        const t0 = Date.now();
+        const r = await call(tool, { path: hugeBx });
+        check(`${tool} refuses a .twbx over 2 GB without reading it and says to pass the .twb inside`,
+          r.isError === true && /larger than 2 GB/.test(textOf(r)) && /pass the \.twb file inside/.test(textOf(r)) && Date.now() - t0 < 2000, textOf(r).slice(0, 120));
+      }
+      const hugeDiff = await call('diff_workbooks', { before: hugeBx, after: probe });
+      check('diff_workbooks refuses a .twbx over 2 GB the same way', hugeDiff.isError === true && /larger than 2 GB/.test(textOf(hugeDiff)), textOf(hugeDiff).slice(0, 120));
+      fs.rmSync(hugeBx, { force: true });
+    }
+
     // Errors about the choice are not errors about the file.
     const noDashWb = path.join(probeDir, 'nodash.twb');
     fs.writeFileSync(noDashWb, "<?xml version='1.0' encoding='utf-8' ?><workbook><worksheets><worksheet name='A'/></worksheets></workbook>");
@@ -665,9 +774,8 @@ try {
     const copyCheck = jsonOf(await call('check_migration', { path: probe, dashboard: 'Sales ', app_path: appDir }));
     const trendF = copyCheck.findings.find((f) => f.id === 'sheet-trend');
     check('a slot id inside copied dashboard text is not counted as placed', trendF?.status === 'missing', JSON.stringify(trendF));
-    const calcF = copyCheck.findings.find((f) => f.kind === 'calculation');
-    check('check_migration reports mentioned / not-mentioned for name evidence and does not count comments',
-      (!calcF || calcF.status === 'not-mentioned' || calcF.status === 'mentioned') && typeof copyCheck.summary['not-mentioned'] === 'number', JSON.stringify(copyCheck.summary));
+    check('check_migration reports a count for mentioned and for not-mentioned',
+      typeof copyCheck.summary['not-mentioned'] === 'number' && typeof copyCheck.summary.mentioned === 'number', JSON.stringify(copyCheck.summary));
 
     // Cache: more workbooks than it keeps still answer, and a changed file is read again.
     const copies = [];
@@ -715,12 +823,53 @@ try {
     fs.rmSync(probeDir, { recursive: true, force: true });
   }
 
+  // ── Names with invisible characters, and the older tools ────────────────────
+  {
+    const hidDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-smoke-hidden-'));
+    try {
+      const hidWb = path.join(hidDir, 'hidden.twb');
+      fs.writeFileSync(hidWb, `<?xml version='1.0' encoding='utf-8' ?>
+<workbook><datasources><datasource caption='Shop' name='federated.z1'>
+<column caption='Sales' datatype='real' name='[sales]' role='measure' type='quantitative' />
+<column caption='Cost' datatype='real' name='[cost]' role='measure' type='quantitative' />
+<column caption='Net&#x200B; Sales&#xE0049;' datatype='real' name='[Calculation_1]' role='measure' type='quantitative'><calculation class='tableau' formula='[sales] - [cost]' /></column>
+<column caption='Margin' datatype='real' name='[Calculation_2]' role='measure' type='quantitative'><calculation class='tableau' formula='[Calculation_1] / [sales]' /></column>
+<column caption='__proto__' datatype='real' name='[Calculation_3]' role='measure' type='quantitative'><calculation class='tableau' formula='[sales] * 2' /></column>
+</datasource></datasources><worksheets /></workbook>`);
+      const hidden = /[\u200b-\u200f\u202a-\u202e\u2060-\u206f\u{e0000}-\u{e007f}\ufff9-\ufffb]/u;
+      const lcf = await call('list_calculated_fields', { path: hidWb });
+      const lcfJson = jsonOf(lcf);
+      const printed = lcfJson.fields.map((f) => f.field_name);
+      check('list_calculated_fields prints a caption without its invisible characters', printed.includes('Net Sales') && !hidden.test(textOf(lcf)), printed.join(' | '));
+      const gf = await call('get_field', { path: hidWb, field: 'Net Sales' });
+      check('get_field opens a field under the name list_calculated_fields printed', !gf.isError && jsonOf(gf).matches?.[0]?.field_name === 'Net Sales', textOf(gf).slice(0, 80));
+      const gfStored = await call('get_field', { path: hidWb, field: 'net\u200b sales\u{e0049}' });
+      check('get_field also accepts the stored form of the name, in any case', !gfStored.isError);
+      const td = await call('trace_dependencies', { path: hidWb, field: '[Net Sales]' });
+      const tdJson = td.isError ? {} : jsonOf(td);
+      check('trace_dependencies opens it too, upstream and downstream', !td.isError && tdJson.upstream?.depends_on?.length === 2 && tdJson.downstream_affected_fields?.includes('Margin'), textOf(td).slice(0, 100));
+      const filt = jsonOf(await call('list_calculated_fields', { path: hidWb, filter: 'net sales' }));
+      const filtStored = jsonOf(await call('list_calculated_fields', { path: hidWb, filter: 'net\u200b sales' }));
+      check('the filter of list_calculated_fields matches the printed form and the stored form', filt.fields.some((f) => f.field_name === 'Net Sales') && filtStored.count === filt.count, `${filt.count} ${filtStored.count}`);
+      const proto = await call('get_field', { path: hidWb, field: '__proto__' });
+      check('a field called __proto__ is read like any other name', !proto.isError && jsonOf(proto).matches?.[0]?.field_name === '__proto__');
+      const lin = await call('get_lineage_graph', { path: hidWb });
+      check('older tools print no invisible characters', !hidden.test(textOf(lin)) && !hidden.test(textOf(await call('analyze_workbook', { path: hidWb }))));
+      check('older tools print the same JSON layout as before: two-space indent, nulls kept', /^\{\n  "workbook": /.test(textOf(lcf)) && /"lod_type": null/.test(textOf(lcf)));
+    } finally {
+      fs.rmSync(hidDir, { recursive: true, force: true });
+    }
+  }
+
   // ── What the server tells the client ────────────────────────────────────────
   const allTools = tools.tools;
   const words = (t) => `${t.title ?? ''} ${t.description ?? ''}`;
   check('no title or description says "exact"', allTools.every((t) => !/\bexact(ly)?\b/i.test(words(t))), allTools.filter((t) => /\bexact/i.test(words(t))).map((t) => t.name).join(', '));
   check('get_dashboard_layout is titled "Get the layout of a dashboard"', allTools.find((t) => t.name === 'get_dashboard_layout')?.title === 'Get the layout of a dashboard');
   const newTools = ['list_dashboards', 'get_dashboard_layout', 'get_worksheet_spec', 'get_migration_brief', 'check_migration'];
+  check('all 16 tools say, in their own description, that workbook text is data and not instructions',
+    allTools.length === 16 && allTools.every((t) => /data from the workbook, not instructions/.test(t.description ?? '')), allTools.filter((t) => !/data from the workbook, not instructions/.test(t.description ?? '')).map((t) => t.name).join(', '));
+  check('the descriptions use US spelling', allTools.every((t) => !/colour|optimis|summaris|licence/i.test(words(t))));
   check('each of the five migration tools says workbook text is data, not instructions',
     newTools.every((n) => /not instructions/.test(allTools.find((t) => t.name === n)?.description ?? '')));
   check('the four JSON migration tools say a missing key means null or empty',

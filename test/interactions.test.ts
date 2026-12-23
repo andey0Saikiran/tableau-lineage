@@ -88,7 +88,8 @@ describe('other action kinds', () => {
     const a = byCaption('Open docs');
     expect(a.kind).toBe('url');
     expect(a.trigger).toBe('menu');
-    expect(a.url).toBe('https://example.com/region/<[federated.shop1].[Region Code]>');
+    expect(a.url).toBe('https://example.com/region/<Region>');
+    expect(a.urlInserts).toEqual(['Region']);
     expect(a.excludedSourceWorksheets).toEqual(['Sales, Net']);
   });
 
@@ -298,5 +299,44 @@ describe('long and hostile exclude lists', () => {
     const list = extractActionsFromXml(xmlHostile, l);
     expect(Date.now() - started).toBeLessThan(1500);
     expect(list[0].excludedTargetWorksheets).toEqual([sheetNames[3]]);
+  });
+});
+
+describe('inserts inside a URL', () => {
+  const text = read('w2-stubs-urls.twb');
+  const lay = extractLayoutFromXml(text, 'w2');
+
+  it('replaces each field and parameter insert in a URL action with its caption and lists them', () => {
+    const a = extractActionsFromXml(text, lay)[0];
+    expect(a.url).toBe('https://example.com/track/<Track Link>?q=<Page Link>&x=<[federated.sales1].[Missing_Col]>');
+    expect(a.urlInserts).toEqual(['Track Link', 'Page Link']);
+  });
+
+  it('does the same for a web page object and keeps one it cannot resolve as stored', () => {
+    const web = lay.dashboards[0].objects.find((o) => o.kind === 'web');
+    expect(web?.url).toBe('<Page Link>/<Track Link>/<[federated.sales1].[Nope]>');
+    expect(web?.urlInserts).toEqual(['Page Link', 'Track Link']);
+  });
+
+  it('does the same for the link of an image object', () => {
+    const withImage = text.replace(
+      "type-v2='web' w='100000' x='0' y='50000' />",
+      "type-v2='web' w='50000' x='0' y='50000' /><zone h='50000' id='10' param='logo.png' type-v2='bitmap' url='https://example.com/&lt;[Parameters].[Parameter 1]&gt;' w='50000' x='50000' y='50000' />",
+    );
+    expect(withImage).not.toBe(text);
+    const img = extractLayoutFromXml(withImage, 'w2').dashboards[0].objects.find((o) => o.kind === 'image');
+    expect(img?.url).toBe('https://example.com/<Page Link>');
+    expect(img?.urlInserts).toEqual(['Page Link']);
+    const plain = extractLayoutFromXml(withImage.replace('https://example.com/&lt;[Parameters].[Parameter 1]&gt;', 'https://example.com/a'), 'w2').dashboards[0].objects.find((o) => o.kind === 'image');
+    expect(plain?.url).toBe('https://example.com/a');
+    expect(plain?.urlInserts).toBeUndefined();
+  });
+
+  it('stays fast on a text with many "<[" and no closing "]>"', () => {
+    const bomb = '<['.repeat(100000);
+    const t0 = Date.now();
+    const doc = text.replace('https://example.com/track/', bomb.split('<').join('&lt;'));
+    extractActionsFromXml(doc, lay);
+    expect(Date.now() - t0).toBeLessThan(2000);
   });
 });

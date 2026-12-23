@@ -121,4 +121,32 @@ describe('data model', () => {
       expect(ds.notes.join(' ')).toContain('3 more columns');
     });
   });
+
+  describe('role and type from the worksheet dependency stubs', () => {
+    const ds = () => only('w2-stubs-urls.twb');
+    const col = (name: string) => {
+      const c = ds().columns?.find((x) => x.name === name);
+      if (!c) throw new Error(`no column ${name}`);
+      return c;
+    };
+
+    it('fills a missing role and type from the stubs of the worksheets', () => {
+      expect(col('Category')).toMatchObject({ role: 'dimension', type: 'nominal', datatype: 'string' });
+      expect(col('Sales')).toMatchObject({ role: 'measure', type: 'quantitative', datatype: 'real' });
+    });
+
+    it('keeps what the data source itself stores, even when a stub says otherwise', () => {
+      expect(col('Profit').role).toBe('dimension');
+      expect(col('Profit').type).toBe('quantitative');
+    });
+
+    it('keeps the most common value when stubs disagree, and a column named constructor works', () => {
+      expect(col('Region')).toMatchObject({ role: 'dimension', type: 'nominal' });
+      expect(col('constructor')).toMatchObject({ role: 'dimension' });
+    });
+
+    it('leaves a column no stub mentions as not stored', () => {
+      expect(col('Unused')).toMatchObject({ role: null, type: null, datatype: 'string' });
+    });
+  });
 });

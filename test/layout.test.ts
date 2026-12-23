@@ -11,6 +11,8 @@ import {
 } from '../src/lib/layoutExtractor';
 import { TableauExtractionError } from '../src/lib/extractor';
 import type { DashboardLayout, LayoutObject, WorkbookLayout } from '../src/lib/layoutTypes';
+import { isPartOfDashboard } from '../src/lib/layoutTypes';
+import { imageFitWords } from '../src/lib/layoutCore';
 
 const ROOT = path.join(__dirname, '..');
 const FIXTURES = path.join(__dirname, 'fixtures');
@@ -197,7 +199,28 @@ describe('nested containers, floating zones and controls', () => {
     expect(byId(d, '24').hidden).toBe(true);
     expect(byId(d, '25').hidden).toBe(true);
     expect(d.objects.filter((o) => o.hidden).map((o) => o.id)).toEqual(['24', '25']);
-    expect(d.diagnostics.warnings.some((w) => w.includes('2 objects are hidden'))).toBe(true);
+    // A button shows and hides that container, so the two objects are collapsed, not removed.
+    expect(byId(d, '24').toggledBy).toEqual([byId(d, '22').slot]);
+    expect(byId(d, '25').toggledBy).toEqual([byId(d, '22').slot]);
+    expect(byId(d, '22').toggledBy).toBeUndefined();
+    expect(d.diagnostics.warnings).toContain(
+      '2 objects are stored as hidden behind a show/hide button, which is the state the file was saved in. They are part of the dashboard.',
+    );
+    expect(d.diagnostics.warnings.some((w) => w.includes('holds nothing that shows'))).toBe(false);
+  });
+
+  it('says so when nothing in the file can show a hidden object', () => {
+    const one = extractLayoutFromXml(
+      '<workbook><worksheets><worksheet name="A"/><worksheet name="B"/></worksheets><dashboards><dashboard name="D">' +
+        '<size maxheight="600" maxwidth="800" minheight="600" minwidth="800" sizing-mode="fixed"/><zones>' +
+        '<zone id="1" x="0" y="0" w="100000" h="100000" type-v2="layout-basic">' +
+        '<zone id="2" x="0" y="0" w="100000" h="50000" name="A"/>' +
+        '<zone id="3" x="0" y="50000" w="100000" h="50000" name="B" hidden-by-user="true"/>' +
+        '</zone></zones></dashboard></dashboards></workbook>',
+    ).dashboards[0];
+    expect(byId(one, '3').hidden).toBe(true);
+    expect(byId(one, '3').toggledBy).toBeUndefined();
+    expect(one.diagnostics.warnings).toContain('1 object is hidden in the saved file, and the file holds nothing that shows it.');
   });
 
   it('ties a zone to the field that shows and hides it, on the right dashboard only', () => {
@@ -530,6 +553,18 @@ describe('text objects and titles', () => {
     expect(byId(plain, '2').textLength).toBeUndefined();
   });
 
+  it('does not copy the letter the file stores in front of a whitespace-only run into the text, label or id', () => {
+    const d = inline(
+      '<zone id="1" x="0" y="0" w="100000" h="100000" type-v2="layout-basic"><zone id="2" x="0" y="0" w="1000" h="1000" type-v2="text"><formatted-text><run bold="true">| Sales Dashboard |</run><run>\u00c6 </run></formatted-text></zone><zone id="3" x="0" y="1000" w="1000" h="1000" type-v2="text"><formatted-text><run>Line one</run><run>\u00c6&#10;</run><run>Line two</run><run>\u00c6&#9;</run><run>end</run></formatted-text></zone></zone>',
+    );
+    // The text keeps the stored space; the label is tidied.
+    expect(byId(d, '2').text).toBe('| Sales Dashboard | ');
+    expect(byId(d, '2').label).toBe('| Sales Dashboard |');
+    expect(byId(d, '2').slot).toBe('text-sales-dashboard');
+    expect(byId(d, '3').text).toBe('Line one\nLine two\tend');
+    expect(JSON.stringify(d)).not.toContain('\u00c6');
+  });
+
   it('leaves an unclosed or non-field insert as written', () => {
     const odd = inline(
       '<zone id="1" x="0" y="0" w="100000" h="100000" type-v2="layout-basic"><zone id="2" x="0" y="0" w="1000" h="1000" type-v2="text"><formatted-text><run>a &lt;[x].[y] b &lt;[ never closed</run></formatted-text></zone></zone>',
@@ -584,6 +619,99 @@ describe('show and hide buttons', () => {
     const l = extractLayoutFromXml(xml);
     expect(Date.now() - started).toBeLessThan(1500);
     expect(l.dashboards[0].objects).toHaveLength(2);
+  });
+});
+
+describe('show and hide rules as real workbooks store them', () => {
+  // Shape taken from real files: the visibility node names the dashboard by the <simple-id> inside
+  // <dashboard>, the window carries a different uuid, and a zone whose field was false is stored hidden.
+  const xml = `<workbook>
+    <datasources>
+      <datasource name="Parameters"><column caption="Show detail" name="[Parameter 3]" datatype="boolean" param-domain-type="list" value="false" /></datasource>
+      <datasource caption="Orders" name="federated.x1">
+        <column caption="Page two" name="[Calculation_22]" datatype="boolean"><calculation class="tableau" formula="[Parameters].[Parameter 3]" /></column>
+      </datasource>
+    </datasources>
+    <worksheets><worksheet name="Main" /><worksheet name="Detail" /><worksheet name="Extra" /></worksheets>
+    <dashboards>
+      <dashboard name="Board">
+        <size maxheight="800" maxwidth="1000" minheight="800" minwidth="1000" sizing-mode="fixed" />
+        <zones>
+          <zone id="1" x="0" y="0" w="100000" h="100000" type-v2="layout-basic">
+            <zone id="2" x="0" y="0" w="100000" h="50000" name="Main" />
+            <zone id="5" x="0" y="50000" w="100000" h="50000" type-v2="layout-flow" param="horz">
+              <zone id="6" x="0" y="50000" w="50000" h="50000" name="Extra" />
+              <zone id="7" x="50000" y="50000" w="50000" h="50000" type-v2="text"><formatted-text><run>Note</run></formatted-text></zone>
+            </zone>
+          </zone>
+          <zone id="3" x="10000" y="10000" w="80000" h="80000" name="Detail" hidden-by-user="true" />
+        </zones>
+        <devicelayouts>
+          <devicelayout auto-generated="true" name="Phone">
+            <size maxheight="1400" minheight="800" sizing-mode="vscroll" />
+            <zones>
+              <zone id="1" x="0" y="0" w="100000" h="100000" type-v2="layout-basic">
+                <zone id="2" x="0" y="0" w="100000" h="50000" name="Main" />
+                <zone id="3" x="10000" y="10000" w="80000" h="80000" name="Detail" hidden-by-user="true" />
+              </zone>
+            </zones>
+          </devicelayout>
+        </devicelayouts>
+        <simple-id uuid="{11111111-AAAA-0000-0000-000000000001}" />
+      </dashboard>
+      <dashboard name="Other">
+        <zones><zone id="3" x="0" y="0" w="100000" h="100000" name="Main" /></zones>
+        <simple-id uuid="{22222222-AAAA-0000-0000-000000000002}" />
+      </dashboard>
+    </dashboards>
+    <windows>
+      <window class="dashboard" name="Board"><simple-id uuid="{99999999-BBBB-0000-0000-000000000009}" /></window>
+      <window class="dashboard" name="Other"><simple-id uuid="{88888888-BBBB-0000-0000-000000000008}" /></window>
+    </windows>
+    <datagraph><graph>
+      <nodes>
+        <dashboard-zone-visibility-node dashboard-identifier="{11111111-AAAA-0000-0000-000000000001}" node-guid="n1" visibility-input-guid="in-3" zone-id="3" />
+        <dashboard-zone-visibility-node dashboard-identifier="{11111111-AAAA-0000-0000-000000000001}" node-guid="n2" visibility-input-guid="in-5" zone-id="5" />
+        <single-value-field-node fieldname="[Parameters].[Parameter 3]" fieldname-input-guid="f1" node-guid="n3" value-output-guid="out-p" />
+        <single-value-field-node fieldname="[federated.x1].[Calculation_22]" fieldname-input-guid="f2" node-guid="n4" value-output-guid="out-c" />
+      </nodes>
+      <edges><edge from="out-p" to="in-3" /><edge from="out-c" to="in-5" /></edges>
+    </graph></datagraph>
+  </workbook>`;
+  const l = extractLayoutFromXml(xml);
+  const board = dash(l, 'Board');
+
+  it('finds the rules through the id inside the dashboard element', () => {
+    const detail = byId(board, '3');
+    expect(detail.visibleWhen).toBe('Show detail');
+    expect(detail.shownWhile).toEqual({ field: 'Show detail', kind: 'parameter', datasource: 'Parameters', own: true, zoneId: '3' });
+    // Stored as hidden because the parameter was false: the flag stays, the rule says why.
+    expect(detail.hidden).toBe(true);
+    const box = board.containers.find((c) => c.id === '5');
+    expect(box?.visibleWhen).toBe('Page two');
+    expect(box?.shownWhile).toEqual({ field: 'Page two', kind: 'calculation', datasource: 'Orders', own: true, zoneId: '5' });
+  });
+
+  it('gives an object inside a container the rule of that container', () => {
+    for (const id of ['6', '7']) {
+      const o = byId(board, id);
+      expect(o.visibleWhen).toBeNull();
+      expect(o.shownWhile).toEqual({ field: 'Page two', kind: 'calculation', datasource: 'Orders', own: false, zoneId: '5' });
+    }
+    expect(byId(board, '2').shownWhile).toBeUndefined();
+  });
+
+  it('does not give the rule to the same zone id on another dashboard', () => {
+    const other = dash(l, 'Other');
+    expect(other.objects.every((o) => o.visibleWhen === null && o.shownWhile === undefined)).toBe(true);
+  });
+
+  it('keeps an object that is hidden only by its rule in the phone stack, and says so', () => {
+    const phone = board.devices[0];
+    expect(phone.arrangement).toBe('stack');
+    expect(phone.stack.map((x) => x.slot)).toEqual(['sheet-main', 'sheet-detail']);
+    expect(phone.diagnostics.warnings.join(' ')).toContain('stored as hidden because the field that shows it was false');
+    expect(phone.diagnostics.warnings.join(' ')).not.toContain('holds nothing that shows');
   });
 });
 
@@ -704,5 +832,72 @@ describe('device layouts as real workbooks store them', () => {
     const d = dash(layout, 'Auto Phone');
     expect(byId(d, '10').floating).toBe(true);
     expect(byId(d, '3').floating).toBe(false);
+  });
+});
+
+describe('a sheet swap as real workbooks store it', () => {
+  // Two worksheets in one vertical container; the one whose filter left it empty is stored with h='0'.
+  const layout = extractLayoutFromXml(xmlOf('sheet-swap.twb'), 'sheet-swap.twb');
+  const dash = layout.dashboards[0];
+  const bySlot = (slot: string) => {
+    const o = dash.objects.find((x) => x.slot === slot);
+    if (!o) throw new Error(`no object ${slot}`);
+    return o;
+  };
+
+  it('marks the worksheet with no height as the closed side of a swap and names what shares its container', () => {
+    const closed = bySlot('sheet-by-month');
+    expect(closed.hidden).toBe(false);
+    expect(closed.rect.h).toBe(0);
+    expect(closed.collapsed).toEqual({ side: 'height', containerId: closed.parentId, with: ['text-pick-a-view', 'sheet-by-region'] });
+    expect(isPartOfDashboard(closed)).toBe(true);
+    expect(bySlot('sheet-by-region').collapsed).toBeUndefined();
+  });
+
+  it('does not mark an object with no size that is not a worksheet', () => {
+    const note = bySlot('text-squeezed-note');
+    expect(note.rect.w).toBe(0);
+    expect(note.collapsed).toBeUndefined();
+    expect(isPartOfDashboard(note)).toBe(false);
+  });
+
+  it('says in the warnings that the worksheet is part of the dashboard', () => {
+    const w = dash.diagnostics.warnings.filter((x) => x.includes('no height or no width'));
+    expect(w).toEqual([
+      '1 worksheet is stored with no height or no width. Tableau gives a worksheet in a container no space while its filters leave it nothing to show, which is how one sheet is swapped for another. It is part of the dashboard.',
+    ]);
+  });
+
+  it('keeps the closed worksheet in an automatic phone stack', () => {
+    const phone = dash.devices.find((d) => d.name === 'Phone');
+    expect(phone?.arrangement).toBe('stack');
+    expect(phone?.stack.map((x) => x.slot)).toEqual(['sheet-by-region', 'sheet-by-month']);
+    expect(phone?.diagnostics.warnings.some((x) => x.endsWith('It is part of the stack.'))).toBe(true);
+  });
+
+  it('reads the names the author gave a container and an object', () => {
+    const container = dash.containers.find((c) => c.id === bySlot('sheet-by-month').parentId);
+    expect(container?.name).toBe('Swap container');
+    expect(bySlot('param-view').itemName).toBe('View picker');
+    expect(bySlot('sheet-by-region').itemName).toBeUndefined();
+  });
+
+  it('reads how a picture sits in its box', () => {
+    const logo = bySlot('image-logo-png');
+    expect(logo.options).toEqual({ 'is-scaled': '1', 'is-centered': '0' });
+    expect(imageFitWords(logo)).toEqual(['picture scaled to fit its box', 'picture not centered']);
+    expect(imageFitWords(bySlot('sheet-by-region'))).toEqual([]);
+  });
+
+  it('does not mark a worksheet with no size that sits in no container', () => {
+    const xml = `<workbook><worksheets><worksheet name="A" /><worksheet name="B" /></worksheets><dashboards><dashboard name="D">
+      <size maxheight="800" maxwidth="1000" minheight="800" minwidth="1000" sizing-mode="fixed" />
+      <zones>
+        <zone id="1" x="0" y="0" w="100000" h="100000" type-v2="layout-basic"><zone id="2" x="0" y="0" w="100000" h="100000" name="A" /></zone>
+        <zone id="3" x="1000" y="1000" w="0" h="0" name="B" />
+      </zones></dashboard></dashboards></workbook>`;
+    const b = extractLayoutFromXml(xml, 'x').dashboards[0].objects.find((o) => o.sheet === 'B');
+    expect(b?.collapsed).toBeUndefined();
+    expect(b ? isPartOfDashboard(b) : null).toBe(false);
   });
 });

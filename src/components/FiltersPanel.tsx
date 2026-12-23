@@ -99,7 +99,7 @@ export function FiltersPanel({ filters }: Props) {
     }
   }
   const worksheets = [...byWorksheet.keys()].sort((a, b) => {
-    // Data-source filters first — they apply to everything downstream.
+    // Data-source filters first, since they apply to everything downstream.
     if (a === '(data source filter)') return -1;
     if (b === '(data source filter)') return 1;
     return a.localeCompare(b);

@@ -13,6 +13,7 @@ import {
   childElements,
   descendants,
   firstChild,
+  formattedRunsText,
   parseFieldRef,
   parseRoot,
   plainText,
@@ -20,11 +21,14 @@ import {
   splitBracketGroups,
 } from './xmlHelpers';
 import type { FieldIndex } from './xmlHelpers';
-import { finishVariant } from './layoutCore';
+import { collapsedWarnings, finishVariant, hiddenWarnings, isHiddenWarning } from './layoutCore';
 import type { RawLayoutContainer, RawLayoutObject } from './layoutCore';
-import { LAYOUT_UNITS } from './layoutTypes';
+import { LAYOUT_UNITS, canBeShown } from './layoutTypes';
 import { stripInvisible } from './textSafety';
 import type {
+  CollapsedSheet,
+  ShownWhile,
+  LayoutObject,
   ButtonInfo,
   CanvasSize,
   ContainerFlow,
@@ -54,6 +58,8 @@ const MAX_NAME = 80;
 const MAX_INSERTS = 40;
 const MAX_INSERT_CHARS = 400;
 const MAX_TOGGLE_SLOTS = 20;
+/** Buttons named on one object as the ones that show and hide it. */
+const MAX_TOGGLED_BY = 5;
 const MAX_NUMBER = 1e7;
 const MAX_THUMBNAIL_SIDE = 4000;
 const MAX_SHORT = 500;
@@ -171,13 +177,21 @@ interface VisibilityNode {
   inputGuid: string;
 }
 
+/** The field that shows and hides one zone. */
+interface VisibilityRule {
+  field: string;
+  kind: 'parameter' | 'calculation' | 'field';
+  datasource: string | null;
+}
+
 /**
  * Dynamic zone visibility lives in the workbook's datagraph: an edge from a
  * field node's value output to a visibility node's input means that field
- * shows and hides the zone. Returns dashboard uuid -> zone id -> field caption.
+ * shows and hides the zone. Returns dashboard uuid -> zone id -> the field.
+ * The uuid is the one in the <simple-id> of the <dashboard> element itself.
  */
-function readVisibility(root: Element, index: FieldIndex): Map<string, Map<string, string>> {
-  const out = new Map<string, Map<string, string>>();
+function readVisibility(root: Element, index: FieldIndex): Map<string, Map<string, VisibilityRule>> {
+  const out = new Map<string, Map<string, VisibilityRule>>();
   const nodes: VisibilityNode[] = [];
   for (const n of descendants(root, 'dashboard-zone-visibility-node')) {
     const dashboardId = attr(n, 'dashboard-identifier');
@@ -208,7 +222,13 @@ function readVisibility(root: Element, index: FieldIndex): Map<string, Map<strin
       m = new Map();
       out.set(n.dashboardId, m);
     }
-    if (!m.has(n.zoneId)) m.set(n.zoneId, clip(resolveField(parseFieldRef(fieldname), index).field, MAX_SHORT));
+    if (m.has(n.zoneId)) continue;
+    const r = resolveField(parseFieldRef(fieldname), index);
+    m.set(n.zoneId, {
+      field: clip(r.field, MAX_SHORT),
+      kind: r.meta?.isParameter ? 'parameter' : r.meta?.isCalculation ? 'calculation' : 'field',
+      datasource: r.datasourceLabel == null ? null : clip(r.datasourceLabel, MAX_SHORT),
+    });
   }
   return out;
 }
@@ -220,8 +240,8 @@ interface DashCtx {
   index: FieldIndex;
   /** Window by lower-case uuid, first one wins. */
   windowByUuid: Map<string, WindowInfo>;
-  /** Zone id -> controlling field caption, for this dashboard. */
-  visibility: Map<string, string>;
+  /** Zone id -> the field that shows and hides it, for this dashboard. */
+  visibility: Map<string, VisibilityRule>;
   /** Sheet name -> zoom type this dashboard's window gives it. */
   fit: Map<string, string>;
 }
@@ -325,6 +345,7 @@ function readStyle(zone: Element): Record<string, string> {
 }
 
 const OPTION_ATTRS = ['values', 'show-apply', 'show-all', 'custom-title', 'show-domain', 'show-null-ctrls'];
+const IMAGE_OPTION_ATTRS = ['is-scaled', 'is-centered'];
 
 function readOptions(zone: Element): Record<string, string> {
   const out: Record<string, string> = {};
@@ -335,18 +356,15 @@ function readOptions(zone: Element): Record<string, string> {
   return out;
 }
 
-/** The runs of a formatted-text element joined. "Æ" plus a newline is how real files separate runs. */
+/** The runs of a formatted-text element joined, without the letter the file puts in front of whitespace-only runs. */
 function formattedText(el: Element | null): string {
   if (!el) return '';
   const ft = firstChild(el, 'formatted-text');
   if (!ft) return '';
-  const joined = childElements(ft, 'run')
-    .map((r) => r.textContent ?? '')
-    .join('');
-  return stripInvisible(joined.replace(/\u00c6\r?\n/g, '\n'));
+  return stripInvisible(formattedRunsText(ft));
 }
 
-interface InsertedText {
+export interface InsertedText {
   text: string;
   inserts: string[];
 }
@@ -358,18 +376,21 @@ interface InsertedText {
  * brackets (<Page Name>) is left as written. The scan only looks for "<[" and
  * reads a short window after it, so the work is linear in the text.
  */
-function resolveInserts(text: string, index: FieldIndex): InsertedText {
+export function resolveInserts(text: string, index: FieldIndex, keepUnresolved = false): InsertedText {
   if (text.indexOf('<[') < 0) return { text, inserts: [] };
   const inserts: string[] = [];
   let out = '';
   let at = 0;
   let from = 0;
+  // The next "]>" is looked up once and reused, so a text full of "<[" and no "]>" stays linear.
+  let close = -2;
   while (true) {
     const open = text.indexOf('<[', from);
     if (open < 0) break;
     const stop = Math.min(text.length, open + MAX_INSERT_CHARS);
-    const close = text.indexOf(']>', open + 2);
-    if (close < 0 || close + 2 > stop) {
+    if (close !== -1 && close < open + 2) close = text.indexOf(']>', open + 2);
+    if (close < 0) break;
+    if (close + 2 > stop) {
       from = open + 2;
       continue;
     }
@@ -378,7 +399,14 @@ function resolveInserts(text: string, index: FieldIndex): InsertedText {
       from = open + 2;
       continue;
     }
-    const caption = clip(resolveField(parseFieldRef(ref), index).field, MAX_LABEL);
+    const parsed = parseFieldRef(ref);
+    const resolved = resolveField(parsed, index);
+    // A URL keeps a reference it cannot resolve as stored.
+    if (keepUnresolved && resolved.meta == null && resolved.field === parsed.column) {
+      from = close + 2;
+      continue;
+    }
+    const caption = clip(resolved.field, MAX_LABEL);
     out += text.slice(at, open) + '<' + caption + '>';
     if (!inserts.includes(caption) && inserts.length < MAX_INSERTS) inserts.push(caption);
     at = close + 2;
@@ -572,6 +600,7 @@ function buildVariant(sizeEl: Element | null, zonesEl: Element | null, ctx: Dash
     depth: number,
     floating: boolean,
     parentHidden: boolean,
+    outer: ShownWhile | null,
     path: ContainerFlow[],
   ): void => {
     const id = idOf.get(z);
@@ -582,8 +611,13 @@ function buildVariant(sizeEl: Element | null, zonesEl: Element | null, ctx: Dash
     const hidden = parentHidden || attrBool(z, 'hidden-by-user') === true || attrBool(z, 'hidden') === true;
     const fixedSize = attrBool(z, 'is-fixed') === true ? sizeNum(z, 'fixed-size') : null;
     const style = readStyle(z);
-    const visibleWhen = rawId != null ? ctx.visibility.get(rawId) ?? null : null;
+    const rule = rawId != null ? ctx.visibility.get(rawId) ?? null : null;
+    const visibleWhen = rule ? rule.field : null;
+    // The rule that decides whether this zone shows: its own, or the nearest enclosing container's.
+    const shownWhile: ShownWhile | null = rule ? { field: rule.field, kind: rule.kind, datasource: rule.datasource, own: true, zoneId: id } : outer ? { ...outer, own: false } : null;
     const parentId = parent ? idOf.get(parent) ?? null : null;
+    // The name the author gave the item in the hierarchy, for example "Filter panel" on a container.
+    const itemName = clip((attr(z, 'friendly-name') ?? '').replace(/\s+/g, ' ').trim(), MAX_SHORT);
     const kids = depth >= MAX_DEPTH ? [] : childElements(z, 'zone').filter((k) => idOf.has(k));
     const node: ZoneNode = { id, kind: info.kind, children: [] };
     treeById.set(z, node);
@@ -603,19 +637,24 @@ function buildVariant(sizeEl: Element | null, zonesEl: Element | null, ctx: Dash
         childIds: kids.map((k) => idOf.get(k) ?? ''),
         depth,
         visibleWhen,
+        ...(shownWhile ? { shownWhile } : {}),
+        ...(itemName ? { name: itemName } : {}),
         style,
       });
     } else {
-      objects.push(objectFor(z, info, id, rect, floating, hidden, fixedSize, style, visibleWhen, parentId, path, ctx));
+      const o = objectFor(z, info, id, rect, floating, hidden, fixedSize, style, visibleWhen, parentId, path, ctx);
+      if (shownWhile) o.shownWhile = shownWhile;
+      if (itemName) o.itemName = itemName;
+      objects.push(o);
     }
     for (const k of kids) {
-      walk(k, z, depth + 1, floating, hidden, childPath);
+      walk(k, z, depth + 1, floating, hidden, shownWhile, childPath);
       const child = treeById.get(k);
       if (child) node.children.push(child);
     }
   };
 
-  topZones.forEach((z, i) => walk(z, null, 0, i !== rootIdx, false, []));
+  topZones.forEach((z, i) => walk(z, null, 0, i !== rootIdx, false, null, []));
 
   const tree: ZoneNode[] = [];
   if (rootIdx >= 0) {
@@ -629,7 +668,49 @@ function buildVariant(sizeEl: Element | null, zonesEl: Element | null, ctx: Dash
 
   const variant = finishVariant(canvas, tree, objects, containers, warnings);
   resolveToggleTargets(variant, containers);
+  markCollapsedSheets(variant);
+  // The sentences about hidden objects were written before the buttons were followed. Write them again in place.
+  const w = variant.diagnostics.warnings;
+  const at = w.findIndex(isHiddenWarning);
+  if (at >= 0) {
+    const rest = w.filter((x) => !isHiddenWarning(x));
+    rest.splice(at, 0, ...hiddenWarnings(variant.objects, 'dashboard'));
+    variant.diagnostics.warnings = rest;
+  }
+  variant.diagnostics.warnings.push(...collapsedWarnings(variant.objects, 'dashboard'));
   return variant;
+}
+
+const MAX_COLLAPSED_WITH = 12;
+
+/**
+ * Mark each worksheet that is shown but stored with no height or no width, and name what shares its container.
+ * That is the closed side of a sheet swap, a state of the saved file and not a missing object.
+ */
+function markCollapsedSheets(variant: LayoutVariant): void {
+  // Only inside a container: a worksheet with no size that sits in no container has nothing that gives it space.
+  const candidates = variant.objects.filter((o) => o.kind === 'sheet' && !o.hidden && o.parentId != null && (o.rect.w <= 0 || o.rect.h <= 0));
+  if (candidates.length === 0) return;
+  const byParent = new Map<string, LayoutObject[]>();
+  for (const o of variant.objects) {
+    if (o.parentId == null) continue;
+    const list = byParent.get(o.parentId);
+    if (list) list.push(o);
+    else byParent.set(o.parentId, [o]);
+  }
+  for (const o of candidates) {
+    const noH = o.rect.h <= 0;
+    const noW = o.rect.w <= 0;
+    const containerId = o.parentId as string;
+    const mates = (byParent.get(containerId) ?? []).filter((m) => m !== o).sort((a, b) => a.order - b.order);
+    const c: CollapsedSheet = {
+      side: noH && noW ? 'both' : noH ? 'height' : 'width',
+      containerId,
+      with: mates.slice(0, MAX_COLLAPSED_WITH).map((m) => m.slot),
+    };
+    if (mates.length > MAX_COLLAPSED_WITH) c.withCut = true;
+    o.collapsed = c;
+  }
 }
 
 /** Say what each zone id on a show/hide button points at: the slots inside it, or that it is gone. */
@@ -659,6 +740,28 @@ function resolveToggleTargets(variant: LayoutVariant, containers: RawLayoutConta
     }
     return { slots, cut };
   };
+  const objectById = new Map<string, LayoutObject>();
+  for (const o of variant.objects) if (!objectById.has(o.id)) objectById.set(o.id, o);
+  // Every object inside a zone, without the cap of `inside`: used to mark what a button shows and hides.
+  const mark = (zoneId: string, buttonSlot: string, button: LayoutObject): void => {
+    const seen = new Set<string>();
+    const stack = [zoneId];
+    while (stack.length > 0) {
+      const cur = stack.pop() as string;
+      if (seen.has(cur)) continue;
+      seen.add(cur);
+      const target = objectById.get(cur);
+      if (target) {
+        if (target === button) continue;
+        const list = target.toggledBy ?? [];
+        if (list.length < MAX_TOGGLED_BY && !list.includes(buttonSlot)) list.push(buttonSlot);
+        target.toggledBy = list;
+        continue;
+      }
+      const c = containerById.get(cur);
+      if (c) for (const k of c.childIds) stack.push(k);
+    }
+  };
   for (const o of variant.objects) {
     if (!o.button || o.button.toggles.length === 0) continue;
     o.button.toggleTargets = o.button.toggles.map((zoneId): ToggleTarget => {
@@ -666,6 +769,7 @@ function resolveToggleTargets(variant: LayoutVariant, containers: RawLayoutConta
       const r = inside(zoneId);
       const t: ToggleTarget = { zoneId, found: true, slots: r.slots };
       if (r.cut) t.slotsCut = true;
+      mark(zoneId, o.slot, o);
       return t;
     });
   }
@@ -773,13 +877,23 @@ function objectFor(
     case 'image': {
       o.image = param != null ? clip(param, MAX_SHORT) : null;
       o.label = param != null ? clip(lastPathPart(param), MAX_SHORT) : '';
-      const url = attr(z, 'url');
-      o.url = url != null ? clip(url, MAX_SHORT * 4) : null;
+      const link = attr(z, 'url');
+      const full = link != null ? resolveInserts(link, ctx.index, true) : null;
+      o.url = full ? clip(full.text, MAX_SHORT * 4) : null;
+      if (full && full.inserts.length > 0) o.urlInserts = full.inserts;
+      // "Fit Image" and "Center Image" of the image object, as stored. Absent when the file does not store them.
+      for (const name of IMAGE_OPTION_ATTRS) {
+        const v = attr(z, name);
+        if (v != null) o.options[name] = clip(v, MAX_NAME);
+      }
       break;
     }
     case 'web': {
-      const url = attr(z, 'url') ?? param;
+      const raw = attr(z, 'url') ?? param;
+      const full = raw != null ? resolveInserts(raw, ctx.index, true) : null;
+      const url = full ? full.text : null;
       o.url = url != null ? clip(url, MAX_SHORT * 4) : null;
+      if (full && full.inserts.length > 0) o.urlInserts = full.inserts;
       o.label = url != null && url !== '' ? clip(url, MAX_SHORT) : 'web page';
       break;
     }
@@ -858,20 +972,18 @@ function asDeviceArrangement(
   const stacked = autoGenerated || (shared > 0 && copied === shared);
   if (!stacked) return { ...v, arrangement: 'boxes', stack: [] };
 
-  const hidden = v.objects.filter((o) => o.hidden).length;
   const warnings = [
     autoGenerated
       ? 'Tableau generated this layout automatically. Objects are stacked top to bottom in the order given. The boxes stored in the file are copies of the desktop layout, not positions on the device.'
       : 'Every box stored for this layout is a copy of the desktop one, so only the order of the objects is meaningful.',
+    ...hiddenWarnings(v.objects, 'stack'),
+    ...collapsedWarnings(v.objects, 'stack'),
   ];
-  if (hidden > 0) {
-    warnings.push(`${hidden} object${hidden === 1 ? ' is' : 's are'} hidden in the saved file (collapsed or switched off by a show/hide control).`);
-  }
   return {
     ...v,
     diagnostics: { ...v.diagnostics, tiledCoveragePct: 0, tiledOverlapPct: 0, warnings },
     arrangement: 'stack',
-    stack: v.objects.filter((o) => !o.hidden).map((o) => ({ slot: o.slot, heightPx: o.fixedSize })),
+    stack: v.objects.filter((o) => !o.hidden || canBeShown(o)).map((o) => ({ slot: o.slot, heightPx: o.fixedSize })),
   };
 }
 
@@ -908,13 +1020,18 @@ export function extractLayoutFromXml(xmlString: string, fileLabel = 'Tableau Wor
     childElements(dashboardsEl, 'dashboard').forEach((d, i) => {
       const dashName = attr(d, 'name') ?? `Dashboard ${i + 1}`;
       const dashWindow = dashWindowByName.get(dashName) ?? null;
+      // A visibility node names the dashboard by the uuid of its own <simple-id>. That is where every real
+      // file checked stores it; the window's uuid is a different one and is only tried when the first finds nothing.
+      const ownId = firstChild(d, 'simple-id');
+      const ownUuid = ownId ? attr(ownId, 'uuid') : null;
+      const ownRules = ownUuid ? visibility.get(ownUuid.toLowerCase()) : undefined;
       const ctx: DashCtx = {
         dashName,
         dashEl: d,
         sheetNames,
         index,
         windowByUuid,
-        visibility: (dashWindow?.uuid ? visibility.get(dashWindow.uuid) : undefined) ?? new Map(),
+        visibility: ownRules ?? (dashWindow?.uuid ? visibility.get(dashWindow.uuid) : undefined) ?? new Map(),
         fit: readFit(dashWindow),
       };
       const zonesEl = firstChild(d, 'zones');

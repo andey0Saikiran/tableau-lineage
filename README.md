@@ -7,7 +7,7 @@ uploaded, stored, or sent anywhere.
 
 🔗 **Live:** https://tableau-lineage.com
 📦 **MCP server:** [`tableau-lineage-mcp`](https://www.npmjs.com/package/tableau-lineage-mcp)
-🛡️ **mcprush:** [listed, security grade A](https://mcprush.com/andey0saikiran/tableau-workbook-auditor-mcp) (November 2026)
+🛡️ **mcprush:** [listed, security grade A](https://mcprush.com/andey0saikiran/tableau-workbook-auditor-mcp) (graded in November 2026, before the five 1.1.0 tools were added)
 
 ---
 
@@ -99,8 +99,8 @@ All generated in-browser, from the same parsed model:
 
 - **Private by architecture**: `.twbx` parsing (unzip + XML) happens client-side. No
   backend, no upload, no cookies. Analytics is an anonymous, aggregate page-view count.
-- **Workbooks up to 500 MB**: only the workbook XML is decompressed; the packaged data
-  extract is never touched.
+- **Workbooks up to 500 MB**: the `.twbx` is read as a whole, and only the workbook XML
+  inside it is decompressed; the packaged data extract never is.
 - **Accessible**: keyboard navigation, focus management, AA contrast, reduced-motion
   support, and a text dictionary as an equivalent to the canvas graph.
 - **Seven UI languages** for the core interface strings (buttons, labels, status
@@ -123,6 +123,16 @@ All generated in-browser, from the same parsed model:
 
 The packaged data extract inside a `.twbx` is never decompressed, which is why a 500 MB
 workbook is fine and why the tool cannot see your rows even in principle.
+
+### Limits
+
+- The site accepts a workbook file up to 500 MB.
+- The workbook XML (a `.twb`, or the one inside a `.twbx`) may be up to 150 MB and 500,000 XML
+  elements. A larger one is refused with a message that names the limit.
+- The MCP server reads a `.twbx` up to 2 GB. For a larger one, unzip it and pass the `.twb`
+  inside.
+- The MCP server does not return a tool result over 400,000 characters. The answer says
+  how large it would have been and how to ask for less.
 
 ### Correctness notes
 
@@ -196,7 +206,9 @@ example), an assistant working from a screenshot loses the layout and misses obj
 tools exist for that job:
 
 - `list_dashboards` and `get_dashboard_layout` give the canvas size, the stored position and
-  size of every object, which ones float, the container nesting and a text wireframe.
+  size of every object, which ones float, the container nesting, what shows an object that
+  the file stores as hidden or with no size (a parameter or calculation, a show/hide button,
+  or a sheet swap), and a text wireframe.
 - `get_worksheet_spec` gives how each chart is built: mark type, rows and columns, encodings,
   sorts, filters and reference lines.
 - `get_migration_brief` puts layout, chart specs, filters, parameters, interactions,

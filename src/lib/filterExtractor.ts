@@ -23,6 +23,7 @@ import {
   pseudoFieldLabel,
   resolveField,
   stripBrackets,
+  unquoteStored,
   type ColumnInstance,
   type FieldIndex,
 } from './xmlHelpers';
@@ -60,8 +61,10 @@ export interface FilterExtractResult {
 
 // Capture up to 500 selected members so the UI can offer a full "show all"
 // view; the interface truncates the DISPLAY (first 5 when a filter has >10),
-// not the data.
-const MAX_MEMBERS = 500;
+// not the data. A filter that stores more says so in memberCount and membersCut.
+/** Most members listed for one filter, by the workbook list and by every sheet spec. */
+export const MAX_FILTER_MEMBERS = 500;
+const MAX_MEMBERS = MAX_FILTER_MEMBERS;
 
 // Ceilings: the workbook is untrusted input.
 const MAX_FILTER_ELEMENTS = 20000;
@@ -86,9 +89,10 @@ function tidy(s: string, max = MAX_TEXT): string {
   return clip(cleanDataText(s), max);
 }
 
-/** `"West"` / `%null%` → `West` / `%null%`. */
+/** `"West"` / `"annual \%"` / `%null%` → `West` / `annual %` / `%null%`. */
 function cleanMember(v: string): string {
-  return v.replace(/^"|"$/g, '');
+  const plain = unquoteStored(v);
+  return plain === v ? v.replace(/^"|"$/g, '') : plain;
 }
 
 // Our reading of real files, not a documented rule: a filter excludes its
@@ -101,6 +105,36 @@ export function filterExcludes(f: Element): boolean {
 }
 
 /**
+ * Index just after the closing bracket of the group that starts at `from`, or -1
+ * when there is none within MAX_REF_LEN characters. "]]" is an escaped bracket.
+ */
+function readBracketGroup(text: string, from: number): number {
+  let j = from + 1;
+  while (j < text.length && j - from <= MAX_REF_LEN) {
+    if (text[j] === ']') {
+      if (text[j + 1] === ']') {
+        j += 2;
+        continue;
+      }
+      return j + 1;
+    }
+    j++;
+  }
+  return -1;
+}
+
+/** End of the reference that starts at `i` (a "["): up to `groups` bracket groups joined by dots; -1 when unclosed. */
+function readReferenceEnd(text: string, i: number, groups: number): number {
+  let end = readBracketGroup(text, i);
+  for (let g = 1; end > 0 && g < groups && text[end] === '.' && text[end + 1] === '['; g++) {
+    const next = readBracketGroup(text, end + 1);
+    if (next < 0) break;
+    end = next;
+  }
+  return end;
+}
+
+/**
  * The text with every field reference written as `[name]` or `[source].[name]`
  * replaced by the caption a person would recognise. A reference that does not
  * resolve is left as stored. One linear pass, no pattern matching on workbook text.
@@ -108,41 +142,60 @@ export function filterExcludes(f: Element): boolean {
 function nameReferences(text: string, index: FieldIndex): string {
   let out = '';
   let i = 0;
-  const readGroup = (from: number): number => {
-    // Returns the index just after the closing bracket, or -1 when there is none within the ceiling.
-    let j = from + 1;
-    while (j < text.length && j - from <= MAX_REF_LEN) {
-      if (text[j] === ']') {
-        if (text[j + 1] === ']') {
-          j += 2;
-          continue;
-        }
-        return j + 1;
-      }
-      j++;
-    }
-    return -1;
-  };
   while (i < text.length) {
     if (text[i] !== '[') {
       out += text[i];
       i++;
       continue;
     }
-    let end = readGroup(i);
+    const end = readReferenceEnd(text, i, 2);
     if (end < 0) {
       out += text.slice(i);
       break;
-    }
-    if (text[end] === '.' && text[end + 1] === '[') {
-      const second = readGroup(end + 1);
-      if (second > 0) end = second;
     }
     const raw = text.slice(i, end);
     const parsed = parseFieldRef(raw);
     const resolved = resolveField(parsed, index);
     out += resolved.meta || resolved.tableCount ? `[${resolved.field}]` : raw;
     i = end;
+  }
+  return out;
+}
+
+const MAX_EXPRESSION_REFS = 50;
+
+/**
+ * The field references written in an expression (`[name]`, `[source].[name]`, or a
+ * table's row count with its marker), as stored and without repeats. One linear pass.
+ */
+export function expressionReferences(text: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  let i = text.indexOf('[');
+  while (i >= 0 && out.length < MAX_EXPRESSION_REFS) {
+    const end = readReferenceEnd(text, i, 3);
+    if (end < 0) break;
+    const raw = text.slice(i, end);
+    if (!seen.has(raw)) {
+      seen.add(raw);
+      out.push(raw);
+    }
+    i = text.indexOf('[', end);
+  }
+  return out;
+}
+
+/**
+ * Tableau writes a percent sign inside a stored member as "\%" and a hash as "\#"
+ * (the file's own escape; a member "[ds].[sum:Discount \% (copy):qk]" names the
+ * instance "sum:Discount % (copy):qk"). Used to look up a field reference.
+ */
+export function unescapeMemberRef(s: string): string {
+  if (s.indexOf('\\') < 0) return s;
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '\\' && (s[i + 1] === '%' || s[i + 1] === '#')) continue;
+    out += s[i];
   }
   return out;
 }
@@ -173,6 +226,8 @@ export interface FilterFacts extends FilterDetail {
   shape: string;
   /** The column attribute as stored. */
   column: string;
+  /** Stored member references of a Measure Names filter (before captions are put in), clipped to the member ceiling. */
+  memberRefs: string[];
 }
 
 type InstanceIndex = Map<string, Map<string, ColumnInstance>>;
@@ -236,6 +291,48 @@ function readRelativeDate(f: Element): FilterRelativeDate {
 /** Facts that make two filters on one field different filters (Top N count, condition, range, relative date). */
 export function filterShape(d: FilterDetail): string {
   return JSON.stringify([d.topN, d.condition, d.rangeFrom, d.rangeTo, d.relativeDate]);
+}
+
+type SelectionFacts = Pick<FilterDetail, 'selection' | 'allWhenEmpty' | 'selectionDetail'>;
+
+// Group filter functions that can build a selection without naming a member.
+const SELECTION_FUNCTIONS = new Set(['level-members', 'empty-level', 'crossjoin', 'except', 'union', 'reorder-dimensionality', 'member']);
+
+/**
+ * What a categorical filter selects when it lists no member. A level-members node is the whole level;
+ * an empty-level node is the empty set of a level (Null is stored as a member node with %null%, not as this).
+ * A filter that stores no group filter at all, or one that is a Top N, condition or range, gets nothing here.
+ */
+function readSelection(groupfilters: Element[], hasMembers: boolean): SelectionFacts {
+  if (hasMembers) return { selection: 'listed' };
+  if (groupfilters.length === 0) return {};
+  let level = false;
+  let empty = false;
+  let byAction = false;
+  let exclusive = false;
+  let manualEmpty: Element | null = null;
+  for (const g of groupfilters) {
+    const fn = attr(g, 'function') ?? '';
+    if (fn === 'level-members') level = true;
+    else if (fn === 'empty-level') empty = true;
+    else if (!SELECTION_FUNCTIONS.has(fn)) return {};
+    if (attr(g, 'user:ui-action-filter') != null) byAction = true;
+    if (attr(g, 'user:ui-enumeration') === 'exclusive') exclusive = true;
+    if (attr(g, 'user:ui-manual-selection-is-empty') === 'true') manualEmpty = g;
+  }
+  const action = byAction ? ', set by a dashboard action' : '';
+  if (manualEmpty) {
+    const allWhenEmpty = attr(manualEmpty, 'user:ui-manual-selection-all-when-empty') === 'true';
+    const says = allWhenEmpty ? 'the file says all members are shown when it is empty' : 'the file does not say that all members are shown when it is empty';
+    return { selection: 'empty', allWhenEmpty, selectionDetail: `manual selection stored as empty; ${says}${action}` };
+  }
+  if (level) {
+    if (empty && exclusive) return { selection: 'all', selectionDetail: `exclude mode with no member listed, so every member is kept${action}` };
+    const stored = empty ? 'the whole level minus an empty set, so nothing is removed' : 'the whole level, not a list';
+    return { selection: 'all', selectionDetail: `all members kept (the file stores ${stored})${action}` };
+  }
+  if (empty) return { selection: 'empty', selectionDetail: `empty selection stored: no member is kept${action}` };
+  return {};
 }
 
 /** Builds the reader for one workbook. Lookups are cached; every loop is bounded by the file's own element counts. */
@@ -324,13 +421,16 @@ function createFilterReader(root: Element): FilterReader {
     return null;
   };
 
-  /** `[source].[sum:Sales:qk]` becomes `Sales (Sum)`; anything that does not resolve stays as stored. */
-  const measureMemberName = (member: string): string => {
-    const p = parseFieldRef(member);
+  /**
+   * `[source].[sum:Sales:qk]` becomes `Sales (Sum)`, and a table's row count becomes `Orders (Count)`;
+   * anything that does not resolve stays as stored.
+   */
+  const measureMemberName = (member: string, scope: Element): string => {
+    const p = parseFieldRef(unescapeMemberRef(member));
     if (!p.datasource) return member;
-    const inst = findInstance(p.token, p.datasource, root);
+    const inst = findInstance(p.token, p.datasource, scope);
     const r = resolveField({ ...p, column: inst ? inst.column : p.column }, index);
-    if (!r.meta) return member;
+    if (!r.meta && !r.tableCount) return member;
     return inst && inst.derivation ? `${r.field} (${inst.derivation})` : r.field;
   };
 
@@ -348,20 +448,30 @@ function createFilterReader(root: Element): FilterReader {
 
       const members: string[] = [];
       const memberSet = new Set<string>();
+      const memberRefs: string[] = [];
+      // Distinct members as stored, counted past the list ceiling so the count is the file's own.
+      const storedMembers = new Set<string>();
       const groupfilters = descendants(f, 'groupfilter');
       // On Measure Names the members are field references; they are shown by caption.
       const namesMeasures = pseudoFieldLabel(baseColumn) === 'Measure Names';
       for (const g of groupfilters) {
+        // An empty-level node names a level in its member attribute; it is the empty set, not a member.
+        if (attr(g, 'function') === 'empty-level') continue;
         const member = attr(g, 'member');
-        if (member && members.length < maxMembers) {
-          const clean = namesMeasures ? measureMemberName(cleanMember(member)) : cleanMember(member);
-          if (!memberSet.has(clean)) {
-            memberSet.add(clean);
-            members.push(clean);
-          }
+        if (!member) continue;
+        const stored = cleanMember(member);
+        if (storedMembers.has(stored)) continue;
+        storedMembers.add(stored);
+        if (members.length >= maxMembers) continue;
+        const clean = namesMeasures ? measureMemberName(stored, scope) : stored;
+        if (!memberSet.has(clean)) {
+          memberSet.add(clean);
+          members.push(clean);
+          if (namesMeasures) memberRefs.push(stored);
         }
       }
-
+      // Distinct labels can be fewer than distinct stored members (two references with one caption).
+      const memberCount = members.length < maxMembers ? members.length : storedMembers.size;
       const minText = ownText(descendants(f, 'min')[0]);
       const maxText = ownText(descendants(f, 'max')[0]);
       const included = attr(f, 'included-values');
@@ -378,6 +488,7 @@ function createFilterReader(root: Element): FilterReader {
         max: maxText,
         shape: '',
         column,
+        memberRefs,
         derivation,
         includedValues: included != null ? tidy(included, 60) : null,
       };
@@ -398,6 +509,11 @@ function createFilterReader(root: Element): FilterReader {
         facts.rangeTo = to != null ? tidy(to) : null;
       }
       if (kind === 'relative-date') facts.relativeDate = readRelativeDate(f);
+      if (memberCount > 0) {
+        facts.memberCount = memberCount;
+        facts.membersCut = memberCount > members.length;
+      }
+      if (kind === 'categorical') Object.assign(facts, readSelection(groupfilters, members.length > 0));
 
       const def = findCalc(baseColumn, parsed.datasource, scope);
       if (def) {
@@ -478,12 +594,14 @@ export function summarizeFilter(d: SummaryInput): string | undefined {
     return clip(`quantitative range: ${limits.concat(included ? [included] : []).join(', ')}`);
   }
   if (d.kind === 'categorical') {
-    if (d.members.length === 0) return 'no member selection stored';
+    // The stored count, not the length of a list that may have been cut.
+    const total = d.memberCount ?? d.members.length;
+    if (total === 0) return d.selectionDetail ?? 'no member selection stored';
     const shown = d.members.slice(0, MAX_SUMMARY_MEMBERS).map((m) => tidy(m, 100));
-    const more = d.members.length - shown.length;
+    const more = total - shown.length;
     const verb = d.exclude ? 'excludes' : 'keeps';
-    const noun = d.members.length === 1 ? 'member' : 'members';
-    return clip(`${verb} ${d.members.length} ${noun}: ${shown.join(', ')}${more > 0 ? `, and ${more} more` : ''}`);
+    const noun = total === 1 ? 'member' : 'members';
+    return clip(`${verb} ${total} ${noun}: ${shown.join(', ')}${more > 0 ? `, and ${more} more` : ''}`);
   }
   return undefined;
 }
@@ -548,6 +666,10 @@ export function extractFiltersFromXml(
 interface Pending {
   entry: WorkbookFilter;
   sheets: Set<string>;
+  /** Members that did not fit the entry's list, so the stored count can be kept. */
+  dropped: Set<string>;
+  /** Members a sheet's own list already left out, beyond what that list holds. */
+  cutExtra: number;
 }
 
 function extractFiltersFromRoot(root: Element, fileLabel: string): FilterExtractResult {
@@ -608,7 +730,7 @@ function extractFiltersFromRoot(root: Element, fileLabel: string): FilterExtract
       if (facts.rangeFrom !== undefined) entry.rangeFrom = facts.rangeFrom;
       if (facts.rangeTo !== undefined) entry.rangeTo = facts.rangeTo;
       if (facts.relativeDate) entry.relativeDate = facts.relativeDate;
-      pending = { entry, sheets: new Set() };
+      pending = { entry, sheets: new Set(), dropped: new Set(), cutExtra: 0 };
       merged.set(key, pending);
     }
     const entry = pending.entry;
@@ -624,10 +746,25 @@ function extractFiltersFromRoot(root: Element, fileLabel: string): FilterExtract
     // Categorical: the explicitly selected members from the nested groupfilters.
     const have = new Set(entry.members);
     for (const m of facts.members) {
-      if (entry.members.length >= MAX_MEMBERS) break;
-      if (!have.has(m)) {
-        have.add(m);
-        entry.members.push(m);
+      if (have.has(m)) continue;
+      if (entry.members.length >= MAX_MEMBERS) {
+        pending.dropped.add(m);
+        continue;
+      }
+      have.add(m);
+      entry.members.push(m);
+    }
+    if (facts.memberCount !== undefined) pending.cutExtra = Math.max(pending.cutExtra, facts.memberCount - facts.members.length);
+    // What the filter selects when no member is listed. Sheets that disagree are marked as mixed.
+    if (facts.selection !== undefined && facts.selection !== 'listed') {
+      if (entry.selection === undefined) {
+        entry.selection = facts.selection;
+        if (facts.selectionDetail !== undefined) entry.selectionDetail = facts.selectionDetail;
+        if (facts.allWhenEmpty !== undefined) entry.allWhenEmpty = facts.allWhenEmpty;
+      } else if (entry.selection !== facts.selection || entry.allWhenEmpty !== facts.allWhenEmpty) {
+        entry.selection = 'mixed';
+        entry.selectionDetail = 'the sheets that carry this filter store different selections';
+        delete entry.allWhenEmpty;
       }
     }
 
@@ -650,6 +787,19 @@ function extractFiltersFromRoot(root: Element, fileLabel: string): FilterExtract
         a.field.localeCompare(b.field) ||
         (a.derivation ?? '').localeCompare(b.derivation ?? ''),
     );
+  for (const p of merged.values()) {
+    const e = p.entry;
+    const total = e.members.length + p.dropped.size + p.cutExtra;
+    if (total > 0) {
+      e.memberCount = total;
+      e.membersCut = total > e.members.length;
+    }
+    if (e.members.length > 0) {
+      e.selection = 'listed';
+      delete e.selectionDetail;
+      delete e.allWhenEmpty;
+    }
+  }
   for (const f of filtersOut) {
     const summary = summarizeFilter({ ...f, min: f.range?.min ?? null, max: f.range?.max ?? null, exclude: f.exclude === true });
     if (summary !== undefined) f.summary = summary;

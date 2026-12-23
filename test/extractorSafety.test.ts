@@ -46,6 +46,30 @@ describe('loading a workbook', () => {
     expect(countXmlElements(`<?xml version='1.0'?><!-- c --><a><b/><c></c></a>`)).toBe(3);
   });
 
+  it('does not count a "<" inside CDATA or a comment as an element', () => {
+    const xml = `<workbook><a><![CDATA[<b/><c/> and <d>]]></a><!-- <e/><f/> --><g/></workbook>`;
+    expect(countXmlElements(xml)).toBe(3);
+    expect(countXmlElements(xml)).toBe(new DOMParser().parseFromString(xml, 'application/xml').getElementsByTagName('*').length);
+  });
+
+  it('still counts elements after an unclosed comment or CDATA section, so it cannot hide them', () => {
+    expect(countXmlElements('<a><!-- <b/><c/>')).toBe(3);
+    expect(countXmlElements('<a><![CDATA[ <b/><c/>')).toBe(3);
+    expect(countXmlElements('<a><!--x--><![CDATA[y]]><b/></a>')).toBe(2);
+  });
+
+  it('says a too-large archived workbook is too large to parse, without mentioning a browser', () => {
+    const buf = zip({ 'big.twb': ' '.repeat(MAX_TWB_BYTES + 1024) });
+    let message = '';
+    try {
+      readTwbXml(buf);
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toMatch(/is larger than 150 MB, which is too large to parse\. This is a limit/);
+    expect(message).not.toMatch(/browser/);
+  });
+
   it('refuses a document with more elements than the limit, with the count and the limit in the message', () => {
     const xml = '<workbook>' + '<a/>'.repeat(MAX_XML_ELEMENTS + 5) + '</workbook>';
     expect(() => parseXmlDocument(xml)).toThrow(/500,006 XML elements, more than the limit of 500,000/);

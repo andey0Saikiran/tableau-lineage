@@ -3,7 +3,7 @@ import { useEffect, useState, type CSSProperties } from 'react';
 const COLORS = ['rgba(14,165,233,0.9)', 'rgba(34,197,94,0.9)', 'rgba(99,102,241,0.8)'];
 
 // Deterministic pseudo-random so SSR/headless and client agree and no Math.random
-// flicker. Particles drift upward and fade — the original's ambient motion.
+// flicker. Particles drift upward and fade, the original's ambient motion.
 function makeParticles() {
   const seeded = (i: number, m: number) => ((i * 9301 + 49297) % 233280) / 233280 * m;
   return Array.from({ length: 12 }).map((_, i) => ({

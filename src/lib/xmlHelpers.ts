@@ -127,6 +127,41 @@ export function plainText(el: Element | null): string {
   return (el.textContent ?? '').replace(/\s+/g, ' ').trim();
 }
 
+/**
+ * The text of a formatted-text element: its runs joined.
+ *
+ * A run that holds only whitespace is stored with the letter U+00C6 in front
+ * of it, most often before a line break (a new line in a title or text
+ * object), sometimes before a space or a tab. In 283 real workbooks every run
+ * that contains that letter (1,328 runs) has this shape, so the letter is
+ * dropped and the whitespace kept. The same letter and a line break at the end
+ * of a longer run is read as a line break too. A run that is the letter alone,
+ * or the letter followed by other text, is left as written.
+ */
+export function formattedRunsText(ft: Element): string {
+  let out = '';
+  for (const r of childElements(ft, 'run')) {
+    const t = r.textContent ?? '';
+    out += t.length > 1 && t.charCodeAt(0) === 0xc6 && t.trim().length === 1 ? t.slice(1) : t;
+  }
+  return out.replace(/\u00c6\r?\n/g, '\n');
+}
+
+/**
+ * A stored value as plain text. The file writes a string value with double
+ * quotes around it and a backslash in front of each double quote, percent sign
+ * and hash inside it: "annual \%" is the value annual %. In 283 real workbooks
+ * a backslash inside a quoted filter member, sort value, alias key or parameter
+ * value is only ever followed by one of those three characters, and none of
+ * the three appears there without it. Any other backslash is left as written.
+ * A value without the quotes (%null%, #2020-01-01#, a number) comes back as it is.
+ */
+export function unquoteStored(v: string): string {
+  if (v.length < 2 || v.charCodeAt(0) !== 34 || v.charCodeAt(v.length - 1) !== 34) return v;
+  const inner = v.slice(1, -1);
+  return inner.indexOf('\\') < 0 ? inner : inner.replace(/\\(["%#])/g, '$1');
+}
+
 // ── Field references ─────────────────────────────────────────────────────────
 
 export interface ColumnMeta {

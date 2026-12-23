@@ -53,6 +53,15 @@ describe('parameter domain and range in inline XML', () => {
     expect(p.range).toBeNull();
   });
 
+  it('reads the word real files use for a parameter that accepts every value', () => {
+    const xml =
+      '<workbook><datasources><datasource name="Parameters">' +
+      '<column caption="Free" name="[Parameter 9]" datatype="string" param-domain-type="any" value="&quot;x&quot;" />' +
+      '</datasource></datasources></workbook>';
+    const p = extractFromXml(xml, 'wb').parameters.find((x) => x.name === 'Free');
+    expect(p?.domain_type).toBe('all');
+  });
+
   it('gives null for both when there is no domain type', () => {
     const [p] = params(`<column caption='Plain' datatype='string' name='[P3]' value='"x"'/>`);
     expect(p.domain_type).toBeNull();

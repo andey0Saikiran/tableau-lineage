@@ -1,0 +1,115 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<!-- Hand-written test file. Shape of a sheet swap as real workbooks store it: two worksheets in one vertical
+     container, each with a filter on a true/false calculation that reads a parameter. The worksheet whose filter
+     left it empty when the file was saved is stored with h='0'. Also: a container and an object the author named
+     (friendly-name), an image with the Fit Image and Center Image options, and a text object with no width. -->
+<workbook version='18.1'>
+  <datasources>
+    <datasource hasconnection='false' inline='true' name='Parameters'>
+      <column caption='View' datatype='string' name='[Parameter 1]' param-domain-type='list' role='measure' type='nominal' value='&quot;Region&quot;'>
+        <calculation class='tableau' formula='&quot;Region&quot;' />
+        <members>
+          <member value='&quot;Region&quot;' />
+          <member value='&quot;Month&quot;' />
+        </members>
+      </column>
+    </datasource>
+    <datasource caption='Orders' inline='true' name='federated.x1'>
+      <connection class='federated' />
+      <column caption='Sales' datatype='real' name='[Sales]' role='measure' type='quantitative' />
+      <column caption='Region' datatype='string' name='[Region]' role='dimension' type='nominal' />
+      <column caption='Month' datatype='string' name='[Month]' role='dimension' type='nominal' />
+      <column caption='Region view' datatype='boolean' name='[Calculation_30]' role='dimension' type='nominal'>
+        <calculation class='tableau' formula='[Parameters].[Parameter 1] = &quot;Region&quot;' />
+      </column>
+    </datasource>
+  </datasources>
+  <worksheets>
+    <worksheet name='By region'>
+      <table>
+        <view>
+          <datasources><datasource caption='Orders' name='federated.x1' /></datasources>
+          <datasource-dependencies datasource='federated.x1'>
+            <column caption='Sales' datatype='real' name='[Sales]' role='measure' type='quantitative' />
+            <column caption='Region' datatype='string' name='[Region]' role='dimension' type='nominal' />
+            <column caption='Region view' datatype='boolean' name='[Calculation_30]' role='dimension' type='nominal'>
+              <calculation class='tableau' formula='[Parameters].[Parameter 1] = &quot;Region&quot;' />
+            </column>
+            <column-instance column='[Region]' derivation='None' name='[none:Region:nk]' pivot='key' type='nominal' />
+            <column-instance column='[Sales]' derivation='Sum' name='[sum:Sales:qk]' pivot='key' type='quantitative' />
+            <column-instance column='[Calculation_30]' derivation='None' name='[none:Calculation_30:nk]' pivot='key' type='nominal' />
+          </datasource-dependencies>
+          <filter class='categorical' column='[federated.x1].[none:Calculation_30:nk]'>
+            <groupfilter function='member' level='[none:Calculation_30:nk]' member='true' />
+          </filter>
+        </view>
+        <panes><pane><mark class='Bar' /></pane></panes>
+        <rows>[federated.x1].[sum:Sales:qk]</rows>
+        <cols>[federated.x1].[none:Region:nk]</cols>
+      </table>
+    </worksheet>
+    <worksheet name='By month'>
+      <table>
+        <view>
+          <datasources><datasource caption='Orders' name='federated.x1' /></datasources>
+          <datasource-dependencies datasource='federated.x1'>
+            <column caption='Sales' datatype='real' name='[Sales]' role='measure' type='quantitative' />
+            <column caption='Month' datatype='string' name='[Month]' role='dimension' type='nominal' />
+            <column caption='Region view' datatype='boolean' name='[Calculation_30]' role='dimension' type='nominal'>
+              <calculation class='tableau' formula='[Parameters].[Parameter 1] = &quot;Region&quot;' />
+            </column>
+            <column-instance column='[Month]' derivation='None' name='[none:Month:nk]' pivot='key' type='nominal' />
+            <column-instance column='[Sales]' derivation='Sum' name='[sum:Sales:qk]' pivot='key' type='quantitative' />
+            <column-instance column='[Calculation_30]' derivation='None' name='[none:Calculation_30:nk]' pivot='key' type='nominal' />
+          </datasource-dependencies>
+          <filter class='categorical' column='[federated.x1].[none:Calculation_30:nk]'>
+            <groupfilter function='member' level='[none:Calculation_30:nk]' member='false' />
+          </filter>
+        </view>
+        <panes><pane><mark class='Line' /></pane></panes>
+        <rows>[federated.x1].[sum:Sales:qk]</rows>
+        <cols>[federated.x1].[none:Month:nk]</cols>
+      </table>
+    </worksheet>
+  </worksheets>
+  <dashboards>
+    <dashboard name='Swap board'>
+      <size maxheight='800' maxwidth='1000' minheight='800' minwidth='1000' sizing-mode='fixed' />
+      <zones>
+        <zone h='100000' id='1' type-v2='layout-basic' w='100000' x='0' y='0'>
+          <zone friendly-name='Swap container' h='100000' id='4' param='vert' type-v2='layout-flow' w='60000' x='0' y='0'>
+            <zone h='10000' id='5' type-v2='text' w='60000' x='0' y='0'>
+              <formatted-text><run>Pick a view</run></formatted-text>
+            </zone>
+            <zone h='90000' id='6' name='By region' show-title='false' w='60000' x='0' y='10000' />
+            <zone h='0' id='7' name='By month' show-title='false' w='60000' x='0' y='100000' />
+          </zone>
+          <zone h='20000' id='8' is-centered='0' is-scaled='1' param='Images/logo.png' type-v2='bitmap' w='40000' x='60000' y='0' />
+          <zone friendly-name='View picker' h='10000' id='9' mode='compact' param='[Parameters].[Parameter 1]' type-v2='paramctrl' w='40000' x='60000' y='20000' />
+          <zone h='10000' id='10' type-v2='text' w='0' x='100000' y='30000'>
+            <formatted-text><run>Squeezed note</run></formatted-text>
+          </zone>
+        </zone>
+      </zones>
+      <devicelayouts>
+        <devicelayout auto-generated='true' name='Phone'>
+          <size maxheight='1400' minheight='800' sizing-mode='vscroll' />
+          <zones>
+            <zone h='100000' id='1' type-v2='layout-basic' w='100000' x='0' y='0'>
+              <zone friendly-name='Swap container' h='100000' id='4' param='vert' type-v2='layout-flow' w='60000' x='0' y='0'>
+                <zone h='90000' id='6' name='By region' show-title='false' w='60000' x='0' y='10000' />
+                <zone h='0' id='7' name='By month' show-title='false' w='60000' x='0' y='100000' />
+              </zone>
+            </zone>
+          </zones>
+        </devicelayout>
+      </devicelayouts>
+      <simple-id uuid='{22222222-AAAA-0000-0000-000000000002}' />
+    </dashboard>
+  </dashboards>
+  <windows>
+    <window class='dashboard' name='Swap board'>
+      <simple-id uuid='{88888888-BBBB-0000-0000-000000000008}' />
+    </window>
+  </windows>
+</workbook>

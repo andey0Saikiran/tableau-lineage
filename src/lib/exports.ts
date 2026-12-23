@@ -1,5 +1,5 @@
 // Client-side downloads. Everything is generated in-browser from the already-
-// parsed result — no network, consistent with the privacy promise.
+// parsed result, no network, consistent with the privacy promise.
 
 import { SITE_URL, SITE_HOST, CREATOR } from './site';
 import type { ExtractResult } from './types';

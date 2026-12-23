@@ -1,6 +1,6 @@
 // Brand mark: a tiny dependency graph (two source nodes feeding one calculated
-// node) inside a rounded sky→green badge. It depicts lineage — the thing the tool
-// does — instead of being a generic monogram.
+// node) inside a rounded sky→green badge. It depicts lineage, the thing the tool
+// does, instead of being a generic monogram.
 export function Logo({ size = 36, className = '' }: { size?: number; className?: string }) {
   return (
     <svg

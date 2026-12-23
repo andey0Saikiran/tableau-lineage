@@ -1,0 +1,115 @@
+<?xml version='1.0' encoding='utf-8' ?>
+<workbook version='18.1' xmlns:user='http://www.tableausoftware.com/xml/user'>
+  <datasources>
+    <datasource name='Parameters' caption='Parameters' hasconnection='false'>
+      <column caption='Pick Region' datatype='string' name='[Parameter 1]' param-domain-type='any' role='measure' type='nominal' value='&quot;All&quot;'>
+        <calculation class='tableau' formula='&quot;All&quot;' />
+      </column>
+      <column caption='Show Detail' datatype='boolean' name='[Parameter 2]' param-domain-type='list' role='measure' type='nominal' value='false'>
+        <calculation class='tableau' formula='false' />
+        <members>
+          <member alias='Yes' value='true' />
+          <member alias='No' value='false' />
+        </members>
+      </column>
+      <column caption='Year Shown' datatype='integer' name='[Parameter 3]' param-domain-type='any' role='measure' type='quantitative' value='2024'>
+        <calculation class='tableau' formula='2024' />
+      </column>
+      <column caption='Spare' datatype='integer' name='[Parameter 4]' param-domain-type='any' role='measure' type='quantitative' value='1'>
+        <calculation class='tableau' formula='1' />
+      </column>
+      <column caption='Page Size' datatype='integer' name='[Parameter 5]' param-domain-type='range' role='measure' type='quantitative' value='20'>
+        <calculation class='tableau' formula='20' />
+        <range granularity='10' max='50' min='10' />
+      </column>
+    </datasource>
+    <datasource name='federated.shop01' caption='Shop Data'>
+      <column caption='Region' datatype='string' name='[region_code]' role='dimension' type='nominal' />
+      <column caption='Category' datatype='string' name='[category]' role='dimension' type='nominal' />
+      <column caption='Sales' datatype='real' name='[sales]' role='measure' type='quantitative' />
+      <column caption='Units' datatype='integer' name='[units]' role='measure' type='quantitative' />
+      <column caption='Discount' datatype='real' name='[discount]' role='measure' type='quantitative' />
+      <column caption='Number of Records' datatype='integer' name='[Number of Records]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='1' />
+      </column>
+      <column caption='Margin' datatype='real' name='[Calculation_0001]' role='measure' type='quantitative'>
+        <calculation class='tableau' formula='IF [Parameters].[Parameter 1] = &quot;All&quot; THEN SUM([sales]) END' />
+      </column>
+    </datasource>
+  </datasources>
+  <actions>
+    <edit-parameter-action caption='Pick region' name='[Action1]'>
+      <activation type='on-select'/>
+      <source dashboard='Home' type='sheet' worksheet='Main Chart'/>
+      <agg-type type='attr'/>
+      <clear-option type='do-nothing' value='All'/>
+      <params>
+        <param name='source-field' value='[federated.shop01].[none:region_code:nk]'/>
+        <param name='target-parameter' value='[Parameters].[Parameter 1]'/>
+      </params>
+    </edit-parameter-action>
+    <action caption='Open page' name='[Action2]'>
+      <activation type='explicit'/>
+      <source dashboard='Home' type='sheet' worksheet='Main Chart'/>
+      <link caption='Open page' expression='https://example.com/c/&lt;[federated.shop01].[category]&gt;'/>
+    </action>
+  </actions>
+  <worksheets>
+    <worksheet name='Main Chart'>
+      <layout-options>
+        <title><formatted-text><run>Sales in &lt;[Parameters].[Parameter 3]&gt;</run></formatted-text></title>
+      </layout-options>
+      <table>
+        <view>
+          <datasources><datasource caption='Shop Data' name='federated.shop01'/></datasources>
+          <datasource-dependencies datasource='federated.shop01'>
+            <column-instance column='[category]' derivation='None' name='[none:category:nk]' pivot='key' type='nominal'/>
+            <column-instance column='[region_code]' derivation='None' name='[none:region_code:nk]' pivot='key' type='nominal'/>
+            <column-instance column='[sales]' derivation='Sum' name='[sum:sales:qk]' pivot='key' type='quantitative'/>
+            <column-instance column='[Calculation_0001]' derivation='User' name='[usr:Calculation_0001:qk]' pivot='key' type='quantitative'/>
+          </datasource-dependencies>
+          <filter class='categorical' column='[federated.shop01].[none:category:nk]'><groupfilter count='3' end='top' function='end' units='records'><groupfilter direction='DESC' expression='SUM([units])' function='order'><groupfilter function='level-members' level='[none:category:nk]'/></groupfilter></groupfilter></filter>
+          <manual-sort column='[federated.shop01].[:Measure Names]' direction='ASC'>
+            <dictionary>
+              <bucket>&quot;[federated.shop01].[sum:discount:qk]&quot;</bucket>
+              <bucket>&quot;[federated.shop01].[sum:sales:qk]&quot;</bucket>
+            </dictionary>
+          </manual-sort>
+        </view>
+        <panes><pane><mark class='Bar'/></pane></panes>
+        <rows>[federated.shop01].[usr:Calculation_0001:qk]</rows>
+        <cols>[federated.shop01].[none:category:nk]</cols>
+      </table>
+    </worksheet>
+    <worksheet name='Count Sheet'>
+      <table>
+        <view>
+          <datasources><datasource caption='Shop Data' name='federated.shop01'/></datasources>
+          <datasource-dependencies datasource='federated.shop01'>
+            <column-instance column='[category]' derivation='None' name='[none:category:nk]' pivot='key' type='nominal'/>
+            <column-instance column='[Number of Records]' derivation='Sum' name='[sum:Number of Records:qk]' pivot='key' type='quantitative'/>
+          </datasource-dependencies>
+        </view>
+        <panes><pane><mark class='Bar'/></pane></panes>
+        <rows>[federated.shop01].[sum:Number of Records:qk]</rows>
+        <cols>[federated.shop01].[none:category:nk]</cols>
+      </table>
+    </worksheet>
+  </worksheets>
+  <dashboards>
+    <dashboard name='Home'>
+      <size sizing-mode='fixed' minwidth='1000' maxwidth='1000' minheight='800' maxheight='800'/>
+      <zones>
+        <zone id='1' type-v2='layout-basic' x='0' y='0' w='100000' h='100000'>
+          <zone id='2' name='Main Chart' x='0' y='0' w='50000' h='50000'/>
+          <zone id='3' name='Count Sheet' x='50000' y='0' w='50000' h='50000'/>
+          <zone id='4' type-v2='paramctrl' param='[Parameters].[Parameter 5]' mode='compact' x='0' y='50000' w='25000' h='10000'/>
+          <zone id='5' type-v2='web' param='https://example.com/p/&lt;[Parameters].[Parameter 1]&gt;' x='25000' y='50000' w='25000' h='10000'/>
+          <zone id='6' type-v2='text' x='50000' y='50000' w='25000' h='10000' hidden-by-user='true'>
+            <formatted-text><run>Hidden note</run></formatted-text>
+          </zone>
+        </zone>
+      </zones>
+    </dashboard>
+  </dashboards>
+</workbook>

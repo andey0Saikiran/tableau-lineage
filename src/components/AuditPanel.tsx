@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { AlertTriangle, ChevronDown, Copy, Info, Trash2, Copy as CopyIcon, Gauge } from 'lucide-react';
 import type { AuditResult, DeadConfidence, LintSeverity } from '../lib/audit';
 import { deadWording } from '../lib/deadWording';
+import { makeT, type TranslationKey } from '../lib/i18n';
 
 interface Props {
   audit: AuditResult | null;
@@ -10,6 +11,8 @@ interface Props {
   failedSections?: string[];
   /** Whether the workbook defines any parameters: they count toward dead_weight_pct. */
   workbookHasParameters?: boolean;
+  /** Translator for the toast messages; English when omitted. */
+  t?: (key: TranslationKey) => string;
 }
 
 const CONFIDENCE_LABEL: Record<DeadConfidence, string> = {
@@ -65,7 +68,7 @@ function Expandable<T>({
   );
 }
 
-export function AuditPanel({ audit, toast, failedSections = [], workbookHasParameters }: Props) {
+export function AuditPanel({ audit, toast, failedSections = [], workbookHasParameters, t = makeT('en') }: Props) {
   if (!audit) return null;
   const { dead, duplicates, lint } = audit;
   const hasFindings = dead.length > 0 || duplicates.length > 0 || lint.length > 0;
@@ -92,8 +95,8 @@ export function AuditPanel({ audit, toast, failedSections = [], workbookHasParam
       .join('\n');
     navigator.clipboard
       .writeText(`Field\tData source\tType\tConfidence\n${text}`)
-      .then(() => toast('Dead-weight list copied', 'success'))
-      .catch(() => toast('Could not copy', 'error'));
+      .then(() => toast(t('deadListCopied'), 'success'))
+      .catch(() => toast(t('couldNotCopy'), 'error'));
   };
 
   return (

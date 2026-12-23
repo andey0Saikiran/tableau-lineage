@@ -10,11 +10,13 @@
 
 import { buildFlow, buildGrid, findBackdrops } from './layoutGeometry';
 import { stripInvisible } from './textSafety';
-import { LAYOUT_UNITS } from './layoutTypes';
+import { imageFitWords } from './layoutCore';
+import { LAYOUT_UNITS, isPartOfDashboard } from './layoutTypes';
 import type {
   BriefPlatform,
   CanvasSize,
   FlowNode,
+  LayoutContainer,
   LayoutGrid,
   LayoutObject,
   LayoutVariant,
@@ -85,34 +87,39 @@ function removeBanned(text: string): string {
  * times the final length first, so the work never depends on how long a
  * workbook name is.
  */
-function cleanComment(text: string, max: number): string {
-  let t = cutText(String(text), max * 4).replace(LONE_SURROGATES, '\ufffd');
+function cleanComment(text: string, max: number): { text: string; cut: boolean } {
+  const whole = String(text);
+  const kept = cutText(whole, max * 4);
+  let t = kept.replace(LONE_SURROGATES, '\ufffd');
   t = stripInvisible(t).replace(CONTROL_CHARS, ' ').replace(/\s+/g, ' ');
   t = removeBanned(t).replace(/\s+/g, ' ');
   // A comment may not contain the start of a script tag, even where it would do no harm.
   t = t.replace(/<(?=\s*\/?\s*script)/gi, '< ');
-  return defang(t).trim();
+  return { text: defang(t).trim(), cut: kept.length < whole.length };
 }
 
 const COMMENT_MAX = 120;
 
-/** Cut to max characters, ending in "..." when something was cut. */
-function clipWithMark(text: string, max: number): string {
+/** Cut to max characters, ending in "..." when something was cut. `cut` says the caller already dropped the tail of the text. */
+function clipWithMark(text: string, max: number, cut = false): string {
   const chars = Array.from(text);
-  if (chars.length <= max) return text;
-  return chars.slice(0, max - 3).join('').trimEnd() + '...';
+  if (chars.length <= max && !cut) return text;
+  const keep = chars.length <= max - 3 ? chars : chars.slice(0, max - 3);
+  return keep.join('').trimEnd() + '...';
 }
 
 /** Text made safe to sit inside a one-line comment of any of the four languages. At most 120 characters; clipped text ends in "...". */
 export function safeComment(text: string): string {
-  return clipWithMark(cleanComment(text, COMMENT_MAX), COMMENT_MAX).trim();
+  const c = cleanComment(text, COMMENT_MAX);
+  return clipWithMark(c.text, COMMENT_MAX, c.cut).trim();
 }
 
 const SUMMARY_MAX = 240;
 
 /** A hint summary as comment text: same sanitising as safeComment, clipped at 240 characters with a visible "...". */
 function summaryComment(text: string): string {
-  return clipWithMark(cleanComment(text, SUMMARY_MAX), SUMMARY_MAX);
+  const c = cleanComment(text, SUMMARY_MAX);
+  return clipWithMark(c.text, SUMMARY_MAX, c.cut);
 }
 
 /** Largest size, in pixels, that is written to generated code. Anything bigger, negative or not a number is treated as missing. */
@@ -123,6 +130,21 @@ const MAX_PCT = 1000;
 /** A size the generated code may carry, or null. */
 const sane = (v: number | null | undefined, max: number = MAX_PX): number | null =>
   typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max ? v : null;
+
+/**
+ * A size (a width or height) the generated code may carry, or null. Zero is a stored state ("no space"), not a size:
+ * Streamlit raises on height=0, and a zero width or height in CSS hides the element. Positions use `sane`.
+ */
+const size = (v: number | null | undefined, max: number = MAX_PX): number | null => {
+  const n = sane(v, max);
+  return n !== null && n > 0 ? n : null;
+};
+
+/** A whole number of pixels for generated code, at least 1, or null when there is no usable size. */
+const wholePx = (v: number | null | undefined): number | null => {
+  const n = size(v);
+  return n === null ? null : Math.max(1, Math.round(n));
+};
 
 const hex = (n: number, width: number): string => n.toString(16).padStart(width, '0');
 
@@ -256,8 +278,10 @@ function describe(o: LayoutObject): string {
     const c = controlOf(o);
     bits.push(c.known ? (o.controlLabel ?? SHAPE_WORDS[c.shape]) : 'control type not named in the file');
   }
-  if (o.floating) bits.push('floating');
-  if (o.px && sane(o.px.w) !== null && sane(o.px.h) !== null) bits.push(`${o.px.w} x ${o.px.h} px`);
+  // A worksheet placed in a neighbor's box carries the neighbor's size, which the file does not store for it.
+  const borrowed = (o as RenderObject).placedWith !== undefined;
+  if (o.floating && !borrowed) bits.push('floating');
+  if (!borrowed && o.px && size(o.px.w) !== null && size(o.px.h) !== null) bits.push(`${o.px.w} x ${o.px.h} px`);
   return bits.join(', ');
 }
 
@@ -375,7 +399,12 @@ function planParam(o: LayoutObject): ParamPlan | null {
 }
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}/;
-const isoDate = (t: string | undefined): string | null => (t !== undefined && ISO_DATE.test(t) ? t.slice(0, 10) : null);
+const isoDate = (t: string | undefined): string | null => {
+  if (t === undefined || !ISO_DATE.test(t)) return null;
+  const month = Number(t.slice(5, 7));
+  const day = Number(t.slice(8, 10));
+  return month >= 1 && month <= 12 && day >= 1 && day <= 31 ? t.slice(0, 10) : null;
+};
 const MAX_SHOWN = 10;
 
 /** "A", "B" and N more: a short list of saved members for a comment. */
@@ -402,6 +431,23 @@ function planFilter(o: LayoutObject): ParamPlan | null {
     return { shape: base, dates: { low, high }, notes, used: kind !== undefined || low !== null || high !== null };
   }
   if (kind === 'quantitative' && (base === 'slider' || base === 'range')) {
+    // A range on a date field is stored as dates; a number slider cannot carry it. One end may be missing.
+    const lowDate = isoDate(h.rangeLow);
+    const highDate = isoDate(h.rangeHigh);
+    if ((lowDate !== null || highDate !== null) && (lowDate !== null || h.rangeLow === undefined) && (highDate !== null || h.rangeHigh === undefined)) {
+      const saved =
+        lowDate !== null && highDate !== null
+          ? `${lowDate} to ${highDate}`
+          : lowDate !== null
+            ? `from ${lowDate}, no high end stored`
+            : `up to ${highDate}, no low end stored`;
+      return {
+        shape: 'daterange',
+        dates: { low: lowDate, high: highDate },
+        notes: ['The file stores this filter as a range of dates.', `Saved range in the workbook: ${saved}.`],
+        used: true,
+      };
+    }
     const lo = parsePlain(h.rangeLow);
     const hi = parsePlain(h.rangeHigh);
     if (lo !== null && hi !== null && lo < hi) {
@@ -423,11 +469,22 @@ function planFilter(o: LayoutObject): ParamPlan | null {
     const what = stored.length === 0 ? 'The file stores no range for this filter.' : `The file stores no usable range for this filter (${stored.join(', ')}).`;
     return { shape: 'range', notes: [what, 'The bounds 0 to 100 are placeholders.'], used: true };
   }
-  if ((base === 'multi' || base === 'checklist' || base === 'radio' || base === 'single') && h.members && h.members.length > 0) {
+  const categorical = base === 'multi' || base === 'checklist' || base === 'radio' || base === 'single';
+  if (categorical && h.members && h.members.length > 0) {
     const members = h.members;
     const options = h.excludeMembers ? [] : members.slice(0, MAX_OPTIONS);
     const picks = h.excludeMembers ? [] : base === 'multi' || base === 'checklist' ? options : options.length === 1 ? options : [];
+    const partial = h.membersTotal !== undefined && h.membersTotal > members.length;
     const notes = [h.excludeMembers ? `Saved selection in the workbook: all values except ${memberText(members)}.` : `Saved selection in the workbook: only ${memberText(members)}.`];
+    if (partial) {
+      notes.push(`The workbook stores ${h.membersTotal} members here; ${members.length} are listed, so this list is not complete.`);
+    }
+    if (h.selection === 'mixed') {
+      notes.push('The sheets store different selections for this filter. The brief lists them per sheet.');
+    }
+    if (!h.excludeMembers && members.length > MAX_OPTIONS) {
+      notes.push(`Only the first ${MAX_OPTIONS} of the ${members.length} listed members are written as options.`);
+    }
     notes.push(
       h.excludeMembers
         ? 'The full list of values comes from the data, so no default is set.'
@@ -439,6 +496,15 @@ function planFilter(o: LayoutObject): ParamPlan | null {
       notes,
       used: true,
     };
+  }
+  if (kind !== 'quantitative' && (h.selection === 'all' || h.selection === 'empty' || h.selection === 'mixed')) {
+    const notes =
+      h.selection === 'all'
+        ? ['Saved selection in the workbook: all members.']
+        : h.selection === 'empty'
+          ? ['The workbook stores an empty selection for this filter.']
+          : ['The sheets store different selections for this filter. The brief lists them per sheet.'];
+    return { shape: base, notes, used: true };
   }
   return null;
 }
@@ -485,12 +551,18 @@ function extraNotes(o: LayoutObject): string[] {
     }
     if (!controlOf(o).known) out.push('The file names no control type, so a single-select dropdown is used.');
   }
+  if (o.kind === 'title' || o.kind === 'text') {
+    const cutNote = textCutNote(o);
+    if (cutNote !== null) out.push(cutNote);
+  }
   if (o.kind === 'legend') {
     out.push('Most chart libraries draw the legend inside the chart, so this block can be deleted if yours does.');
   }
   if (o.kind === 'image') {
     out.push(`Image file: ${o.image ?? 'not named in the file'}.`);
     if (o.url) out.push(`Links to: ${o.url}.`);
+    const fit = imageFitWords(o);
+    if (fit.length > 0) out.push(`Stored in the file: ${fit.join(', ')}.`);
   }
   if (o.kind === 'web') out.push(`Web page address: ${o.url ?? 'not named in the file'}.`);
   if (o.kind === 'button') {
@@ -503,15 +575,271 @@ function extraNotes(o: LayoutObject): string[] {
   return out.map(safeComment);
 }
 
+/**
+ * What one render knows about an object beyond the file. It is set only on copies made for that render, so no
+ * state outlives a call: an exception leaves nothing behind.
+ */
+interface RenderObject extends LayoutObject {
+  /** The object has a show and hide rule and is stored hidden. It is drawn like any other object. */
+  storedHidden?: true;
+  /** For a show/hide button: the sentence that names the section it opens. Already safe to place in a comment. */
+  opensNote?: string;
+  /** A worksheet stored with no size that is placed in the box of this neighbor (its slot): see placeCollapsed. */
+  placedWith?: string;
+}
+
+/** Objects with a show and hide rule: the file ties them to one field, and Tableau shows them while it is true. */
+const isConditional = (o: LayoutObject): boolean => o.shownWhile != null;
+
+/** The comment that tells a reader the object is shown only while a field is true. Null for an object with no rule. */
+function ruleLine(o: LayoutObject): string | null {
+  const r = o.shownWhile;
+  if (r == null) return null;
+  const kind = r.kind === 'parameter' || r.kind === 'calculation' ? r.kind : 'field';
+  // The field name is workbook text: it is cleaned and clipped here, and the fixed words are added after.
+  const field = safeComment(String(r.field)) || 'unnamed field';
+  let line = `Shown only while "${field}" is true in the workbook (${kind}).`;
+  if ((o as RenderObject).storedHidden === true) line += ' The saved file stores it hidden.';
+  if (!r.own) line += ' The rule is set on the enclosing container.';
+  return line + ' Wrap this block in that condition.';
+}
+
+const MAX_BUTTONS_NAMED = 5;
+const MAX_BUTTON_NAME = 80;
+
+/** A button slot as a name in a label or comment: safe characters only, clipped so a long slot cannot flood a line. */
+function buttonName(slot: string): string {
+  const s = safeSlot(slot);
+  return s.length > MAX_BUTTON_NAME ? s.slice(0, MAX_BUTTON_NAME) + '...' : s;
+}
+
+/** The show/hide buttons of an object, as a comment phrase. Slots are reduced to safe characters first. */
+function buttonNames(slots: readonly string[]): string {
+  const named = slots.slice(0, MAX_BUTTONS_NAMED).map((s) => '`' + buttonName(s) + '`');
+  const more = slots.length - named.length;
+  return named.join(', ') + (more > 0 ? ` and ${more} more` : '');
+}
+
+/**
+ * Comment lines about the show/hide buttons of an object. An object stored as hidden that a button shows is part
+ * of a closed panel: it is not in the grid, so its stored box is written here for whoever places the panel.
+ * A button gets the sentence prepared for it by prepareVariant.
+ */
+function buttonLines(o: LayoutObject): string[] {
+  const out: string[] = [];
+  const slots = o.toggledBy ?? [];
+  if (o.hidden && slots.length > 0 && o.shownWhile == null) {
+    out.push(
+      `In a closed panel: shown and hidden by ${buttonNames(slots)}. Stored as hidden, part of the dashboard.`,
+      `Stored box in the file: ${boxWords(o)} of the canvas${boxPx(o)}.`,
+    );
+  } else if (slots.length > 0 && (o as RenderObject).storedHidden === true) {
+    out.push(`Also shown and hidden by ${buttonNames(slots)}.`);
+  }
+  const note = (o as RenderObject).opensNote;
+  if (note !== undefined) out.push(note);
+  return out.map(safeComment);
+}
+
+const NO_SIDE = { height: 'no height', width: 'no width', both: 'no height and no width' } as const;
+
+/**
+ * Comment lines about a worksheet stored with no height or no width (the closed side of a sheet swap). It is part of
+ * the dashboard. The stored zero is never written as a size: the object sits in the box of the one neighbor
+ * worksheet that shares its container, or in a section of its own that names the slots it shares the container with.
+ */
+function collapsedLines(o: LayoutObject): string[] {
+  const c = o.collapsed;
+  if (c == null) return [];
+  const what = NO_SIDE[c.side];
+  const at = (o as RenderObject).placedWith;
+  const lines =
+    at !== undefined
+      ? [
+          `The file stores ${what} for this worksheet, the closed side of a sheet swap.`,
+          `It is placed in the box of ${buttonNames([at])}, which shares its container.`,
+          'A sheet swap shows one of the two at a time: show it when its filters let rows through.',
+        ]
+      : [
+          `The file stores ${what} for this worksheet: the closed side of a sheet swap, part of the dashboard.`,
+          ...(c.with.length > 0 ? [`Same container as ${buttonNames(c.with)}${c.withCut === true ? ' and others' : ''}.`] : []),
+          'Show it when its filters let rows through.',
+        ];
+  return lines.map(safeComment);
+}
+
+/** The name the author gave an object, as a comment line. Null when it has none. */
+function nameLine(o: LayoutObject): string | null {
+  const name = o.itemName == null ? '' : safeComment(o.itemName);
+  return name === '' ? null : `Named "${name}" by the author.`;
+}
+
+const boxPx = (o: LayoutObject): string => {
+  const p = o.px;
+  if (!p || sane(p.x) === null || sane(p.y) === null || size(p.w) === null || size(p.h) === null) return '';
+  return ` (${p.x}, ${p.y} px, ${p.w} x ${p.h} px)`;
+};
+
 /** Marker line then extra lines, each with the language's comment syntax. */
 function commentLines(o: LayoutObject, wrap: (text: string) => string): string[] {
   const summary = hintOf(o)?.summary;
   const summaryLine = summary === undefined ? '' : summaryComment(summary);
-  return [wrap(markerLine(o)), ...(summaryLine === '' ? [] : [wrap(summaryLine)]), ...extraNotes(o).map(wrap)];
+  const rule = ruleLine(o);
+  const named = nameLine(o);
+  return [
+    wrap(markerLine(o)),
+    ...(named === null ? [] : [wrap(named)]),
+    ...(rule === null ? [] : [wrap(rule)]),
+    ...collapsedLines(o).map(wrap),
+    ...buttonLines(o).map(wrap),
+    ...(summaryLine === '' ? [] : [wrap(summaryLine)]),
+    ...extraNotes(o).map(wrap),
+  ];
 }
 
+/**
+ * Notes about show and hide rules. One line says how many objects have one. A second sentence is added when
+ * such an object floats or shares a box with another, which is how Tableau stores alternatives and panels.
+ */
+function ruleNotes(variant: LayoutVariant, overlapping: readonly string[]): string[] {
+  const cond = variant.objects.filter(isConditional);
+  if (cond.length === 0) return [];
+  const lines = [
+    `${cond.length === 1 ? '1 object has' : `${cond.length} objects have`} a show and hide rule in the workbook (shown only while a field is true). Each is marked at its slot.`,
+  ];
+  const over = new Set(overlapping);
+  const backdrops = new Set(findBackdrops(variant));
+  if (cond.some((o) => o.floating || over.has(o.slot) || backdrops.has(o.slot))) {
+    lines.push('An object with a rule that shares a box with another object is an alternative to it, and one that floats is a panel above the rest.');
+  }
+  return lines;
+}
+
+/** An object that is stored hidden and that nothing in the file can show again: the only optional hidden kind. */
+const isUnshown = (o: LayoutObject): boolean => o.hidden && !isPartOfDashboard(o);
+
+/** Hidden objects that a button shows (and no rule): a panel that was closed when the file was saved. */
+const isPanelObject = (o: LayoutObject): boolean => o.hidden && !isConditional(o) && isPartOfDashboard(o);
+
+/** One closed panel: the objects a show/hide button opens, in file order. */
+interface Panel {
+  /** Slot of the first button of the first object; the panel is named after it. */
+  button: string;
+  title: string;
+  /** Id of the block that holds it in Dash, HTML and React. */
+  id: string;
+  objects: LayoutObject[];
+  /** Name the author gave the one container that holds every object of the panel. Absent when there is none. */
+  containerName?: string;
+}
+
+/** The name of the container that is the parent of every object, when they share one and it has a name. */
+function sharedContainerName(objects: readonly LayoutObject[], containers: readonly LayoutContainer[]): string | undefined {
+  const parent = objects[0]?.parentId;
+  if (parent == null || !objects.every((o) => o.parentId === parent)) return undefined;
+  const name = containers.find((c) => c.id === parent)?.name;
+  return name === undefined || name === '' ? undefined : name;
+}
+
+/** One panel per first button, in the order the objects appear. */
+function panelsOf(objects: readonly LayoutObject[], containers: readonly LayoutContainer[]): Panel[] {
+  const byButton = new Map<string, Panel>();
+  for (const o of objects) {
+    if (!isPanelObject(o)) continue;
+    const button = (o.toggledBy as string[])[0];
+    let panel = byButton.get(button);
+    if (!panel) {
+      panel = { button, title: `Panel shown by ${buttonName(button)}`, id: `tl-panel-${byButton.size + 1}`, objects: [] };
+      byButton.set(button, panel);
+    }
+    panel.objects.push(o);
+  }
+  const panels = [...byButton.values()];
+  for (const p of panels) {
+    const name = sharedContainerName(p.objects, containers);
+    if (name !== undefined) p.containerName = name;
+  }
+  return panels;
+}
+
+/**
+ * A worksheet stored with no height or width gets the box of its neighbor when exactly one of the objects that share
+ * its container is a worksheet with a size: a sheet swap shows one of the two at a time, so both belong in one cell.
+ * With none or several, the worksheet stays without a box and is listed in a section of its own.
+ */
+function placeCollapsed(objects: readonly LayoutObject[]): LayoutObject[] {
+  const bySlot = new Map(objects.map((o) => [o.slot, o]));
+  return objects.map((o) => {
+    if (o.collapsed == null || o.hidden) return o;
+    const near = new Set<LayoutObject>();
+    for (const slot of o.collapsed.with) {
+      const n = bySlot.get(slot);
+      if (n !== undefined && n !== o && n.kind === 'sheet' && !n.hidden && n.collapsed == null && n.rect.w > 0 && n.rect.h > 0) near.add(n);
+    }
+    if (near.size !== 1) return o;
+    const [n] = [...near];
+    return { ...o, rect: n.rect, px: n.px, pct: n.pct, floating: n.floating, placedWith: n.slot } as RenderObject;
+  });
+}
+
+/**
+ * The layout as one render sees it: each object with a rule that is stored hidden is treated as drawn (the geometry
+ * skips hidden objects), and each show/hide button that opens a panel carries a sentence that names the panel.
+ * Copies are made only where something changes; the input is never touched.
+ */
+function prepareVariant(variant: LayoutVariant, framework: SkeletonFramework): LayoutVariant {
+  const objects: LayoutObject[] = placeCollapsed(
+    variant.objects.map((o) => (o.hidden && isConditional(o) ? ({ ...o, hidden: false, storedHidden: true } as RenderObject) : o)),
+  );
+  const panels = panelsOf(objects, variant.containers);
+  if (panels.length === 0) return objects.some((o, i) => o !== variant.objects[i]) ? { ...variant, objects } : variant;
+  const where = (p: Panel): string =>
+    framework === 'streamlit' ? `the expander "${p.title}"` : `the block "${p.id}"`;
+  const opens = new Map<string, string[]>();
+  for (const p of panels) {
+    for (const o of p.objects) {
+      for (const b of o.toggledBy as string[]) {
+        const list = opens.get(b) ?? [];
+        if (!list.includes(p.id)) list.push(p.id);
+        opens.set(b, list);
+      }
+    }
+  }
+  const byId = new Map(panels.map((p) => [p.id, p]));
+  const result = objects.map((o) => {
+    const ids = opens.get(o.slot);
+    if (!ids) return o;
+    const named = ids.slice(0, 3).map((id) => where(byId.get(id) as Panel));
+    const more = ids.length - named.length;
+    const text = `Shows and hides ${named.join(' and ')}${more > 0 ? ` and ${more} more` : ''}, the panel that was closed when saved.`;
+    return { ...o, opensNote: text } as RenderObject;
+  });
+  return { ...variant, objects: result };
+}
+
+/** The layout reader keeps at most 5,000 characters of a text; the starter writes all of them. */
+const MAX_TEXT = 5000;
+
 function textOf(o: LayoutObject): string {
-  return cutText(o.text ?? o.label, 500);
+  return cutText(o.text ?? o.label, MAX_TEXT);
+}
+
+const codePointCount = (t: string): number => {
+  let n = 0;
+  for (const _ of t) n++;
+  return n;
+};
+
+/** A comment line when the text written is shorter than the text in the workbook. Null when nothing is missing. */
+function textCutNote(o: LayoutObject): string | null {
+  const shown = codePointCount(textOf(o));
+  if (o.textCutAt !== undefined) {
+    return o.textLength !== undefined && o.textLength > shown
+      ? `The workbook's text is ${o.textLength} characters long; the first ${shown} are written here.`
+      : `The workbook's text is longer than the ${shown} characters written here.`;
+  }
+  const whole = o.text ?? o.label;
+  return whole.length > shown ? `The text is ${codePointCount(whole)} characters long; the first ${shown} are written here.` : null;
 }
 
 // ── Layout plan shared by the grid frameworks ────────────────────────────────
@@ -527,7 +855,7 @@ function canvasStyle(c: CanvasSize, grid: LayoutGrid): Style {
     ['display', 'grid'],
   ];
   const px = (v: number | null): string | null => {
-    const n = sane(v);
+    const n = size(v);
     return n === null ? null : `${n}px`;
   };
   if (c.sizing === 'fixed') {
@@ -553,9 +881,9 @@ function canvasStyle(c: CanvasSize, grid: LayoutGrid): Style {
   const fr = (tracks: LayoutGrid['cols']): string =>
     tracks
       .map((t) => {
-        const a = sane(t.px);
-        const b = sane(t.share, 1);
-        return `${a !== null ? a : b !== null ? Math.round(b * 1000) : 1}fr`;
+        const a = size(t.px);
+        const b = size(t.share, 1);
+        return `${a !== null ? a : b !== null ? Math.max(1, Math.round(b * 1000)) : 1}fr`;
       })
       .join(' ');
   s.push(['grid-template-columns', fr(grid.cols)], ['grid-template-rows', fr(grid.rows)]);
@@ -568,6 +896,13 @@ const pct2 = (v: number): string => {
   return n === null ? 'unknown' : `${n.toFixed(2)}%`;
 };
 
+/** A stored size as a percentage for a comment. A stored zero is said in words, never written as a size. */
+const pctSize = (v: number, side: 'width' | 'height'): string => (sane(v, MAX_PCT) === 0 ? `no ${side} stored` : `${side} ${pct2(v)}`);
+
+/** The stored box of an object in words: position first, then the sizes. */
+const boxWords = (o: LayoutObject): string =>
+  `left ${pct2(o.pct.x)}, top ${pct2(o.pct.y)}, ${pctSize(o.pct.w, 'width')}, ${pctSize(o.pct.h, 'height')}`;
+
 function floatStyle(o: LayoutObject): Style {
   const s: Style = [['position', 'absolute']];
   const sides: Array<[string, number]> = [
@@ -576,7 +911,7 @@ function floatStyle(o: LayoutObject): Style {
     ['width', o.pct.w],
     ['height', o.pct.h],
   ];
-  for (const [k, v] of sides) if (sane(v, MAX_PCT) !== null) s.push([k, pct2(v)]);
+  for (const [k, v] of sides) if ((k === 'left' || k === 'top' ? sane(v, MAX_PCT) : size(v, MAX_PCT)) !== null) s.push([k, pct2(v)]);
   return s;
 }
 
@@ -590,7 +925,10 @@ interface Plan {
   grid: LayoutGrid;
   canvas: Style;
   placed: PlacedObject[];
-  hidden: LayoutObject[];
+  panels: Panel[];
+  unshown: LayoutObject[];
+  /** Worksheets stored with no height or width that have no neighbor box to sit in. */
+  closed: LayoutObject[];
   noSize: LayoutObject[];
   floatCount: number;
   notes: string[];
@@ -598,10 +936,15 @@ interface Plan {
 
 const isDrawn = (o: LayoutObject): boolean => !o.hidden && o.rect.w > 0 && o.rect.h > 0;
 
-function splitHidden(variant: LayoutVariant): { hidden: LayoutObject[]; noSize: LayoutObject[] } {
+/** A worksheet stored with no height or width that was not given a neighbor's box. */
+const isClosedSide = (o: LayoutObject): boolean => !o.hidden && o.collapsed != null && (o as RenderObject).placedWith === undefined;
+
+function splitHidden(variant: LayoutVariant): { panels: Panel[]; unshown: LayoutObject[]; closed: LayoutObject[]; noSize: LayoutObject[] } {
   return {
-    hidden: variant.objects.filter((o) => o.hidden),
-    noSize: variant.objects.filter((o) => !o.hidden && !isDrawn(o)),
+    panels: panelsOf(variant.objects, variant.containers),
+    unshown: variant.objects.filter(isUnshown),
+    closed: variant.objects.filter(isClosedSide),
+    noSize: variant.objects.filter((o) => !o.hidden && !isPartOfDashboard(o)),
   };
 }
 
@@ -609,7 +952,7 @@ function planGrid(variant: LayoutVariant): Plan {
   const grid = buildGrid(variant);
   const backdrops = new Set(findBackdrops(variant));
   const cell = new Map(grid.placements.map((p) => [p.slot, p]));
-  const { hidden, noSize } = splitHidden(variant);
+  const { panels, unshown, closed, noSize } = splitHidden(variant);
 
   const all: PlacedObject[] = [];
   let floatCount = 0;
@@ -664,24 +1007,84 @@ function planGrid(variant: LayoutVariant): Plan {
   if (variant.canvas.sizing === 'range' && variant.canvas.height != null) {
     notes.push('The canvas is a range size in the file. Its height is set to the largest declared height, so the grid rows have something to share out.');
   }
-  return { grid, canvas: canvasStyle(variant.canvas, grid), placed, hidden, noSize, floatCount, notes };
+  notes.push(...ruleNotes(variant, grid.overlapping), ...hiddenNotes(variant));
+  return { grid, canvas: canvasStyle(variant.canvas, grid), placed, panels, unshown, closed, noSize, floatCount, notes };
 }
 
 // ── Shared pieces ────────────────────────────────────────────────────────────
 
 const ind = (lines: string[], n: number): string[] => lines.map((l) => (l === '' ? l : ' '.repeat(n) + l));
 
-function headerLines(name: string): string[] {
+function headerLines(name: string, variant: LayoutVariant): string[] {
+  const rules = ruleCount(variant);
+  const behind = variant.objects.filter(isPanelObject).length;
+  const unshown = variant.objects.filter(isUnshown).length;
+  const collapsed = collapsedOf(variant).length;
   // The dashboard name comes after the first two lines so a Python file's first lines never hold workbook text.
   return [
     'Starter skeleton for a Tableau dashboard, generated by the tableau-lineage tool.',
     'Keep the slot ids: each one is the id or key of an element below, and a checker looks for it.',
     'Delete each marker line (the comment that starts with TODO(tableau-lineage and a slot id) once that object is built.',
     `Dashboard: ${safeComment(name)}`,
+    ...(rules > 0
+      ? [`${rules === 1 ? '1 object has' : `${rules} objects have`} a show and hide rule (shown only while a field is true). Each is marked at its slot.`]
+      : []),
+    ...(behind > 0
+      ? [`${behind === 1 ? '1 object sits' : `${behind} objects sit`} behind a show/hide button. ${behind === 1 ? 'It is' : 'They are'} part of the dashboard and ${behind === 1 ? 'is' : 'are'} in a closed section after the main layout.`]
+      : []),
+    ...(unshown > 0
+      ? [`${unshown === 1 ? '1 object is' : `${unshown} objects are`} stored as hidden and nothing in the file shows ${unshown === 1 ? 'it' : 'them'}. ${unshown === 1 ? 'It' : 'They'} can be left out.`]
+      : []),
+    ...(collapsed > 0 ? [collapsedSentence(collapsed)] : []),
   ];
 }
 
-const HIDDEN_LABEL = 'Hidden in the saved file: collapsed or switched off by a show/hide control.';
+const ruleCount = (variant: LayoutVariant): number => variant.objects.filter(isConditional).length;
+
+const UNSHOWN_LABEL = 'Hidden in the saved file: nothing in the file shows these objects, so they can be left out.';
+const panelLabel = (p: Panel): string =>
+  `Panel that the show/hide button ${buttonName(p.button)} opens. It was closed when the file was saved and is part of the dashboard.` +
+  (p.containerName === undefined ? '' : ` Its objects sit in the container that the author named "${safeComment(p.containerName)}".`);
+const COLLAPSED_LABEL =
+  'Worksheets stored with no height or width: they are the closed side of a sheet swap and are part of the dashboard. Each comment names the slots that share its container.';
+
+/** Notes for the starter's own notes list: what sits behind a button and what nothing shows. */
+function hiddenNotes(variant: LayoutVariant): string[] {
+  const out: string[] = [];
+  const panels = panelsOf(variant.objects, variant.containers);
+  const behind = variant.objects.filter(isPanelObject).length;
+  if (behind > 0) {
+    out.push(
+      `${behind === 1 ? '1 object sits' : `${behind} objects sit`} behind a show/hide button, in ${panels.length === 1 ? '1 closed section' : `${panels.length} closed sections`} after the main layout. ${behind === 1 ? 'It is' : 'They are'} part of the dashboard, stored as hidden because the panel was closed when the file was saved. Each section names its button and each object has its stored box in a comment.`,
+    );
+  }
+  const unshown = variant.objects.filter(isUnshown).length;
+  if (unshown > 0) {
+    out.push(
+      `${unshown === 1 ? '1 object is' : `${unshown} objects are`} stored as hidden and nothing in the file shows ${unshown === 1 ? 'it' : 'them'}. ${unshown === 1 ? 'It is' : 'They are'} in a closed section at the end and can be left out.`,
+    );
+  }
+  out.push(...collapsedNotes(variant));
+  return out;
+}
+
+const collapsedOf = (variant: LayoutVariant): LayoutObject[] => variant.objects.filter((o) => !o.hidden && o.collapsed != null);
+
+/** The sentence for the header and the notes: how many worksheets are stored with no height or width and are part of the dashboard. */
+const collapsedSentence = (n: number): string =>
+  `${n === 1 ? '1 worksheet is' : `${n} worksheets are`} stored with no height or width and ${n === 1 ? 'is' : 'are'} part of the dashboard: ${n === 1 ? 'it is' : 'they are'} the closed side of a sheet swap.`;
+
+/** Notes about worksheets stored with no height or width, and where each one is put. */
+function collapsedNotes(variant: LayoutVariant): string[] {
+  const all = collapsedOf(variant);
+  if (all.length === 0) return [];
+  const aside = all.filter(isClosedSide).length;
+  const placed = all.length - aside;
+  const where: string[] = [];
+  if (placed > 0) where.push(`${placed} sit${placed === 1 ? 's' : ''} in the box of the one worksheet that shares ${placed === 1 ? 'its' : 'their'} container`);
+  if (aside > 0) where.push(`${aside} ${aside === 1 ? 'is' : 'are'} in a closed section at the end that names the slots sharing the container`);
+  return [`${collapsedSentence(all.length)} Tableau gives such a worksheet no space while its filters leave it nothing to show. ${where.join(', and ')}. Show a worksheet when its filters let rows through.`];
+}
 const NO_SIZE_LABEL = 'No size in the saved file: these objects have a zero width or height.';
 
 const DATABRICKS_YAML_STREAMLIT = `command: ['streamlit', 'run', 'app.py']
@@ -806,8 +1209,8 @@ function stElement(o: LayoutObject, placed: Set<string>): string[] {
   ];
   switch (o.kind) {
     case 'sheet': {
-      const h = o.px ? sane(o.px.h) : null;
-      return withContainer(['st.empty()'], h === null ? null : Math.round(h));
+      const h = o.px ? size(o.px.h) : null;
+      return withContainer(['st.empty()'], wholePx(h));
     }
     case 'filter':
     case 'parameter':
@@ -856,7 +1259,7 @@ function stNode(node: FlowNode, path: number[], ctx: StContext, depth: number): 
       const lines: string[] = [];
       node.children.forEach((child, i) => {
         if (child.type === 'gap') {
-          const raw = ctx.height == null ? null : sane((child.rect.h * ctx.height) / U);
+          const raw = ctx.height == null ? null : size((child.rect.h * ctx.height) / U);
           const px = raw === null ? null : Math.round(raw);
           if (px != null && px >= 12) lines.push(`# Gap of ${px} px between objects, kept as a spacer.`, `st.container(height=${px}, border=False)`);
           return;
@@ -877,8 +1280,8 @@ function stNode(node: FlowNode, path: number[], ctx: StContext, depth: number): 
       }
       const name = 'cols_' + (path.length > 0 ? path.join('_') : 'root');
       const widths = node.children.map((c) => {
-        const w = ctx.width != null ? sane((c.rect.w * ctx.width) / U) : null;
-        const share = sane(c.share, 1);
+        const w = ctx.width != null ? size((c.rect.w * ctx.width) / U) : null;
+        const share = size(c.share, 1);
         return Math.max(1, w !== null ? Math.round(w) : share !== null ? Math.round(share * 1000) : 1);
       });
       const lines = [`${name} = st.columns([${widths.join(', ')}])`];
@@ -895,29 +1298,29 @@ function renderStreamlit(name: string, variant: LayoutVariant, platform: BriefPl
   const flow = buildFlow(variant);
   const databricks = platform === 'databricks-apps';
   const bySlot = new Map(variant.objects.map((o) => [o.slot, o]));
-  const { hidden, noSize } = splitHidden(variant);
-  const canvasW = variant.canvas.sizing === 'fixed' ? sane(variant.canvas.width) : null;
+  const { panels, unshown, closed, noSize } = splitHidden(variant);
+  const canvasW = variant.canvas.sizing === 'fixed' ? size(variant.canvas.width) : null;
   const ctx: StContext = {
     bySlot,
     placed: new Set(),
-    width: sane(variant.canvas.width),
-    height: sane(variant.canvas.height),
+    width: size(variant.canvas.width),
+    height: size(variant.canvas.height),
     flattened: false,
   };
 
-  const out: string[] = [...headerLines(name).map(pyComment), ''];
+  const out: string[] = [...headerLines(name, variant).map(pyComment), ''];
   if (databricks) out.push('import os');
   out.push('import streamlit as st');
   if (databricks) out.push('', ...DATABRICKS_HELPER, '', '');
   else out.push('');
   out.push(`st.set_page_config(page_title=${pyString(name)}, layout="wide")`, '');
 
-  const capped = canvasW !== null && canvasW > 0;
+  const capped = canvasW !== null && wholePx(canvasW) !== null;
   const main = stNode(flow.root, [], ctx, capped ? 1 : 0);
   if (main.length === 0) out.push('# Main layout, top to bottom.', '# This dashboard has no visible objects in the main layout.', '');
   else if (capped) {
     // Keeps the page as wide as the canvas instead of the whole browser window.
-    out.push(`# Main layout, top to bottom, held to the canvas width of ${Math.round(canvasW as number)} px.`, `with st.container(width=${Math.round(canvasW as number)}, border=False):`, ...ind(main, 4), '');
+    out.push(`# Main layout, top to bottom, held to the canvas width of ${wholePx(canvasW) as number} px.`, `with st.container(width=${wholePx(canvasW) as number}, border=False):`, ...ind(main, 4), '');
   } else out.push('# Main layout, top to bottom.', ...main, '');
 
   if (flow.backdrops.length > 0) {
@@ -940,7 +1343,7 @@ function renderStreamlit(name: string, variant: LayoutVariant, platform: BriefPl
       const where = f.over ? `over ${safeSlot(f.over)}` : 'over empty space';
       // Two short lines, so the position numbers are never what a clip removes.
       out.push(
-        pyComment(safeComment(`${safeSlot(o.slot)}: left ${pct2(o.pct.x)}, top ${pct2(o.pct.y)}, width ${pct2(o.pct.w)}, height ${pct2(o.pct.h)} of the canvas.`)),
+        pyComment(safeComment(`${safeSlot(o.slot)}: ${boxWords(o)} of the canvas.`)),
         pyComment(safeComment(`It floats ${where}.`)),
         ...stElement(o, ctx.placed),
       );
@@ -954,7 +1357,9 @@ function renderStreamlit(name: string, variant: LayoutVariant, platform: BriefPl
     for (const o of objects) body.push(...stElement(o, ctx.placed));
     out.push(...ind(body, 4), '');
   };
-  if (hidden.length > 0) expander(HIDDEN_LABEL, 'Hidden by default', hidden);
+  for (const p of panels) expander(panelLabel(p), p.title, p.objects);
+  if (closed.length > 0) expander(COLLAPSED_LABEL, 'Worksheets stored with no height or width', closed);
+  if (unshown.length > 0) expander(UNSHOWN_LABEL, 'Hidden by default', unshown);
   if (noSize.length > 0) expander(NO_SIZE_LABEL, 'No size in the file', noSize);
 
   // Safety net: a visible object the flow somehow left out is still listed, so nothing goes missing.
@@ -966,12 +1371,13 @@ function renderStreamlit(name: string, variant: LayoutVariant, platform: BriefPl
   }
 
   const notes = [...flow.notes];
+  notes.push(...ruleNotes(variant, buildGrid(variant).overlapping), ...hiddenNotes(variant));
   notes.push(
     'Streamlit keeps the order, the proportions and the sheet heights of this layout, but not pixel positions. Row heights, gaps and widths can differ from the Tableau dashboard.',
   );
   if (capped) {
     notes.push(
-      `The layout sits in a container as wide as the canvas (${Math.round(canvasW as number)} px). That needs a Streamlit version whose st.container takes a width argument (1.51 and later do).`,
+      `The layout sits in a container as wide as the canvas (${wholePx(canvasW) as number} px). That needs a Streamlit version whose st.container takes a width argument (1.51 and later do).`,
     );
   }
   if (ctx.flattened) {
@@ -1075,7 +1481,7 @@ function dashElement(o: LayoutObject, style: Style | null): string[] {
 function renderDash(name: string, variant: LayoutVariant, platform: BriefPlatform): SkeletonResult {
   const plan = planGrid(variant);
   const databricks = platform === 'databricks-apps';
-  const out: string[] = [...headerLines(name).map(pyComment), '', 'import os', '', 'from dash import Dash, dcc, html'];
+  const out: string[] = [...headerLines(name, variant).map(pyComment), '', 'import os', '', 'from dash import Dash, dcc, html'];
   if (databricks) out.push(...DATABRICKS_HELPER, '', '');
   else out.push('', '');
   out.push('app = Dash(__name__)', '', 'app.layout = html.Div(', '    id="tl-canvas",', `    style=${pyStyle(plan.canvas)},`, '    children=[');
@@ -1089,7 +1495,9 @@ function renderDash(name: string, variant: LayoutVariant, platform: BriefPlatfor
     for (const o of objects) inner.push(...dashElement(o, null));
     kids.push(...ind(inner, 4), ']),');
   };
-  extraSection(HIDDEN_LABEL, 'tl-hidden', plan.hidden);
+  for (const p of plan.panels) extraSection(panelLabel(p), p.id, p.objects);
+  extraSection(COLLAPSED_LABEL, 'tl-collapsed', plan.closed);
+  extraSection(UNSHOWN_LABEL, 'tl-hidden', plan.unshown);
   extraSection(NO_SIZE_LABEL, 'tl-no-size', plan.noSize);
 
   out.push(...ind(kids, 8), '    ],', ')', '', '', 'if __name__ == "__main__":');
@@ -1156,8 +1564,8 @@ function htmlControl(o: LayoutObject, slot: string): string[] {
           : `<input id=${input} type="range" min="0" max="100">`,
       ];
     case 'range': {
-      const lo = num ? `min="${num.min}" max="${num.max}" value="${num.min}"${step}` : 'min="0" max="100"';
-      const hi = num ? `min="${num.min}" max="${num.max}" value="${num.max}"${step}` : 'min="0" max="100"';
+      const lo = num ? `min="${num.min}" max="${num.max}" value="${num.min}"${step}` : 'min="0" max="100" value="0"';
+      const hi = num ? `min="${num.min}" max="${num.max}" value="${num.max}"${step}` : 'min="0" max="100" value="100"';
       return [
         `<label for=${quoted(slot, '-input-min')}>${htmlEscape(o.label)}</label>`,
         `<input id=${quoted(slot, '-input-min')} type="range" ${lo}>`,
@@ -1212,13 +1620,15 @@ function renderHtml(name: string, variant: LayoutVariant): SkeletonResult {
     for (const o of objects) inner.push(...htmlElement(o, null, false));
     body.push(...ind(inner, 2), '</div>');
   };
-  extraSection(HIDDEN_LABEL, 'tl-hidden', plan.hidden);
+  for (const p of plan.panels) extraSection(panelLabel(p), p.id, p.objects);
+  extraSection(COLLAPSED_LABEL, 'tl-collapsed', plan.closed);
+  extraSection(UNSHOWN_LABEL, 'tl-hidden', plan.unshown);
   extraSection(NO_SIZE_LABEL, 'tl-no-size', plan.noSize);
 
   const out = [
     '<!DOCTYPE html>',
     '<!--',
-    ...headerLines(name).map((l) => '  ' + l),
+    ...headerLines(name, variant).map((l) => '  ' + l),
     '-->',
     '<html lang="en">',
     '<head>',
@@ -1295,8 +1705,8 @@ function reactControl(o: LayoutObject, slot: string): string[] {
           : `<input id=${input} type="range" min={0} max={100} />`,
       ];
     case 'range': {
-      const lo = num ? `min={${num.min}} max={${num.max}} defaultValue={${num.min}}${step}` : 'min={0} max={100}';
-      const hi = num ? `min={${num.min}} max={${num.max}} defaultValue={${num.max}}${step}` : 'min={0} max={100}';
+      const lo = num ? `min={${num.min}} max={${num.max}} defaultValue={${num.min}}${step}` : 'min={0} max={100} defaultValue={0}';
+      const hi = num ? `min={${num.min}} max={${num.max}} defaultValue={${num.max}}${step}` : 'min={0} max={100} defaultValue={100}';
       return [
         `<label htmlFor=${quoted(slot, '-input-min')}>{${jsString(o.label)}}</label>`,
         `<input id=${quoted(slot, '-input-min')} type="range" ${lo} />`,
@@ -1350,11 +1760,13 @@ function renderReact(name: string, variant: LayoutVariant, platform: BriefPlatfo
     for (const o of objects) inner.push(...reactElement(o, null));
     body.push(...ind(inner, 2), '</div>');
   };
-  extraSection(HIDDEN_LABEL, 'tl-hidden', plan.hidden);
+  for (const p of plan.panels) extraSection(panelLabel(p), p.id, p.objects);
+  extraSection(COLLAPSED_LABEL, 'tl-collapsed', plan.closed);
+  extraSection(UNSHOWN_LABEL, 'tl-hidden', plan.unshown);
   extraSection(NO_SIZE_LABEL, 'tl-no-size', plan.noSize);
 
   const out = [
-    ...headerLines(name).map(jsComment),
+    ...headerLines(name, variant).map(jsComment),
     '',
     'export default function Dashboard() {',
     '  return (',
@@ -1383,16 +1795,17 @@ export function renderSkeleton(
 ): SkeletonResult {
   const platform: BriefPlatform = opts?.platform ?? 'none';
   activeHints = opts?.hints ?? null;
+  const shown = prepareVariant(variant, framework);
   try {
     switch (framework) {
       case 'streamlit':
-        return renderStreamlit(dashboardName, variant, platform);
+        return renderStreamlit(dashboardName, shown, platform);
       case 'dash':
-        return renderDash(dashboardName, variant, platform);
+        return renderDash(dashboardName, shown, platform);
       case 'react':
-        return renderReact(dashboardName, variant, platform);
+        return renderReact(dashboardName, shown, platform);
       default:
-        return renderHtml(dashboardName, variant);
+        return renderHtml(dashboardName, shown);
     }
   } finally {
     activeHints = null;

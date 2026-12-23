@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { TableauExtractionError, extractFromTwbx, extractFromXml, readTwbXml } from '../src/lib/extractor';
@@ -8,6 +8,11 @@ import { extractInteractionsFromXml } from '../src/lib/interactions';
 import { extractDataModelFromTwbx, extractDataModelFromXml } from '../src/lib/dataModel';
 import { extractSqlFromTwbx, extractSqlFromXml } from '../src/lib/sqlExtractor';
 import { TODO_MARKER_PATTERN, renderSkeleton } from '../src/lib/layoutSkeleton';
+// The real generator, wrapped so a test can read the hints the brief hands it.
+vi.mock('../src/lib/layoutSkeleton', async (original) => {
+  const real = await original<typeof import('../src/lib/layoutSkeleton')>();
+  return { ...real, renderSkeleton: vi.fn(real.renderSkeleton) };
+});
 import { DashboardChoiceError, briefCopiedTexts, buildManifest, buildMigrationBrief, resolveDashboard } from '../src/lib/migrationBrief';
 import type { BriefInput } from '../src/lib/migrationBrief';
 import { makeCanvas, makeDashboard, makeVariant, makeWorkbookLayout } from './helpers/layoutFactory';
@@ -21,8 +26,10 @@ import type {
   DatasourceModel,
   DeviceLayout,
   FieldRef,
+  ShownWhile,
   WorkbookAction,
   WorkbookInteractions,
+  WorksheetFilterSpec,
   WorksheetSpec,
 } from '../src/lib/layoutTypes';
 
@@ -1427,15 +1434,15 @@ describe('text objects and hidden objects', () => {
       box('Long', 500, 100, 300, 100, { kind: 'text', text: long }),
     ], { specs: [specOf('Sheet')] });
     const md = buildMigrationBrief(input, 'Main').markdown;
-    expect(md).toContain('(text), inserts `Region`; cut at 5000 of 9000 characters:');
-    expect(md).toContain('(text), shown: the first 500 of 700 characters:');
-    expect(md).not.toContain('x'.repeat(501));
+    expect(md).toContain('(text), inserts `Region`; clipped: 14 of 9000 stored characters are shown here, because the reader keeps only the first 5000:');
+    expect(md).toContain('(text), clipped: 500 of 700 stored characters are shown here; the starter code carries the whole text:');
+    expect(afterHeading(md, 'Text and title objects', '## Charts')).not.toContain('x'.repeat(501));
   });
 
   it('says once that hidden objects are not in the table', () => {
     const input = inputOf([box('A', 0, 0, 500, 300), box('H', 500, 0, 300, 100, { kind: 'text', text: 't', hidden: true })], { specs: [specOf('A')] });
     const md = buildMigrationBrief(input, 'Main').markdown;
-    expect(md.split('Hidden objects and objects with zero size are not in this table').length).toBe(2);
+    expect(md.split('hidden objects that nothing in the file shows; they are listed below').length).toBe(2);
     const plain = buildMigrationBrief(inputOf([box('A', 0, 0, 500, 300)], { specs: [specOf('A')] }), 'Main').markdown;
     expect(plain).not.toContain('are not in this table');
   });
@@ -1524,5 +1531,905 @@ describe('workbook text that is too long or hidden', () => {
     const md = buildMigrationBrief(input, 'Main').markdown;
     expect(md).toContain('## Phone and tablet layouts');
     expect(md).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e]/);
+  });
+});
+
+// ── Third fix round: parameters without a control, filter counts, indirect reads, addresses, wording ──
+
+const afterHeading = (md: string, start: string, end: string): string => {
+  const from = md.indexOf(start);
+  expect(from).toBeGreaterThanOrEqual(0);
+  const to = md.indexOf(end, from);
+  return md.slice(from, to < 0 ? undefined : to);
+};
+
+const paramOf = (name: string, over: Partial<Parameter> = {}): Parameter => ({
+  name,
+  internal_name: `[${name}]`,
+  value: '"All"',
+  datatype: 'string',
+  allowed_values: null,
+  domain_type: 'all',
+  range: null,
+  ...over,
+});
+
+const PARAM_LIST = 'Parameters without a control on this dashboard:';
+
+describe('parameters that no control shows', () => {
+  const input = loadFixture('b1-brief.twb');
+  const md = buildMigrationBrief(input, 'Home').markdown;
+  const list = afterHeading(md, PARAM_LIST, '## Interactions');
+
+  it('lists each parameter the dashboard uses without a control, and no other', () => {
+    expect(list).toContain('- Pick Region: type string, current value `All`.');
+    expect(list).toContain('- Year Shown: type integer, current value `2024`.');
+    expect(list).not.toContain('Page Size');
+    expect(list).not.toContain('Spare');
+    expect(list).not.toContain('Show Detail');
+  });
+
+  it('says what reads and what sets each one, and where else it is named', () => {
+    const pick = list.split('\n').find((l) => l.startsWith('- Pick Region')) as string;
+    expect(pick).toContain('Read by `calc-margin`.');
+    expect(pick).toContain('Set by `action-pick-region`.');
+    expect(pick).toContain('Also named in the address of `web-https-example-com-p-pick-region`.');
+    const year = list.split('\n').find((l) => l.startsWith('- Year Shown')) as string;
+    expect(year).toContain('No calculation on this dashboard reads it.');
+    expect(year).toContain('No action that starts on this dashboard sets it.');
+    expect(year).toContain('Also named in the title or caption of Main Chart.');
+  });
+
+  it('says in one sentence that the viewer has no control for them', () => {
+    expect(list).toContain('The viewer has no control for these parameters, so the app starts with the current value and only the actions listed with each one change it.');
+  });
+
+  it('does not claim the dashboard has no controls when it has one', () => {
+    expect(md).not.toContain('This dashboard has no filter or parameter controls.');
+  });
+
+  it('keeps the plain statement about controls, and then lists the parameters, when there is no control at all', () => {
+    const none = inputOf([box('Chart', 0, 0, 500, 300)], {
+      specs: [specOf('Chart', { rows: { expression: 'p', fields: [refOf('Cut', { source: 'parameter', role: 'measure' })] } })],
+      workbook: workbookOf([], [paramOf('Cut', { value: '5', datatype: 'integer', domain_type: 'range', range: { min: '1', max: '9', step: '2' } })]),
+    });
+    const out = buildMigrationBrief(none, 'Main').markdown;
+    const said = out.indexOf('This dashboard has no filter or parameter controls.');
+    const listed = out.indexOf(PARAM_LIST);
+    expect(said).toBeGreaterThan(0);
+    expect(listed).toBeGreaterThan(said);
+    expect(out).toContain('- Cut: type integer, current value `5`. Range 1 to 9, step 2.');
+    expect(out).toContain('Also named in the shelves, marks or filters of Chart.');
+  });
+
+  it('gives the allowed values with aliases, the range, or any value, with stored quotes taken off', () => {
+    const wb = workbookOf(
+      [calcOf('Reads', '[A] + [B] + [C]', { parameter_dependencies: ['A', 'B', 'C'] })],
+      [
+        paramOf('A', { value: '"x"', domain_type: 'list', allowed_values: [{ value: '"x"', alias: 'Ex' }, { value: '"y"' }] }),
+        paramOf('B', { value: '3', datatype: 'integer', domain_type: 'range', range: { min: '0', max: null, step: '1' } }),
+        paramOf('C', { value: 'false', datatype: 'boolean' }),
+      ],
+    );
+    const out = buildMigrationBrief(inputOf([box('Chart', 0, 0, 500, 300)], { specs: [specOf('Chart', { rows: { expression: '', fields: [calcRef('Reads')] } })], workbook: wb }), 'Main').markdown;
+    expect(out).toContain('- A: type string, current value `x`. Allowed: `x` (Ex), `y`. Read by `calc-reads`.');
+    expect(out).toContain('- B: type integer, current value `3`. Range from 0 upward, no maximum stored, step 1.');
+    expect(out).toContain('- C: type boolean, current value `false`. Any value is accepted.');
+  });
+
+  it('counts a parameter action that starts on another dashboard', () => {
+    const wb = workbookOf([calcOf('Reads', '[A]', { parameter_dependencies: ['A'] })], [paramOf('A')]);
+    const other = actionOf({ kind: 'parameter', parameter: 'A', sourceDashboard: 'Elsewhere', sourceWorksheets: [], targetDashboard: null, targetWorksheets: [] });
+    const mine = actionOf({ name: 'Action2', caption: 'Set A', kind: 'parameter', parameter: 'A', sourceDashboard: 'Main', sourceWorksheets: ['Chart'], targetDashboard: null, targetWorksheets: [] });
+    const out = buildMigrationBrief(
+      inputOf([box('Chart', 0, 0, 500, 300)], {
+        specs: [specOf('Chart', { rows: { expression: '', fields: [calcRef('Reads')] } })],
+        workbook: wb,
+        interactions: { actions: [other, mine], filterScopes: [], notes: [] },
+      }),
+      'Main',
+    ).markdown;
+    expect(out).toContain('Set by `action-set-a`, and by 1 action that start on other dashboards.');
+  });
+
+  it('treats a parameter named like an object property as any other name, and caps the list', () => {
+    const names = ['constructor', '__proto__', 'toString', ...Array.from({ length: 60 }, (_v, i) => `P${i}`)];
+    const wb = workbookOf(
+      [calcOf('Reads', 'x', { parameter_dependencies: names })],
+      names.map((n) => paramOf(n)),
+    );
+    const out = buildMigrationBrief(inputOf([box('Chart', 0, 0, 500, 300)], { specs: [specOf('Chart', { rows: { expression: '', fields: [calcRef('Reads')] } })], workbook: wb }), 'Main').markdown;
+    const block = afterHeading(out, PARAM_LIST, '## Interactions');
+    expect(block).toContain('- constructor: type string');
+    expect(block).toContain('- __proto__: type string'.replace('__proto__', '\\_\\_proto\\_\\_'));
+    expect(block.split('\n').filter((l) => l.startsWith('- ')).length).toBe(41);
+    expect(block).toContain('and 23 more parameters, not listed.');
+  });
+
+  it('finds a parameter read by a calculation behind a filter that the workbook list lacks', () => {
+    const spec = specOf('Chart', {
+      filters: [
+        {
+          field: 'Gate',
+          kind: 'categorical',
+          isContext: false,
+          members: [],
+          exclude: false,
+          min: null,
+          max: null,
+          sharedWith: [],
+          calculation: { name: 'Gate', internalName: 'Calculation_1', formula: '[Parameters].[Pick] = "All"' },
+        },
+      ],
+    });
+    const out = buildMigrationBrief(inputOf([box('Chart', 0, 0, 500, 300)], { specs: [spec], workbook: workbookOf([calcOf('Other')], [paramOf('Pick')]) }), 'Main').markdown;
+    expect(out).toContain('- Pick: type string, current value `All`.');
+    expect(out).toContain('Read by `calc-gate`.');
+  });
+});
+
+describe('filter counts and saved selections', () => {
+  const filterOf = (over: Partial<WorksheetFilterSpec>): WorksheetFilterSpec => ({
+    field: 'City',
+    kind: 'categorical',
+    isContext: false,
+    members: [],
+    exclude: false,
+    min: null,
+    max: null,
+    sharedWith: [],
+    ...over,
+  });
+  const cardInput = (specs: WorksheetSpec[]): BriefInput =>
+    inputOf([...specs.map((sp, i) => box(sp.name, i * 300, 0, 300, 300)), box('City', 0, 300, 300, 50, { kind: 'filter', field: 'City', control: 'dropdown', sheet: specs[0].name })], { specs });
+
+  it('uses the stored member count and says how many the reader lists when it cut the list', () => {
+    const members = Array.from({ length: 500 }, (_v, i) => `m${i}`);
+    const md = buildMigrationBrief(cardInput([specOf('A', { filters: [filterOf({ members, memberCount: 505, membersCut: true })] })]), 'Main').markdown;
+    expect(md).toContain('- Filter on `City`: categorical; keeps 505 members: `m0`, `m1`, `m2`, `m3`, `m4`, `m5`, `m6`, `m7`, `m8`, `m9`, and 495 more; the workbook stores 505 members and the reader lists 500 of them');
+    expect(md).toContain('| categorical; keeps 505 members: \\`m0\\`');
+    expect(md).toContain('and 495 more; the reader lists 500 of them |');
+  });
+
+  it('prints the stored count of other sheets, not the length of the capped list', () => {
+    const sharedWith = Array.from({ length: 200 }, (_v, i) => `S${i}`);
+    const md = buildMigrationBrief(cardInput([specOf('A', { filters: [filterOf({ members: ['x'], sharedWith, sharedWithCount: 350 })] })]), 'Main').markdown;
+    expect(md).toContain('the workbook also has it on 350 other worksheets');
+    expect(md).not.toContain('on 200 other worksheets');
+  });
+
+  it('says what the selection detail says when the filter lists no member', () => {
+    const md = buildMigrationBrief(cardInput([specOf('A', { filters: [filterOf({ selection: 'all', selectionDetail: 'all members kept (the file stores the whole level, not a list)' })] })]), 'Main').markdown;
+    expect(md).toContain('categorical; all members kept (the file stores the whole level, not a list)');
+    expect(md).toContain('| categorical; all members kept (the file stores the whole level, not a list) |');
+  });
+
+  it('says the sheets store different selections when they do, and not when only another date part differs', () => {
+    const a = specOf('A', { filters: [filterOf({ selection: 'all', selectionDetail: 'all members kept' })] });
+    const b = specOf('B', { filters: [filterOf({ selection: 'empty', selectionDetail: 'no member is kept' })] });
+    const md = buildMigrationBrief(cardInput([a, b]), 'Main').markdown;
+    expect(md).toContain('the sheets store different selections, see the Filter lines of each sheet under Charts');
+    const day = specOf('A', { filters: [filterOf({ derivation: 'Day', members: ['1'], summary: 'keeps 1 member: 1' }), filterOf({ derivation: 'Year', members: ['2020'], summary: 'keeps 1 member: 2020' })] });
+    const same = buildMigrationBrief(cardInput([day]), 'Main').markdown;
+    expect(same).not.toContain('different selections');
+  });
+
+  it('hands the starter the stored total and the saved selection', () => {
+    const calls = vi.mocked(renderSkeleton).mock.calls;
+    const hintsOf = (specs: WorksheetSpec[]): Map<string, import('../src/lib/layoutTypes').SlotHint> => {
+      buildMigrationBrief(cardInput(specs), 'Main');
+      return calls[calls.length - 1][3]?.hints as Map<string, import('../src/lib/layoutTypes').SlotHint>;
+    };
+    const many = Array.from({ length: 120 }, (_v, i) => `m${i}`);
+    const listed = hintsOf([specOf('A', { filters: [filterOf({ members: many, memberCount: 125, membersCut: true })] })]).get('filter-city');
+    expect(listed?.members).toHaveLength(50);
+    expect(listed?.membersTotal).toBe(125);
+    const few = hintsOf([specOf('A', { filters: [filterOf({ members: ['x', 'y'] })] })]).get('filter-city');
+    expect(few?.membersTotal).toBeUndefined();
+    const all = hintsOf([specOf('A', { filters: [filterOf({ selection: 'all' })] })]).get('filter-city');
+    expect(all?.selection).toBe('all');
+    expect(all?.members).toBeUndefined();
+    const mixed = hintsOf([specOf('A', { filters: [filterOf({ selection: 'all' })] }), specOf('B', { filters: [filterOf({ selection: 'empty' })] })]).get('filter-city');
+    expect(mixed?.selection).toBe('mixed');
+  });
+
+  it('gives the stored size of a fixed order and says when the reader cut it', () => {
+    const order = Array.from({ length: 500 }, (_v, i) => `o${i}`);
+    const sp = specOf('A', { sorts: [{ field: 'City', kind: 'manual', direction: 'ASC', by: null, manualOrder: order, manualOrderCount: 530 }] });
+    const md = buildMigrationBrief(inputOf([box('A', 0, 0, 500, 300)], { specs: [sp] }), 'Main').markdown;
+    expect(md).toContain('order of 530 members: `o0`');
+    expect(md).toContain('and 520 more, the workbook stores 530 and the reader lists 500');
+  });
+});
+
+describe('fields a dashboard reads only through a filter, a sort or Tableau itself', () => {
+  const input = loadFixture('b1-brief.twb');
+  const md = buildMigrationBrief(input, 'Home').markdown;
+
+  it('lists a column named only by a filter expression or a stored sort order, and says so', () => {
+    expect(md).toContain('| `Units` | `units` (local) |');
+    expect(md).toContain('| `Discount` | `discount` (local) |');
+    expect(md).toContain('- `Units`: named by a filter, in its expression or its Measure Names list (Main Chart)');
+    expect(md).toContain('- `Discount`: named in a stored sort order (Main Chart)');
+  });
+
+  it('does not flag a column that a shelf also reads', () => {
+    expect(md).not.toContain('- `Category`: named');
+    expect(md).not.toContain('- `Sales`: named');
+  });
+
+  it('collects a calculation named only in a stored sort order, and says so under it', () => {
+    const sp = specOf('A', { sorts: [{ field: 'Measure Names', kind: 'manual', direction: 'ASC', by: null, manualOrder: ['SUM(Ratio)'], usesFields: [calcRef('Ratio')] }] });
+    const out = buildMigrationBrief(inputOf([box('A', 0, 0, 500, 300)], { specs: [sp], workbook: workbookOf([calcOf('Ratio', 'SUM([a]) / SUM([b])')]) }), 'Main');
+    expect(out.markdown).toContain('### `calc-ratio`: Ratio');
+    expect(out.markdown).toContain('Not on a shelf, marks card or filter field of this dashboard; named in a stored sort order (A).');
+    expect(out.manifest.items.some((i) => i.id === 'calc-ratio')).toBe(true);
+  });
+
+  it('lists the fields Tableau generates, with the sheets, and gives a value only when the file stores the formula 1', () => {
+    expect(md).toContain('Generated by Tableau, not columns of the data:');
+    expect(md).toContain('- `Number of Records`, data source Shop Data: used by Count Sheet. The file stores the formula `1` for it, so its value is 1 on every row');
+    const gen = refOf('Number of Records', { source: 'generated', role: 'measure', derivation: 'Sum', datasource: 'Sales' });
+    const spec = specOf('G', { datasources: ['Sales'], rows: { expression: '', fields: [gen, refOf('Row Count', { source: 'generated', datasource: 'Sales' })] } });
+    const other = buildMigrationBrief(
+      inputOf([box('G', 0, 0, 500, 300)], { specs: [spec], dataModel: { datasources: [modelOf('Sales')] }, workbook: workbookOf([calcOf('Number of Records', '2'), calcOf('Row Count', 'COUNT([x])')]) }),
+      'Main',
+    ).markdown;
+    expect(other).toContain('- `Number of Records`, data source Sales: used by G\n');
+    expect(other).toContain('- `Row Count`, data source Sales: used by G\n');
+    expect(other).not.toContain('value is 1 on every row');
+  });
+});
+
+describe('addresses with inserts', () => {
+  const md = buildMigrationBrief(loadFixture('b1-brief.twb'), 'Home').markdown;
+
+  it('names the inserts next to a web page address and a link action', () => {
+    expect(md).toContain('- `web-https-example-com-p-pick-region` (web): address `https://example.com/p/<Pick Region>`. Filled in from: `Pick Region`');
+    expect(md).toContain('- `action-open-page` URL: `https://example.com/c/<Category>`. Filled in from: `Category`');
+  });
+
+  it('does the same for an image link, and stays silent for an address without inserts', () => {
+    const input = inputOf([
+      box('Logo', 0, 0, 200, 100, { kind: 'image', image: 'logo.png', url: 'https://example.com/<Page Link>', urlInserts: ['Page Link', 'Track Link'] }),
+      box('Plain', 200, 0, 200, 100, { kind: 'web', url: 'https://example.com/' }),
+    ]);
+    const out = buildMigrationBrief(input, 'Main').markdown;
+    expect(out).toContain('Filled in from: `Page Link`, `Track Link`');
+    expect(out.split('Filled in from').length).toBe(2);
+  });
+});
+
+describe('wording and small facts', () => {
+  const sizeOf = (c: Partial<ReturnType<typeof makeCanvas>>): string => {
+    const input = inputOf([box('A', 0, 0, 500, 300)]);
+    input.layout.dashboards[0].canvas = { ...makeCanvas(1000, 800, 'range'), ...c };
+    return afterHeading(buildMigrationBrief(input, 'Main').markdown, '## Canvas', '## Layout');
+  };
+
+  it('says "fixed size" and never uses the word exact in what it writes', () => {
+    const fixed = afterHeading(buildMigrationBrief(inputOf([box('A', 0, 0, 500, 300)]), 'Main').markdown, '## Canvas', '## Layout');
+    expect(fixed).toContain('The author set one fixed size, so build the dashboard at this size.');
+    for (const doc of [buildMigrationBrief(loadFixture('b1-brief.twb'), 'Home').markdown, buildMigrationBrief(loadDemo(), null).markdown]) {
+      expect(doc).not.toMatch(/\bexact(ly)?\b/i);
+    }
+  });
+
+  it('writes a range with no stored maximum or minimum as a sentence', () => {
+    const noMax = sizeOf({ minWidth: 420, minHeight: 760, maxWidth: null, maxHeight: null, width: 420, height: 760 });
+    expect(noMax).toContain('Size range: minimum 420 x 760 px, no maximum stored.');
+    expect(noMax).not.toContain('?');
+    const noMin = sizeOf({ minWidth: null, minHeight: null, maxWidth: 900, maxHeight: 700 });
+    expect(noMin).toContain('Size range: no minimum stored, maximum 900 x 700 px.');
+    const oneSide = sizeOf({ minWidth: 300, minHeight: null, maxWidth: null, maxHeight: 700 });
+    expect(oneSide).toContain('minimum width 300 px, height not stored, maximum height 700 px, width not stored.');
+    const noRef = sizeOf({ width: null, height: null });
+    expect(noRef).toContain('The file stores no reference size.');
+  });
+
+  it('says a view stored as not aggregated does not apply the aggregate in the pill name', () => {
+    const pill = refOf('GDP', { derivation: 'Sum', role: 'measure', pill: 'continuous' });
+    const flat = specOf('A', { aggregated: false, markGrain: [], rows: { expression: '', fields: [pill] } });
+    const md = buildMigrationBrief(inputOf([box('A', 0, 0, 500, 300)], { specs: [flat] }), 'Main').markdown;
+    expect(md).toContain('- Aggregation: the view is stored as not aggregated, so the aggregate in the pill name (`SUM(GDP)`) is not applied; each mark is one row.');
+    const agg = buildMigrationBrief(inputOf([box('A', 0, 0, 500, 300)], { specs: [specOf('A', { aggregated: true, rows: { expression: '', fields: [pill] } })] }), 'Main').markdown;
+    expect(agg).not.toContain('- Aggregation:');
+    const plain = buildMigrationBrief(inputOf([box('A', 0, 0, 500, 300)], { specs: [specOf('A', { aggregated: false, rows: { expression: '', fields: [refOf('Region')] } })] }), 'Main').markdown;
+    expect(plain).not.toContain('- Aggregation:');
+  });
+
+  it('gives the number of each hidden object and each zero size object', () => {
+    const input = inputOf([box('A', 0, 0, 500, 300), box('H1', 500, 0, 100, 100, { kind: 'text', text: 't', hidden: true }), box('H2', 600, 0, 100, 100, { kind: 'text', text: 'u', hidden: true }), box('Z', 0, 300, 0, 0, { kind: 'text', text: 'z' })]);
+    const md = buildMigrationBrief(input, 'Main').markdown;
+    const hidden = afterHeading(md, 'Hidden objects that nothing in the file shows', 'Objects with zero size');
+    expect(hidden).toMatch(/- number 2: `text-h1` \(H1\), text/);
+    expect(hidden).toMatch(/- number 3: `text-h2` \(H2\), text/);
+    expect(afterHeading(md, 'Objects with zero size', '\n\n')).toMatch(/- number 4: `text-z` \(Z\), text/);
+  });
+
+  it('says it clipped a long text with both numbers, and that no starter code means the rest is not here', () => {
+    const long = 'y'.repeat(700);
+    const input = inputOf([box('A', 0, 0, 500, 300), box('Long', 500, 0, 300, 100, { kind: 'text', text: long })], { specs: [specOf('A')] });
+    expect(buildMigrationBrief(input, 'Main', { framework: 'streamlit' }).markdown).toContain('clipped: 500 of 700 stored characters are shown here; the starter code carries the whole text');
+    const none = buildMigrationBrief(input, 'Main', { framework: 'none', platform: 'none' }).markdown;
+    expect(none).toContain('clipped: 500 of 700 stored characters are shown here; no starter code was requested, so the rest is not in this brief');
+    expect(none).not.toContain('y'.repeat(501));
+  });
+
+  it('keeps checklist step 4 as it was', () => {
+    expect(buildMigrationBrief(inputOf([box('A', 0, 0, 500, 300)]), 'Main').markdown).toContain(
+      '4. For ids that start with `calc-`, `action-` or `data-`, leave the id in a comment next to the code that implements it.',
+    );
+  });
+
+  it('writes no long dash, no stray U+00C6 and every manifest id into the fixture brief', () => {
+    const b = buildMigrationBrief(loadFixture('b1-brief.twb'), 'Home');
+    expect(b.markdown).not.toMatch(/[\u2013\u2014\u00c6]/);
+    for (const item of b.manifest.items) expect(b.markdown).toContain(`\`${item.id}\``);
+    expectTablesIntact(scan(b.markdown));
+  });
+});
+
+// ── Show and hide rules: an object with a rule is part of the dashboard, stored as hidden or not ──
+
+describe('show and hide rules in the brief', () => {
+  const input = loadFixture('brief-c1-rules.twb');
+  const brief = buildMigrationBrief(input, 'Board', { framework: 'none', platform: 'none' });
+  const md = brief.markdown;
+  const item = (id: string) => brief.manifest.items.find((i) => i.id === id);
+
+  it('is sound Markdown with no long dash and no stray U+00C6', () => {
+    const s = scan(md);
+    expect(s.balanced).toBe(true);
+    expectTablesIntact(s);
+    expect(md).not.toMatch(/[\u2013\u2014\u00c6]/);
+    expect(md).not.toMatch(/\bexact(ly)?\b/i);
+    for (const i of brief.manifest.items) expect(md).toContain(`\`${i.id}\``);
+  });
+
+  it('makes an object stored as hidden with a rule required, and says the rule and the state in its detail', () => {
+    expect(item('sheet-detail')).toMatchObject({ required: true, detail: 'shown only while Show detail is true; stored as hidden' });
+    expect(item('sheet-extra')).toMatchObject({ required: true, detail: 'shown only while Chart flag is true' });
+    expect(item('text-second-page-note')?.required).toBe(true);
+    expect(item('text-second-page-note')?.detail).toBe('shown only while Panel flag is true');
+  });
+
+  it('keeps a hidden object without a rule optional and out of the table', () => {
+    expect(item('text-spare-note')).toMatchObject({ required: false, detail: 'hidden in the saved file; nothing in the file shows it' });
+    const hidden = afterHeading(md, 'Hidden objects that nothing in the file shows', '\n\n');
+    expect(hidden).toContain('`text-spare-note`');
+    expect(hidden).not.toContain('sheet-detail');
+    expect(md).not.toMatch(/^\| \d+ \| `text-spare-note`/m);
+  });
+
+  it('puts a hidden object with a rule in the table, with its stored box and a note', () => {
+    expect(md).toMatch(/^\| \d+ \| `sheet-detail` \| sheet \| Detail \| 100, 80 \| 800 x 640 \| floating; shown only while Show detail is true, stored as hidden \|$/m);
+    expect(md).toMatch(/\| shown only while Chart flag is true \|$/m);
+    expect(md).toMatch(/\| shown only while Panel flag is true \(rule of the enclosing container\) \|$/m);
+  });
+
+  it('says under the drawing that objects stored as hidden are not drawn, and where their position is', () => {
+    const after = afterHeading(md, '```', '## ').indexOf('The drawing leaves out every object that is stored as hidden. Objects that a rule or a show/hide button shows, and that are stored as hidden, are part of the dashboard. The table below has their position.');
+    expect(after).toBeGreaterThan(0);
+  });
+
+  it('lists the rules in a block: object, container with its slots, parameter with value, calculation with id, state', () => {
+    const block = afterHeading(md, 'Show and hide rules:', '## Calculations');
+    expect(block).toContain('The file stores which field, and no comparison.');
+    expect(block).toContain('is stored as hidden, so an object stored as hidden that has a rule is part of the dashboard');
+    expect(block).toContain('- `sheet-detail`: shown only while `Show detail` is true. The field is a parameter, current value `false`. Stored as hidden.');
+    expect(block).toContain('- `zone 5`, which holds `sheet-extra`, `text-second-page-note`: shown only while `Panel flag` is true. The field is the calculation `calc-panel-flag`. Shown in the saved file.');
+    expect(block).toContain('- `sheet-extra`: shown only while `Chart flag` is true. The field is the calculation `calc-chart-flag`. Shown in the saved file.');
+    expect(block).toContain('Objects with a rule can share one box, where the rule swaps them, or float above the rest, where the rule opens a panel.');
+    expect(md).not.toContain('Zones shown only when a field is true');
+  });
+
+  it('counts a calculation that only shows or hides a zone as used, with what it is built from', () => {
+    expect(item('calc-panel-flag')).toMatchObject({ required: true, detail: 'shows and hides sheet-extra, text-second-page-note' });
+    const calcs = afterHeading(md, '## Calculations used by this dashboard', '## Data');
+    const entry = afterHeading(calcs, '### `calc-panel-flag`', '```');
+    expect(entry).toContain('it is the field of a show and hide rule.');
+    expect(entry).toContain('- Shows and hides: `sheet-extra`, `text-second-page-note`.');
+    expect(entry).toContain('- Reads parameters: `Mode`');
+  });
+
+  it('keeps the entry of a calculation that a sheet also uses, and adds the line', () => {
+    const calcs = afterHeading(md, '## Calculations used by this dashboard', '## Data');
+    const entry = afterHeading(calcs, '### `calc-chart-flag`', '```');
+    expect(entry).toContain('Used directly by a sheet or filter on this dashboard.');
+    expect(entry).toContain('- Shows and hides: `sheet-extra`.');
+    expect(item('calc-chart-flag')?.detail).toBe('used directly by a sheet or filter on this dashboard');
+  });
+
+  it('lists a parameter that only a rule or a rule calculation reads, with the rule and the calculation', () => {
+    const list = afterHeading(md, PARAM_LIST, '## Interactions');
+    const show = list.split('\n').find((l) => l.startsWith('- Show detail')) as string;
+    expect(show).toContain('current value `false`');
+    expect(show).toContain('Read by `calc-chart-flag`.');
+    expect(show).toContain('Also named in the show and hide rule of `sheet-detail`.');
+    expect(list.split('\n').find((l) => l.startsWith('- Mode'))).toContain('Read by `calc-panel-flag`.');
+  });
+
+  it('prints a string parameter value without its stored quotes in both lists', () => {
+    expect(md).toContain('Current value `All`.');
+    expect(md).toContain('Allowed: `All`, `North`.');
+    expect(md).toContain('- Mode: type string, current value `North`.');
+    expect(md).not.toContain('`"All"`');
+    expect(md).not.toContain('`"North"`');
+  });
+
+  it('names the rule in the phone layout and does not call the object hidden there', () => {
+    const phone = afterHeading(md, '### Phone', '\n## ');
+    expect(phone).toContain('- `sheet-detail`: shown only while `Show detail` is true, stored as hidden');
+    expect(phone).not.toMatch(/Hidden objects/);
+  });
+
+  it('does not say that every hidden object can be left out, and lists the object in the checklist', () => {
+    const notCovered = afterHeading(md, '## What this brief does not cover', '## Checklist');
+    expect(notCovered).toContain('An object that a rule or a show/hide button shows is not left out when it is stored as hidden');
+    const checklist = afterHeading(md, '## Checklist', '### Optional');
+    expect(checklist).toContain('- [ ] `sheet-detail` (sheet): Detail');
+    expect(afterHeading(md, '### Optional', '\n\n\n')).toContain('`text-spare-note`');
+  });
+
+  it('writes no rule block and no new sentences for a dashboard without rules', () => {
+    const plain = buildMigrationBrief(inputOf([box('A', 0, 0, 500, 300), box('H', 500, 0, 100, 100, { kind: 'text', text: 't', hidden: true })], { specs: [specOf('A')] }), 'Main').markdown;
+    expect(plain).not.toContain('Show and hide rules');
+    expect(plain).not.toContain('shown only while');
+    expect(plain).not.toContain('not in the drawing');
+  });
+});
+
+describe('show and hide rules on objects built by hand', () => {
+  const rule = (field: string, over: Partial<ShownWhile> = {}): ShownWhile => ({ field, kind: 'parameter', datasource: 'Parameters', own: true, zoneId: '2', ...over });
+
+  it('treats a stored hidden object with a rule as part of the dashboard, and a flat one with a rule too', () => {
+    const input = inputOf([
+      box('A', 0, 0, 500, 300),
+      box('Panel', 100, 100, 200, 100, { kind: 'text', text: 'open', hidden: true, floating: true, id: '9', shownWhile: rule('Open', { zoneId: '9' }) }),
+    ]);
+    const b = buildMigrationBrief(input, 'Main', { framework: 'none', platform: 'none' });
+    expect(b.manifest.items.find((i) => i.id === 'text-panel')).toMatchObject({ required: true, detail: 'shown only while Open is true; stored as hidden' });
+    expect(b.markdown).toMatch(/^\| \d+ \| `text-panel` \| text \| Panel \|/m);
+    expect(afterHeading(b.markdown, '## Layout', '## Charts')).not.toContain('Hidden objects that nothing in the file shows');
+    expect(b.markdown).toContain('- `text-panel`: shown only while `Open` is true. The field is a parameter that is not in the workbook parameter list. Stored as hidden.');
+    // The text of an object stored as hidden with a rule is part of the brief.
+    expect(b.markdown).toContain('`text-panel` (text):');
+  });
+
+  it('keeps the control label in the detail next to the rule', () => {
+    const input = inputOf([box('A', 0, 0, 500, 300), box('Pick', 0, 300, 200, 50, { kind: 'parameter', field: 'Pick', control: 'compact', controlLabel: 'dropdown', hidden: true, shownWhile: rule('Show pick') })]);
+    const item = buildManifest(input, 'Main').items.find((i) => i.id === 'param-pick');
+    expect(item).toMatchObject({ required: true, detail: 'dropdown; shown only while Show pick is true; stored as hidden' });
+  });
+
+  it('treats names like constructor and __proto__ as plain names', () => {
+    const input = inputOf(
+      [box('A', 0, 0, 500, 300, { shownWhile: rule('constructor', { kind: 'calculation', own: true, zoneId: '2' }) }), box('B', 0, 300, 500, 300, { id: '7', shownWhile: rule('__proto__', { zoneId: '7' }) })],
+      { workbook: workbookOf([calcOf('constructor', '[Parameters].[__proto__]', { parameter_dependencies: ['__proto__'] })], [paramOf('__proto__')]) },
+    );
+    const md = buildMigrationBrief(input, 'Main', { framework: 'none', platform: 'none' }).markdown;
+    expect(md).toContain('shown only while `constructor` is true. The field is the calculation `calc-constructor`.');
+    expect(md).toContain('Also named in the show and hide rule of `sheet-b`.');
+  });
+
+  it('lists a rule that sits on a container with no object inside it', () => {
+    const input = inputOf([box('A', 0, 0, 500, 300, { shownWhile: rule('Open', { own: false, zoneId: '30' }) })]);
+    const md = buildMigrationBrief(input, 'Main', { framework: 'none', platform: 'none' }).markdown;
+    expect(md).toContain('- `zone 30`, which holds `sheet-a`: shown only while `Open` is true.');
+    expect(md).toMatch(/shown only while Open is true \(rule of the enclosing container\) \|$/m);
+  });
+});
+
+// ── Objects behind a show/hide button: part of the dashboard, stored as hidden or not ──
+
+describe('objects behind a show/hide button in the brief', () => {
+  const input = loadFixture('brief-d1-button.twb');
+  const brief = buildMigrationBrief(input, 'Board', { framework: 'none', platform: 'none' });
+  const md = brief.markdown;
+  const item = (id: string) => brief.manifest.items.find((i) => i.id === id);
+  const optional = afterHeading(md, '### Optional', '\n\n\n');
+  const required = afterHeading(md, '## Checklist', '### Optional');
+
+  it('is sound Markdown with no long dash and no stray U+00C6', () => {
+    const s = scan(md);
+    expect(s.balanced).toBe(true);
+    expectTablesIntact(s);
+    expect(md).not.toMatch(/[\u2013\u2014\u00c6]/);
+    expect(md).not.toMatch(/\bexact(ly)?\b/i);
+    for (const i of brief.manifest.items) expect(md).toContain(`\`${i.id}\``);
+  });
+
+  it('makes a hidden filter and a hidden parameter control behind a button required, and names the state and the button', () => {
+    expect(item('filter-region')).toMatchObject({ required: true, detail: 'multi-select dropdown; stored as hidden; shown and hidden by button-toggle-button' });
+    expect(item('param-year-pick')).toMatchObject({ required: true, detail: 'dropdown; stored as hidden; shown and hidden by button-toggle-button' });
+    expect(item('text-panel-title')).toMatchObject({ required: true, detail: 'stored as hidden; shown and hidden by button-toggle-button' });
+    expect(optional).not.toContain('filter-region');
+    expect(optional).not.toContain('param-year-pick');
+  });
+
+  it('puts the rule or the button on the checklist line of a required object, on one line', () => {
+    expect(required).toContain('- [ ] `filter-region` (filter): Region, multi-select dropdown; stored as hidden; shown and hidden by button-toggle-button\n');
+    expect(required).toContain('- [ ] `text-side-note` (text): Side note, shown only while Notes flag is true; stored as hidden; shown and hidden by button-toggle-button-2\n');
+    // A required object that nothing shows or toggles keeps its short line.
+    expect(required).toContain('- [ ] `button-toggle-button` (button): toggle button\n');
+    expect(required).toMatch(/- \[ \] `sheet-main` \(sheet\): Main\n/);
+  });
+
+  it('puts the objects in the layout table with their stored box and the note', () => {
+    expect(md).toMatch(/^\| \d+ \| `filter-region` \| filter \| Region \| 720, 64 \| 280 x 160 \| multi-select dropdown; stored as hidden; shown and hidden by button-toggle-button \|$/m);
+    expect(md).toMatch(/^\| \d+ \| `text-panel-title` \| text \| Panel title \| .* \| stored as hidden; shown and hidden by button-toggle-button \|$/m);
+    expect(md).toContain('The drawing leaves out every object that is stored as hidden. Objects that a rule or a show/hide button shows, and that are stored as hidden, are part of the dashboard.');
+  });
+
+  it('keeps a hidden object that nothing shows optional, and it is the only entry of the hidden list', () => {
+    expect(item('text-spare-note')).toMatchObject({ required: false, detail: 'hidden in the saved file; nothing in the file shows it' });
+    expect(optional).toContain('`text-spare-note`');
+    const list = afterHeading(md, 'Hidden objects that nothing in the file shows', '\n\n');
+    expect(list.split('\n').filter((l) => l.startsWith('- '))).toEqual(['- number 8: `text-spare-note` (Spare note), text']);
+    expect(md).not.toMatch(/^\| \d+ \| `text-spare-note`/m);
+    expect(md).not.toContain('collapsed or switched off');
+    expect(md).toContain('This table leaves out objects with no size that are not collapsed worksheets, and hidden objects that nothing in the file shows; they are listed below.');
+  });
+
+  it('has the filter in the controls table with its saved selection, and the parameter control in the control list', () => {
+    const controls = afterHeading(md, '## Filters and parameters', '## Interactions');
+    expect(controls).toMatch(/^\| `filter-region` \| Region \| multi-select dropdown; stored as hidden; shown and hidden by button-toggle-button \| .* \| keeps 1 member: East \| Main \|$/m);
+    expect(controls).toContain('- `param-year-pick`: Year pick, type string, dropdown. Current value `2022`.');
+    expect(controls).toContain('Saved state: stored as hidden; shown and hidden by button-toggle-button.');
+  });
+
+  it('does not list a parameter whose only control is behind a button as one without a control', () => {
+    const list = afterHeading(md, PARAM_LIST, '## Interactions');
+    expect(list).not.toContain('Year pick');
+    // A parameter nothing controls, that only a rule reads, is still listed.
+    expect(list).toContain('- Notes flag:');
+  });
+
+  it('says in the line of each button how many of its objects are stored as hidden', () => {
+    expect(md).toContain('- `button-toggle-button` toggle button: shows or hides `filter-region` and `param-year-pick` and `text-panel-title`. Saved state: all 3 objects are stored as hidden, so the panel was closed when the file was saved');
+    expect(md).toContain('- `button-toggle-button-2` toggle button: shows or hides `text-side-note`. Saved state: the object is stored as hidden, so the panel was closed when the file was saved');
+  });
+
+  it('says both the rule and the button for an object that has both', () => {
+    expect(item('text-side-note')).toMatchObject({ required: true, detail: 'shown only while Notes flag is true; stored as hidden; shown and hidden by button-toggle-button-2' });
+    expect(md).toMatch(/^\| \d+ \| `text-side-note` \| text \| Side note \| .* \| shown only while Notes flag is true, stored as hidden; shown and hidden by button-toggle-button-2 \|$/m);
+    // The state is said once on the row.
+    expect(md).not.toContain('stored as hidden; shown only while');
+  });
+
+  it('does not contradict the reader warnings and says the right thing in the not-covered list', () => {
+    expect(md).toContain('- 1 object is hidden in the saved file, and the file holds nothing that shows it.');
+    expect(md).toContain('- 3 objects are stored as hidden behind a show/hide button, which is the state the file was saved in. They are part of the dashboard.');
+    const notCovered = afterHeading(md, '## What this brief does not cover', '## Checklist');
+    expect(notCovered).toContain('An object that a rule or a show/hide button shows is not left out when it is stored as hidden');
+    expect(notCovered).not.toContain('switched off');
+  });
+});
+
+describe('objects behind a show/hide button built by hand', () => {
+  const button = (target: string): Partial<ObjectSpec> => ({ kind: 'button', button: { action: 'toggle', target: null, caption: null, tooltip: null, image: null, toggles: [target] } });
+
+  it('keeps an object a button shows required when it is shown, and does not call it stored as hidden', () => {
+    const input = inputOf([
+      box('A', 0, 0, 500, 300),
+      box('Menu', 500, 0, 50, 50, { id: '5', ...button('9') }),
+      box('Note', 500, 100, 200, 100, { kind: 'text', text: 'hi', id: '9', toggledBy: ['button-menu'] }),
+    ]);
+    const b = buildMigrationBrief(input, 'Main', { framework: 'none', platform: 'none' });
+    expect(b.manifest.items.find((i) => i.id === 'text-note')).toMatchObject({ required: true, detail: 'shown and hidden by button-menu' });
+    expect(b.markdown).toMatch(/^\| \d+ \| `text-note` \| text \| Note \| .* \| shown and hidden by button-menu \|$/m);
+    expect(b.markdown).toContain('Saved state: the object is shown');
+    expect(b.markdown).not.toContain('Hidden objects that nothing in the file shows');
+    expect(b.markdown).not.toContain('The drawing leaves out every object that is stored as hidden');
+  });
+
+  it('counts a button whose objects are partly hidden, and ignores a target that is gone', () => {
+    const input = inputOf([
+      box('A', 0, 0, 500, 300),
+      box('Menu', 500, 0, 50, 50, { ...button('9') }),
+      box('One', 500, 100, 200, 50, { kind: 'text', text: 'a', toggledBy: ['button-menu'], hidden: true }),
+      box('Two', 500, 150, 200, 50, { kind: 'text', text: 'b', toggledBy: ['button-menu'] }),
+      box('Gone', 500, 300, 50, 50, { ...button('77') }),
+    ]);
+    const md = buildMigrationBrief(input, 'Main', { framework: 'none', platform: 'none' }).markdown;
+    expect(md).toContain('Saved state: 1 of 2 objects are stored as hidden, the rest are shown');
+    const gone = md.split('\n').find((l) => l.startsWith('- `button-gone`')) as string;
+    expect(gone).toContain('zone 77');
+    expect(gone).not.toContain('Saved state');
+  });
+
+  it('names the button in the phone layout list and leaves a hidden object nothing shows out of it', () => {
+    const base = inputOf([box('Chart', 0, 0, 500, 300), box('Pick', 500, 0, 200, 50, { kind: 'filter', field: 'Region', control: 'list', hidden: true, toggledBy: ['button-menu'] })]);
+    const variant = makeVariant(makeCanvas(375, 667), [
+      box('Chart', 0, 0, 375, 300),
+      box('Pick', 0, 300, 375, 60, { kind: 'filter', field: 'Region', control: 'list', hidden: true, toggledBy: ['button-menu'] }),
+      box('Spare', 0, 400, 375, 60, { kind: 'text', text: 's', hidden: true }),
+    ]);
+    const dev: DeviceLayout = { ...variant, name: 'Phone', autoGenerated: false, arrangement: 'boxes', stack: [] };
+    const md = buildMigrationBrief({ ...base, layout: makeWorkbookLayout([{ ...base.layout.dashboards[0], devices: [dev] }]) }, 'Main', { framework: 'none', platform: 'none' }).markdown;
+    const phone = afterHeading(md, '### Phone', '\n## ');
+    expect(phone).toContain('Objects in this layout that a rule or a show/hide button shows. They are part of the layout whether or not they are stored as hidden:');
+    expect(phone).toContain('- `filter-pick`: stored as hidden; shown and hidden by button-menu');
+    expect(phone).not.toContain('text-spare');
+    expect(phone).toMatch(/^\| \d+ \| `filter-pick` \| filter \|/m);
+  });
+});
+
+// ── Sheet swaps, names the author gave, picture fit ──────────────────────────
+
+const swapFilter = (field: string, member: string, over: Partial<WorksheetFilterSpec> = {}): WorksheetFilterSpec => ({
+  field,
+  kind: 'categorical',
+  isContext: false,
+  members: [member],
+  exclude: false,
+  min: null,
+  max: null,
+  sharedWith: [],
+  ...over,
+});
+
+/** Name the root container of a hand-built input, the way the reader sets `name`. */
+function withRootName(input: BriefInput, name: string): BriefInput {
+  const dash = input.layout.dashboards[0];
+  const containers = dash.containers.map((c) => (c.id === 'root' ? { ...c, name } : c));
+  return { ...input, layout: makeWorkbookLayout([{ ...dash, containers }]) };
+}
+
+const collapsedBox = (label: string, w: number, withSlots: string[], extra: Partial<ObjectSpec> = {}): ObjectSpec =>
+  box(label, 0, 700, w, 0, { collapsed: { side: 'height', containerId: 'root', with: withSlots }, ...extra });
+
+describe('sheet swaps in the brief, from a hand-written workbook', () => {
+  const input = loadFixture('sheet-swap.twb');
+  const brief = buildMigrationBrief(input, 'Swap board', { framework: 'none', platform: 'none' });
+  const md = brief.markdown;
+  const item = (id: string) => brief.manifest.items.find((i) => i.id === id);
+  const required = afterHeading(md, '## Checklist', '### Optional');
+  const optional = afterHeading(md, '### Optional', '\n\n\n');
+
+  it('is sound Markdown with no long dash and no "exact"', () => {
+    const s = scan(md);
+    expect(s.balanced).toBe(true);
+    expectTablesIntact(s);
+    expect(md).not.toMatch(/[\u2013\u2014\u00c6]/);
+    expect(md).not.toMatch(/\bexact(ly)?\b/i);
+  });
+
+  it('makes the closed worksheet required and names its state and its neighbors', () => {
+    expect(item('sheet-by-month')).toMatchObject({
+      required: true,
+      detail: 'stored with no height; the closed side of a sheet swap; same container as `text-pick-a-view`, `sheet-by-region`',
+    });
+    expect(optional).not.toContain('sheet-by-month');
+  });
+
+  it('prints that detail on the checklist line, with real code spans', () => {
+    expect(required).toContain(
+      '- [ ] `sheet-by-month` (sheet): By month, stored with no height; the closed side of a sheet swap; same container as `text-pick-a-view`, `sheet-by-region`\n',
+    );
+  });
+
+  it('has the closed worksheet in the layout table with its stored box and the note, and not in the zero-size list', () => {
+    expect(md).toMatch(/^\| \d+ \| `sheet-by-month` \| sheet \| By month \| 0, 800 \| 600 x 0 \| title hidden; stored with no height; the closed side of a sheet swap \|$/m);
+    const flat = afterHeading(md, 'Objects with zero size in the saved file:', '\n\n');
+    expect(flat).not.toContain('sheet-by-month');
+    expect(flat).toContain('`text-squeezed-note`');
+  });
+
+  it('keeps an object with no size that is not a worksheet optional', () => {
+    expect(item('text-squeezed-note')).toMatchObject({ required: false, detail: 'zero size in the saved file' });
+    expect(optional).toContain('`text-squeezed-note`');
+    expect(md).not.toMatch(/^\| \d+ \| `text-squeezed-note`/m);
+  });
+
+  it('says what the drawing and the table leave out', () => {
+    expect(md).toContain('The drawing leaves out every object with no size, so it does not show a worksheet stored with no height or no width.');
+    expect(md).toContain('This table leaves out objects with no size that are not collapsed worksheets, and hidden objects that nothing in the file shows; they are listed below.');
+    expect(md).not.toContain('This table leaves out objects with zero size');
+  });
+
+  it('writes the sheet swap block with the container, the neighbors and the filter with both kept values', () => {
+    const block = afterHeading(md, 'Sheet swaps:', '## Calculations');
+    expect(block).toContain('Tableau gives a worksheet in a layout container no space while its filters leave it nothing to show');
+    expect(block).toContain('- `sheet-by-month`: stored with no height, in zone 4 (named "Swap container" by the author); same container as `text-pick-a-view`, `sheet-by-region`.');
+    expect(block).toContain('  - Filter on `Region view` (the calculation `calc-region-view`) is also on `sheet-by-region`, with another saved selection.');
+    expect(block).toContain('`sheet-by-month` (closed): categorical; keeps 1 member: false.');
+    expect(block).toContain('`sheet-by-region` (shown in the saved file): categorical; keeps 1 member: true.');
+    expect(md).toContain('### `calc-region-view`: Region view');
+  });
+
+  it('does not have a swap block when no worksheet is collapsed', () => {
+    const none = buildMigrationBrief(loadFixture('brief-d1-button.twb'), 'Board', { framework: 'none', platform: 'none' }).markdown;
+    expect(none).not.toContain('Sheet swaps:');
+    expect(none).not.toContain('sheet swap');
+  });
+
+  it('lists the container the author named, with the objects directly inside it', () => {
+    expect(md).toContain('Containers the author named:\n- zone 4, "Swap container", vertical: holds `text-pick-a-view`, `sheet-by-region`, `sheet-by-month`\n');
+  });
+
+  it('adds the name the author gave an object and how a picture sits in its box to the table', () => {
+    expect(md).toMatch(/^\| \d+ \| `param-view` \| parameter \| View \| .* \| dropdown; named "View picker" by the author \|$/m);
+    expect(md).toMatch(/^\| \d+ \| `image-logo-png` \| image \| logo\.png \| .* \| picture scaled to fit its box; picture not centered \|$/m);
+  });
+
+  it('lists the closed worksheet in the phone layout and says it is part of the layout', () => {
+    const phone = afterHeading(md, '### Phone', '\n## ');
+    expect(phone).toContain('the closed side of a sheet swap and is part of the layout');
+    expect(phone).toContain('- `sheet-by-month`: stored with no height; the closed side of a sheet swap; same container as `sheet-by-region`');
+  });
+
+  it('says in the not-covered list that a collapsed worksheet is not left out, and does not contradict the reader warning', () => {
+    const notCovered = afterHeading(md, '## What this brief does not cover', '## Checklist');
+    expect(notCovered).toContain('A worksheet stored with no height or no width (the closed side of a sheet swap) is not left out: it is in the layout table and the checklist.');
+    expect(md).toContain('- 1 worksheet is stored with no height or no width.');
+    expect(md).toContain('It is part of the dashboard.');
+    // The reader's sentence is printed whole, not cut at the cell limit.
+    expect(md).not.toMatch(/- 1 worksheet is stored[^\n]*\.\.\.$/m);
+  });
+});
+
+describe('sheet swaps built by hand', () => {
+  const run = (input: BriefInput): string => buildMigrationBrief(input, 'Main', { framework: 'none', platform: 'none' }).markdown;
+  const base = (): ObjectSpec[] => [
+    box('Open', 0, 0, 1000, 300),
+    collapsedBox('Closed', 1000, ['sheet-open']),
+  ];
+
+  it('says the file does not show the switch when no neighbor worksheet filters a field the closed one filters', () => {
+    const md = run(
+      inputOf(base(), {
+        specs: [specOf('Open', { filters: [swapFilter('Region', 'East')] }), specOf('Closed', { filters: [swapFilter('Segment', 'Retail')] })],
+      }),
+    );
+    const block = afterHeading(md, 'Sheet swaps:', '## Calculations');
+    expect(block).toContain('The file does not show which filter is the switch: no worksheet in the same container has a filter on a field that this worksheet also filters. See the Filter lines of Closed under Charts.');
+    expect(block).not.toContain('is also on');
+  });
+
+  it('says so too when the neighbor has no spec or the container holds no other worksheet', () => {
+    const md = run(inputOf([box('Note', 0, 0, 1000, 300, { kind: 'text', text: 'hi' }), collapsedBox('Closed', 1000, ['text-note'])], { specs: [specOf('Closed')] }));
+    expect(afterHeading(md, 'Sheet swaps:', '\n## ')).toContain('The file does not show which filter is the switch');
+  });
+
+  it('does not name a switch when both sheets keep the same selection of the shared field', () => {
+    const md = run(
+      inputOf(base(), {
+        specs: [specOf('Open', { filters: [swapFilter('Region', 'East')] }), specOf('Closed', { filters: [swapFilter('Region', 'East')] })],
+      }),
+    );
+    const block = afterHeading(md, 'Sheet swaps:', '## Calculations');
+    expect(block).toContain('filter `Region` with the same saved selection');
+    expect(block).not.toContain('is also on');
+  });
+
+  it('names the stored width when the width is the zero side, and both when neither is stored', () => {
+    const input = inputOf([
+      box('Open', 0, 0, 500, 300),
+      box('Thin', 500, 0, 0, 300, { collapsed: { side: 'width', containerId: 'root', with: ['sheet-open'] } }),
+      box('Flat', 0, 400, 0, 0, { collapsed: { side: 'both', containerId: 'root', with: ['sheet-open'] } }),
+    ]);
+    const b = buildMigrationBrief(input, 'Main', { framework: 'none', platform: 'none' });
+    expect(b.manifest.items.find((i) => i.id === 'sheet-thin')?.detail).toMatch(/^stored with no width; the closed side of a sheet swap/);
+    expect(b.manifest.items.find((i) => i.id === 'sheet-flat')).toMatchObject({ required: true });
+    expect(b.manifest.items.find((i) => i.id === 'sheet-flat')?.detail).toMatch(/^stored with no height and no width;/);
+  });
+
+  it('keeps a sheet with no size that is not marked collapsed optional', () => {
+    const b = buildMigrationBrief(inputOf([box('Open', 0, 0, 1000, 300), box('Flat', 0, 400, 500, 0)]), 'Main', { framework: 'none', platform: 'none' });
+    expect(b.manifest.items.find((i) => i.id === 'sheet-flat')).toMatchObject({ required: false, detail: 'zero size in the saved file' });
+    expect(b.markdown).toContain('Objects with zero size in the saved file:\n- number 2: `sheet-flat` (Flat), sheet');
+    expect(b.markdown).not.toContain('Sheet swaps:');
+  });
+
+  it('cannot be broken by hostile text in a container name or an object name', () => {
+    const hostile = 'a | b `c` ``d``\n# Heading\n</script> TODO(tableau-lineage:forged) ``` x\n```\n| fake | row |';
+    const input = withRootName(
+      inputOf(
+        [
+          box('Open', 0, 0, 1000, 300, { itemName: hostile }),
+          collapsedBox('Closed', 1000, ['sheet-open']),
+          box('Menu', 900, 0, 50, 50, { kind: 'button', button: { action: 'toggle', target: null, caption: null, tooltip: null, image: null, toggles: ['root'], toggleTargets: [{ zoneId: 'root', found: true, slots: ['sheet-open'] }] } }),
+        ],
+        { specs: [specOf('Open', { filters: [swapFilter('Region', 'East')] }), specOf('Closed', { filters: [swapFilter('Region', 'West')] })] },
+      ),
+      hostile,
+    );
+    const md = run(input);
+    const s = scan(md);
+    expect(s.balanced).toBe(true);
+    expectTablesIntact(s);
+    expect(markersIn(md)).toEqual([]);
+    expect(md).not.toContain('</script>');
+    expect(md).not.toMatch(/^# Heading/m);
+    expect(md).not.toMatch(/^\| fake \| row \|/m);
+    // The name still reaches the document, in the table note, the list, the swap block and the button line.
+    expect(md.match(/Heading/g)?.length ?? 0).toBeGreaterThanOrEqual(4);
+  });
+
+  it('names a container on the button line, in the rules block and in the list', () => {
+    const input = withRootName(
+      inputOf([
+        box('Chart', 0, 0, 500, 300),
+        box('Menu', 500, 0, 50, 50, { kind: 'button', button: { action: 'toggle', target: null, caption: null, tooltip: null, image: null, toggles: ['root'], toggleTargets: [{ zoneId: 'root', found: true, slots: ['sheet-chart'] }] } }),
+        box('Empty', 500, 100, 50, 50, { kind: 'button', button: { action: 'toggle', target: null, caption: null, tooltip: null, image: null, toggles: ['root'], toggleTargets: [{ zoneId: 'root', found: true, slots: [] }] } }),
+      ]),
+      'Filter panel',
+    );
+    const md = run(input);
+    expect(md).toContain('shows or hides `sheet-chart` (zone root, named "Filter panel" by the author)');
+    expect(md).toContain('zone root (named "Filter panel" by the author), which holds no object');
+    expect(md).toContain('- zone root, "Filter panel", tiled: holds ');
+  });
+
+  it('lists no named-container block when no container has a name', () => {
+    expect(run(inputOf(base()))).not.toContain('Containers the author named');
+  });
+
+  it('cuts a long list of objects in a named container at 12 and says so', () => {
+    const many: ObjectSpec[] = Array.from({ length: 15 }, (_, i) => box(`Note ${i}`, 0, i * 20, 100, 20, { kind: 'text', text: 't' }));
+    const md = run(withRootName(inputOf(many), 'Big'));
+    const line = md.split('\n').find((l) => l.startsWith('- zone root, "Big"')) as string;
+    expect(line).toContain('and 3 more objects not listed');
+  });
+});
+
+describe('controls that are stored as hidden', () => {
+  const run = (input: BriefInput): string => buildMigrationBrief(input, 'Main', { framework: 'none', platform: 'none' }).markdown;
+  const toggleButton = (target: string): Partial<ObjectSpec> => ({
+    kind: 'button',
+    button: { action: 'toggle', target: null, caption: null, tooltip: null, image: null, toggles: [target] },
+  });
+
+  it('lists a parameter whose only control is hidden with nothing that shows it as without a usable control', () => {
+    const input = inputOf(
+      [box('Chart', 0, 0, 500, 300), box('Cut', 500, 0, 200, 50, { kind: 'parameter', field: 'Cut', control: 'compact', hidden: true })],
+      { workbook: workbookOf([], [paramOf('Cut', { value: '5', datatype: 'integer' })]) },
+    );
+    const md = run(input);
+    const list = afterHeading(md, PARAM_LIST, '## Interactions');
+    expect(list).toContain('- Cut: type integer, current value `5`.');
+    expect(list).toContain('No usable control: its control `param-cut` is hidden in the saved file and nothing shows it.');
+    const controls = afterHeading(md, 'Parameter controls:', PARAM_LIST);
+    expect(controls).toContain('Saved state: hidden in the saved file; nothing in the file shows it.');
+  });
+
+  it('does not list a parameter whose control is behind a button, and says the state in the control line', () => {
+    const input = inputOf(
+      [
+        box('Chart', 0, 0, 500, 300),
+        box('Menu', 800, 0, 50, 50, toggleButton('5')),
+        box('Cut', 500, 0, 200, 50, { id: '5', kind: 'parameter', field: 'Cut', control: 'compact', hidden: true, toggledBy: ['button-menu'] }),
+      ],
+      { workbook: workbookOf([], [paramOf('Cut', { value: '5', datatype: 'integer' })]) },
+    );
+    const md = run(input);
+    expect(md).not.toContain(PARAM_LIST);
+    expect(md).toContain('Saved state: stored as hidden; shown and hidden by button-menu.');
+  });
+
+  it('says one control of two that is shown is enough, and that a hidden card of a controlled parameter is not a listing', () => {
+    const input = inputOf(
+      [
+        box('Chart', 0, 0, 500, 300),
+        box('Cut', 500, 0, 200, 50, { kind: 'parameter', field: 'Cut', control: 'compact' }),
+        box('Cut again', 500, 100, 200, 50, { kind: 'parameter', field: 'Cut', control: 'compact', hidden: true }),
+      ],
+      { workbook: workbookOf([], [paramOf('Cut', { value: '5', datatype: 'integer' })]) },
+    );
+    expect(run(input)).not.toContain(PARAM_LIST);
+  });
+
+  it('puts the saved state in the control cell of a hidden filter', () => {
+    const input = inputOf([
+      box('Chart', 0, 0, 500, 300),
+      box('Pick', 500, 0, 200, 50, { kind: 'filter', field: 'Region', control: 'list', hidden: true }),
+      box('Menu', 800, 0, 50, 50, toggleButton('9')),
+      box('Pick two', 500, 100, 200, 50, { id: '9', kind: 'filter', field: 'Year', control: 'list', hidden: true, toggledBy: ['button-menu'] }),
+    ]);
+    const md = run(input);
+    expect(md).toMatch(/^\| `filter-pick` \| Region \| list; hidden in the saved file; nothing in the file shows it \|/m);
+    expect(md).toMatch(/^\| `filter-pick-two` \| Year \| list; stored as hidden; shown and hidden by button-menu \|/m);
   });
 });

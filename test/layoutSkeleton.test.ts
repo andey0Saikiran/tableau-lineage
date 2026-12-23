@@ -12,9 +12,11 @@ import {
   todoMarker,
 } from '../src/lib/layoutSkeleton';
 import { buildFlow, findBackdrops } from '../src/lib/layoutGeometry';
+import { extractLayoutFromXml } from '../src/lib/layoutExtractor';
+import { createRequire } from 'node:module';
 import { demoDashboard, makeCanvas, makeVariant } from './helpers/layoutFactory';
 import type { ObjectSpec } from './helpers/layoutFactory';
-import type { BriefPlatform, FlowNode, LayoutVariant, SkeletonFramework, SlotHint } from '../src/lib/layoutTypes';
+import type { BriefPlatform, FlowNode, LayoutVariant, ShownWhile, SkeletonFramework, SlotHint } from '../src/lib/layoutTypes';
 
 const FRAMEWORKS: SkeletonFramework[] = ['html', 'react', 'dash', 'streamlit'];
 const canvas = makeCanvas(1000, 800);
@@ -294,9 +296,10 @@ describe('hidden objects', () => {
 
   it.each(['html', 'react', 'dash'] as const)('%s: a hidden container at the end holds them', (fw) => {
     const code = codeOf(v, fw);
-    expect(code).toContain('Hidden in the saved file: collapsed or switched off by a show/hide control');
+    expect(code).toContain('Hidden in the saved file: nothing in the file shows these objects, so they can be left out.');
     expect(code).toMatch(/display"?: ?"?none"?/);
     const after = code.slice(code.indexOf('Hidden in the saved file'));
+    expect(code).not.toContain('collapsed or switched off');
     expect(after).toContain('sheet-secret-chart');
     expect(after).toContain('filter-secret-filter');
     expect(after).not.toContain('sheet-visible-chart');
@@ -428,7 +431,7 @@ describe('controls', () => {
     ['radiolist', 'st.radio("F", options=[], key="filter-f")', 'dcc.RadioItems(id="filter-f-input", options=[])', '<fieldset id="filter-f-input">', '<fieldset id="filter-f-input">'],
     ['list', 'st.radio("F", options=[], key="filter-f")', 'dcc.RadioItems(id="filter-f-input", options=[])', '<fieldset id="filter-f-input">', '<fieldset id="filter-f-input">'],
     ['slider', 'st.slider("F", min_value=0, max_value=100, key="filter-f")', 'dcc.Slider(id="filter-f-input", min=0, max=100)', '<input id="filter-f-input" type="range" min="0" max="100">', '<input id="filter-f-input" type="range" min={0} max={100} />'],
-    ['range', 'st.slider("F", min_value=0, max_value=100, value=(0, 100), key="filter-f")', 'dcc.RangeSlider(id="filter-f-input", min=0, max=100)', '<input id="filter-f-input-max" type="range" min="0" max="100">', '<input id="filter-f-input-max" type="range" min={0} max={100} />'],
+    ['range', 'st.slider("F", min_value=0, max_value=100, value=(0, 100), key="filter-f")', 'dcc.RangeSlider(id="filter-f-input", min=0, max=100)', '<input id="filter-f-input-max" type="range" min="0" max="100" value="100">', '<input id="filter-f-input-max" type="range" min={0} max={100} defaultValue={100} />'],
     ['datetime', 'st.date_input("F", value=[], key="filter-f")', 'dcc.DatePickerRange(id="filter-f-input")', '<input id="filter-f-input-max" type="date">', '<input id="filter-f-input-max" type="date" />'],
     ['type_in', 'st.text_input("F", key="filter-f")', 'dcc.Input(id="filter-f-input", type="text")', '<input id="filter-f-input" type="text">', '<input id="filter-f-input" type="text" />'],
     [null, 'st.selectbox("F", options=[], key="filter-f")', 'dcc.Dropdown(id="filter-f-input", options=[])', '<select id="filter-f-input"></select>', '<select id="filter-f-input" />'],
@@ -482,8 +485,7 @@ describe('other kinds of object', () => {
     expect(code).toContain('with st.container(key="legend-color-chart-legend"');
     expect(code).toContain('Most chart libraries draw the legend inside the chart, so this block can be deleted if yours does.');
     expect(code).toContain('st.markdown("Sales overview")');
-    expect(code).toContain(`st.markdown("${'x'.repeat(500)}")`);
-    expect(code).not.toContain('x'.repeat(501));
+    expect(code).toContain(`st.markdown("${'x'.repeat(700)}")`);
     expect(code).toContain('Image file: Images/logo.png.');
     expect(code).toContain('Web page address: https://example.invalid/docs.');
     expect(code).toContain('st.button("Export", key="button-export")');
@@ -1317,3 +1319,767 @@ describe('header and requirements', () => {
     }
   });
 });
+
+describe('whole text, date ranges, thumbs and cut marks', () => {
+  const textVariant = (text: string, extra: Partial<ObjectSpec> = {}): LayoutVariant =>
+    makeVariant(canvas, [box('Note', 0, 0, 300, 100, { kind: 'text', text, ...extra })]);
+  const filterV = (control: string): LayoutVariant =>
+    makeVariant(canvas, [box('Day', 0, 0, 300, 40, { kind: 'filter', control, field: 'Day' })]);
+  const gen = (v: LayoutVariant, fw: SkeletonFramework, h: SlotHint): string =>
+    renderSkeleton('T', v, fw, { hints: new Map([[v.objects[0].slot, h]]) }).files[0].code;
+
+  it('writes a text of 900 characters whole in every framework, with no cut note', () => {
+    const t = 'word '.repeat(180).trim();
+    const v = textVariant(t);
+    for (const fw of FRAMEWORKS) {
+      const code = codeOf(v, fw);
+      expect(code).toContain(t);
+      expect(code).not.toContain('characters long');
+    }
+  });
+
+  it('says how much of the text is here when the layout reader cut it', () => {
+    const t = 'y'.repeat(5000);
+    const v = textVariant(t, { textCutAt: 5000, textLength: 7300 });
+    for (const fw of FRAMEWORKS) {
+      const code = codeOf(v, fw);
+      expect(code).toContain("The workbook's text is 7300 characters long; the first 5000 are written here.");
+      expect(code).toContain(t);
+    }
+  });
+
+  it('says so when only the cut size is known, and when the starter has to cut', () => {
+    const v = textVariant('z'.repeat(5000), { textCutAt: 5000 });
+    expect(codeOf(v, 'html')).toContain("The workbook's text is longer than the 5000 characters written here.");
+    const big = textVariant('q'.repeat(6000));
+    const code = codeOf(big, 'streamlit');
+    expect(code).toContain('The text is 6000 characters long; the first 5000 are written here.');
+    expect(code).not.toContain('q'.repeat(5001));
+  });
+
+  it('a long text keeps its escapes and never ends inside one', () => {
+    const t = '"\\'.repeat(2600) + '\ud83d\ude00'.repeat(10);
+    const v = textVariant(t);
+    const py = codeOf(v, 'streamlit');
+    const line = py.split('\n').find((l) => l.includes('st.markdown('));
+    expect(line).toBeDefined();
+    expect(line as string).toMatch(/^\s*st\.markdown\("(?:[^"\\]|\\.)*"\)$/);
+    expect(codeOf(v, 'react')).not.toMatch(/\\"[^\\]*"\}<\/div>/);
+  });
+
+  it('a quantitative filter stored as dates is a date range in every framework', () => {
+    const h: SlotHint = { filterKind: 'quantitative', rangeLow: '2017-07-05', rangeHigh: '2018-09-23' };
+    for (const control of ['range', 'slider']) {
+      const v = filterV(control);
+      expect(gen(v, 'streamlit', h)).toContain('st.date_input("Day", value=("2017-07-05", "2018-09-23"), key="filter-day")');
+      expect(gen(v, 'dash', h)).toContain('dcc.DatePickerRange(id="filter-day-input", start_date="2017-07-05", end_date="2018-09-23"),');
+      expect(gen(v, 'html', h)).toContain('<input id="filter-day-input-min" type="date" value="2017-07-05">');
+      expect(gen(v, 'react', h)).toContain('<input id="filter-day-input-max" type="date" defaultValue="2018-09-23" />');
+      for (const fw of FRAMEWORKS) {
+        const code = gen(v, fw, h);
+        expect(code).toContain('The file stores this filter as a range of dates.');
+        expect(code).toContain('Saved range in the workbook: 2017-07-05 to 2018-09-23.');
+        expect(code).not.toContain('no usable range');
+        expect(code).not.toContain('placeholders');
+      }
+    }
+  });
+
+  it('a date range with one missing end still draws the date control', () => {
+    const v = filterV('range');
+    const low: SlotHint = { filterKind: 'quantitative', rangeLow: '2020-01-01' };
+    const high: SlotHint = { filterKind: 'quantitative', rangeHigh: '2021-02-03' };
+    expect(gen(v, 'streamlit', low)).toContain('st.date_input("Day", value=["2020-01-01"], key="filter-day")');
+    expect(gen(v, 'dash', low)).toContain('dcc.DatePickerRange(id="filter-day-input", start_date="2020-01-01"),');
+    expect(gen(v, 'html', low)).toContain('<input id="filter-day-input-max" type="date">');
+    expect(gen(v, 'react', high)).toContain('<input id="filter-day-input-max" type="date" defaultValue="2021-02-03" />');
+    expect(gen(v, 'streamlit', high)).toContain('st.date_input("Day", value=[], key="filter-day")');
+    for (const fw of FRAMEWORKS) {
+      expect(gen(v, fw, low)).toContain('Saved range in the workbook: from 2020-01-01, no high end stored.');
+      expect(gen(v, fw, high)).toContain('Saved range in the workbook: up to 2021-02-03, no low end stored.');
+    }
+  });
+
+  it('a date end with a number end is not a date range', () => {
+    const v = filterV('range');
+    const st = gen(v, 'streamlit', { filterKind: 'quantitative', rangeLow: '2020-01-01', rangeHigh: '5' });
+    expect(st).toContain('The file stores no usable range for this filter');
+    expect(st).toContain('st.slider("Day", min_value=0, max_value=100');
+  });
+
+  it('a range input with no stored limits starts the low thumb at the minimum and the high thumb at the maximum', () => {
+    const v = filterV('range');
+    const html = codeOf(v, 'html');
+    expect(html).toContain('<input id="filter-day-input-min" type="range" min="0" max="100" value="0">');
+    expect(html).toContain('<input id="filter-day-input-max" type="range" min="0" max="100" value="100">');
+    const react = codeOf(v, 'react');
+    expect(react).toContain('<input id="filter-day-input-min" type="range" min={0} max={100} defaultValue={0} />');
+    expect(react).toContain('<input id="filter-day-input-max" type="range" min={0} max={100} defaultValue={100} />');
+  });
+
+  it('says how many members the workbook stores when the list is shorter', () => {
+    const v = filterV('checkdropdown');
+    const h: SlotHint = { filterKind: 'categorical', members: ['East', 'West'], membersTotal: 700 };
+    for (const fw of FRAMEWORKS) {
+      const code = gen(v, fw, h);
+      expect(code).toContain('The workbook stores 700 members here; 2 are listed, so this list is not complete.');
+    }
+    const whole: SlotHint = { filterKind: 'categorical', members: ['East', 'West'] };
+    expect(gen(v, 'html', whole)).not.toContain('not complete');
+  });
+
+  it('notes more than 200 listed members cut to options', () => {
+    const v = filterV('checkdropdown');
+    const members = Array.from({ length: 250 }, (_, i) => `M${i}`);
+    const code = gen(v, 'streamlit', { filterKind: 'categorical', members });
+    expect(code).toContain('Only the first 200 of the 250 listed members are written as options.');
+  });
+
+  it('writes the saved selection of a filter with no member list', () => {
+    const v = filterV('checkdropdown');
+    for (const fw of FRAMEWORKS) {
+      expect(gen(v, fw, { filterKind: 'categorical', selection: 'all' })).toContain('Saved selection in the workbook: all members.');
+      expect(gen(v, fw, { filterKind: 'categorical', selection: 'empty' })).toContain('The workbook stores an empty selection for this filter.');
+      const mixed = gen(v, fw, { filterKind: 'categorical', selection: 'mixed' });
+      expect(mixed).toContain('The sheets store different selections for this filter. The brief lists them per sheet.');
+      expect(gen(v, fw, { filterKind: 'categorical', selection: 'listed' })).not.toContain('Saved selection');
+      expect(gen(v, fw, { filterKind: 'categorical' })).not.toContain('Saved selection');
+    }
+  });
+
+  it('cuts a comment with a visible mark even when the cleaned text is short', () => {
+    // 600 spaces then text: the source is cut at 480 characters, and nothing of it is left but spaces.
+    const c = safeComment(' '.repeat(600) + 'tail');
+    expect(c.endsWith('...')).toBe(true);
+    expect(safeComment('a'.repeat(300))).toMatch(/^a{117}\.\.\.$/);
+    expect(safeComment('short')).toBe('short');
+  });
+
+  it('never splits a surrogate pair when it cuts a comment', () => {
+    const c = safeComment('\ud83d\ude00'.repeat(200));
+    expect(c.endsWith('...')).toBe(true);
+    expect(c).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
+    expect(Array.from(c).length).toBeLessThanOrEqual(120);
+  });
+
+  it('a hint summary that is cut ends in a mark', () => {
+    const v = makeVariant(canvas, [box('Chart', 0, 0, 300, 300)]);
+    for (const fw of FRAMEWORKS) {
+      const code = renderSkeleton('T', v, fw, { hints: new Map([[v.objects[0].slot, { summary: 'word '.repeat(300) }]]) }).files[0].code;
+      expect(code.split('\n').some((l) => l.includes('word word') && /\.\.\.( -->| \*\/\})?$/.test(l))).toBe(true);
+    }
+  });
+});
+
+// ── Show and hide rules ──────────────────────────────────────────────────────
+
+describe('objects with a show and hide rule', () => {
+  const rule = (field: string, over: Partial<ShownWhile> = {}): ShownWhile => ({
+    field,
+    kind: 'parameter',
+    datasource: null,
+    own: true,
+    zoneId: '9',
+    ...over,
+  });
+  const v = makeVariant(canvas, [
+    box('Main chart', 0, 0, 1000, 500),
+    box('Detail chart', 0, 500, 500, 300, { hidden: true, shownWhile: rule('Show detail') }),
+    box('Plain hidden', 500, 500, 500, 300, { hidden: true }),
+  ]);
+  const detail = v.objects[1].slot;
+  const plain = v.objects[2].slot;
+  const alt = makeVariant(canvas, [
+    box('Chart A', 0, 0, 1000, 800, { shownWhile: rule('Swap') }),
+    box('Chart B', 0, 0, 1000, 800, { hidden: true, shownWhile: rule('Swap inverse', { kind: 'calculation' }) }),
+    box('Panel', 100, 100, 600, 500, { floating: true, hidden: true, shownWhile: rule('Open panel') }),
+  ]);
+  const sentence = 'Shown only while "Show detail" is true in the workbook (parameter). The saved file stores it hidden. Wrap this block in that condition.';
+
+  it.each(FRAMEWORKS)('%s: places a hidden object that has a rule, comments it, and keeps the plain hidden one apart', (fw) => {
+    const code = codeOf(v, fw);
+    expect(code).toContain(sentence);
+    const hiddenAt = code.indexOf('Hidden in the saved file');
+    expect(hiddenAt).toBeGreaterThan(-1);
+    expect(code.indexOf(detail + ')')).toBeGreaterThan(-1);
+    // The rule object sits before the hidden section, the plain hidden object after it.
+    expect(code.indexOf(sentence)).toBeLessThan(hiddenAt);
+    expect(code.slice(hiddenAt)).toContain(plain);
+    expect(code.slice(hiddenAt)).not.toContain(detail);
+    expect(code.slice(hiddenAt)).not.toContain('Shown only while');
+    expect(markersOf(code).sort()).toEqual(v.objects.map((o) => o.slot).sort());
+    // The marker stays directly above the rule comment.
+    const lines = code.split('\n');
+    const at = lines.findIndex((l) => l.includes(sentence));
+    expect(lines[at - 1]).toContain(todoMarker(detail));
+  });
+
+  it.each(['html', 'react', 'dash'] as const)('%s: the object has a real grid box, not display none', (fw) => {
+    const code = codeOf(v, fw);
+    const line = code.split('\n').find((l) => l.includes(`id="${detail}"`) && !l.includes('<!--'));
+    expect(line).toBeDefined();
+    expect(line).toMatch(/grid-?[cC]olumn/);
+    expect(line).not.toContain('none');
+  });
+
+  it('streamlit: the object is in the main layout, not in the expander', () => {
+    const code = codeOf(v, 'streamlit');
+    expect(code.indexOf(`key="${detail}"`)).toBeLessThan(code.indexOf('with st.expander'));
+    expect(code.slice(code.indexOf('with st.expander'))).toContain(`key="${plain}"`);
+  });
+
+  it('a visible object with a rule says nothing about the saved state', () => {
+    const w = makeVariant(canvas, [box('Chart', 0, 0, 1000, 800, { shownWhile: rule('Flag', { kind: 'calculation' }) })]);
+    for (const fw of FRAMEWORKS) {
+      const code = codeOf(w, fw);
+      expect(code, fw).toContain('Shown only while "Flag" is true in the workbook (calculation). Wrap this block in that condition.');
+      expect(code, fw).not.toContain('stores it hidden');
+    }
+  });
+
+  it('says when the rule is set on the enclosing container', () => {
+    const w = makeVariant(canvas, [
+      box('Chart', 0, 0, 1000, 800, { hidden: true, shownWhile: rule('Page two', { kind: 'calculation', own: false, zoneId: '5' }) }),
+    ]);
+    for (const fw of FRAMEWORKS) {
+      expect(codeOf(w, fw), fw).toContain(
+        'Shown only while "Page two" is true in the workbook (calculation). The saved file stores it hidden. The rule is set on the enclosing container. Wrap this block in that condition.',
+      );
+    }
+  });
+
+  it('an object with a rule and no size follows the no-size handling, with its comment', () => {
+    const w = makeVariant(canvas, [box('Real', 0, 0, 1000, 800), box('Flat', 0, 0, 0, 100, { hidden: true, shownWhile: rule('Flag') })]);
+    for (const fw of FRAMEWORKS) {
+      const code = codeOf(w, fw);
+      expect(code, fw).toContain('No size in the saved file');
+      expect(code.slice(code.indexOf('No size in the saved file')), fw).toContain('Shown only while "Flag"');
+      expect(code, fw).not.toContain('Hidden in the saved file');
+    }
+  });
+
+  it('counts the objects with a rule in the notes and the header, and marks none when there are none', () => {
+    for (const fw of FRAMEWORKS) {
+      const r = renderSkeleton('d', v, fw);
+      expect(r.notes, fw).toContain('1 object has a show and hide rule in the workbook (shown only while a field is true). Each is marked at its slot.');
+      expect(r.files[0].code, fw).toContain('1 object has a show and hide rule (shown only while a field is true). Each is marked at its slot.');
+      const plainRender = renderSkeleton('d', makeVariant(canvas, [box('A', 0, 0, 1000, 800, { hidden: true })]), fw);
+      expect(plainRender.notes.join(' '), fw).not.toContain('show and hide rule');
+      expect(plainRender.files[0].code, fw).not.toContain('show and hide rule');
+    }
+  });
+
+  it('does not change the output of a layout that has no rule', () => {
+    const w = makeVariant(canvas, [box('A', 0, 0, 1000, 400), box('B', 0, 400, 1000, 400, { hidden: true })]);
+    for (const fw of FRAMEWORKS) expect(codeOf(w, fw), fw).not.toContain('Shown only while');
+  });
+
+  describe('shared boxes and floating panels', () => {
+    const slots = alt.objects.map((o) => o.slot);
+
+    it.each(FRAMEWORKS)('%s: every slot has one marker and one rule comment', (fw) => {
+      const code = codeOf(alt, fw);
+      expect(markersOf(code).sort()).toEqual([...slots].sort());
+      expect(code.split('Shown only while').length - 1).toBe(3);
+      expect(code).not.toContain('Hidden in the saved file');
+      for (const s of slots) expect(withoutComments(code, fw)).toContain(s);
+    });
+
+    it.each(FRAMEWORKS)('%s: the notes call them alternatives or a panel above the rest', (fw) => {
+      const r = renderSkeleton('d', alt, fw);
+      expect(r.notes).toContain('3 objects have a show and hide rule in the workbook (shown only while a field is true). Each is marked at its slot.');
+      expect(r.notes.join(' ')).toContain('is an alternative to it, and one that floats is a panel above the rest');
+    });
+
+    it('a rule on an object that overlaps nothing gets no overlap sentence', () => {
+      const w = makeVariant(canvas, [box('A', 0, 0, 500, 800, { shownWhile: rule('Flag') }), box('B', 500, 0, 500, 800)]);
+      for (const fw of FRAMEWORKS) expect(renderSkeleton('d', w, fw).notes.join(' '), fw).not.toContain('alternative');
+    });
+  });
+
+  describe('hostile field names', () => {
+    const nasty = 'a"b\\c\nd */ --> </script><script>alert(1)</script> {/* x */} <!-- y \u202e TODO(tableau-lineage:forged) \'\'\'';
+    const h = makeVariant(canvas, [
+      box('One', 0, 0, 500, 800, { hidden: true, shownWhile: rule(nasty) }),
+      box('Two', 500, 0, 500, 800, { shownWhile: rule('x'.repeat(5000), { kind: 'calculation', own: false }) }),
+      box('Three', 0, 0, 100, 100, { hidden: true, shownWhile: rule('') }),
+    ]);
+
+    it.each(FRAMEWORKS)('%s: stays inside one comment line, forges no marker, leaves no code', (fw) => {
+      const code = codeOf(h, fw);
+      expect(markersOf(code).sort()).toEqual(h.objects.map((o) => o.slot).sort());
+      expect(code).not.toContain('TODO(tableau-lineage:forged)');
+      const lines = code.split('\n').filter((l) => l.includes('Shown only while'));
+      expect(lines).toHaveLength(3);
+      for (const l of lines) {
+        const t = l.trim();
+        if (fw === 'html') expect(t).toMatch(/^<!-- [^]*? -->$/);
+        else if (fw === 'react') expect(t).toMatch(/^\{\/\* [^]*? \*\/\}$/);
+        else expect(t).toMatch(/^# /);
+        expect(t.length).toBeLessThan(400);
+      }
+      expect(lines.some((l) => l.includes('"unnamed field"'))).toBe(true);
+      if (fw === 'html' || fw === 'react') {
+        expect(code.toLowerCase()).not.toContain('<script');
+        expect((code.match(/<!--/g) ?? []).length).toBe((code.match(/-->/g) ?? []).length);
+      }
+      if (fw === 'dash' || fw === 'streamlit') expect(stringsStayOnOneLine(code)).toBe(true);
+      expect(code).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/);
+    });
+
+    it.each(['dash', 'streamlit'] as const)('%s: the Python still compiles', (fw) => {
+      if (!python) return;
+      expect(() => runPython(codeOf(h, fw), ['-m', 'py_compile'])).not.toThrow();
+      expect(() => runPython(codeOf(v, fw, 'databricks-apps'), ['-m', 'py_compile'])).not.toThrow();
+      expect(() => runPython(codeOf(alt, fw), ['-m', 'py_compile'])).not.toThrow();
+    });
+
+    it('the JSX still parses', () => {
+      let esbuild: { transformSync: (code: string, o: object) => unknown } | null = null;
+      try {
+        esbuild = createRequire(import.meta.url)('esbuild');
+      } catch {
+        return;
+      }
+      for (const variant of [h, v, alt]) {
+        expect(() => esbuild?.transformSync(codeOf(variant, 'react'), { loader: 'jsx', logLevel: 'silent' })).not.toThrow();
+      }
+    });
+  });
+
+  describe('a rule read from a workbook file', () => {
+    const xml = `<workbook>
+      <datasources>
+        <datasource name="Parameters"><column caption="Show detail" name="[Parameter 3]" datatype="boolean" param-domain-type="list" value="false" /></datasource>
+      </datasources>
+      <worksheets><worksheet name="Main" /><worksheet name="Detail" /></worksheets>
+      <dashboards>
+        <dashboard name="Board">
+          <size maxheight="800" maxwidth="1000" minheight="800" minwidth="1000" sizing-mode="fixed" />
+          <zones>
+            <zone id="1" x="0" y="0" w="100000" h="100000" type-v2="layout-basic">
+              <zone id="2" x="0" y="0" w="100000" h="100000" name="Main" />
+            </zone>
+            <zone id="3" x="10000" y="10000" w="80000" h="80000" name="Detail" hidden-by-user="true" />
+          </zones>
+          <simple-id uuid="{11111111-AAAA-0000-0000-000000000001}" />
+        </dashboard>
+      </dashboards>
+      <datagraph><graph>
+        <nodes>
+          <dashboard-zone-visibility-node dashboard-identifier="{11111111-AAAA-0000-0000-000000000001}" node-guid="n1" visibility-input-guid="in-3" zone-id="3" />
+          <single-value-field-node fieldname="[Parameters].[Parameter 3]" fieldname-input-guid="f1" node-guid="n3" value-output-guid="out-p" />
+        </nodes>
+        <edges><edge from="out-p" to="in-3" /></edges>
+      </graph></datagraph>
+    </workbook>`;
+    const board = extractLayoutFromXml(xml).dashboards[0];
+
+    it.each(FRAMEWORKS)('%s: the stored hidden detail sheet is placed and commented', (fw) => {
+      const code = codeOf(board, fw);
+      expect(code).toContain('Shown only while "Show detail" is true in the workbook (parameter). The saved file stores it hidden. Wrap this block in that condition.');
+      expect(code).not.toContain('Hidden in the saved file');
+      expect(markersOf(code).sort()).toEqual(['sheet-detail', 'sheet-main']);
+    });
+  });
+});
+
+// ── Objects behind a show/hide button ────────────────────────────────────────
+
+describe('objects behind a show/hide button', () => {
+  const rule = (field: string): ShownWhile => ({ field, kind: 'parameter', datasource: null, own: true, zoneId: '9' });
+  const v = makeVariant(canvas, [
+    box('Main chart', 0, 0, 800, 800),
+    box('Menu', 800, 0, 200, 50, { kind: 'button', button: { action: 'toggle', target: null, toggles: ['5'], toggleTargets: [] } as never }),
+    box('Region', 800, 100, 200, 60, { hidden: true, kind: 'filter', control: 'dropdown', field: 'Region', toggledBy: ['button-menu'] }),
+    box('Year', 800, 200, 200, 60, { hidden: true, kind: 'parameter', control: 'dropdown', field: 'Year', toggledBy: ['button-menu'] }),
+    box('Spare', 800, 300, 200, 60, { hidden: true }),
+  ]);
+  const slotOf = (label: string): string => (v.objects.find((o) => o.label === label) as { slot: string }).slot;
+
+  it.each(FRAMEWORKS)('%s: the panel has its own section with real controls, box comments and the button named', (fw) => {
+    const code = codeOf(v, fw);
+    const at = code.indexOf('Panel that the show/hide button button-menu opens');
+    expect(at).toBeGreaterThan(0);
+    const spare = code.indexOf('Hidden in the saved file: nothing in the file shows');
+    expect(spare).toBeGreaterThan(at);
+    const panel = code.slice(at, spare);
+    expect(panel).toContain(slotOf('Region'));
+    expect(panel).toContain(slotOf('Year'));
+    expect(panel).not.toContain(slotOf('Spare'));
+    expect(code.slice(spare)).toContain(slotOf('Spare'));
+    expect(panel.match(/Stored box in the file: left 80\.00%, top 12\.50%, width 20\.00%, height 7\.50% of the canvas \(800, 100 px, 200 x 60 px\)\./g)).toHaveLength(1);
+    expect(panel.match(/shown and hidden by `button-menu`/g)).toHaveLength(2);
+    // The controls are code, not only comments.
+    const real = withoutComments(panel, fw);
+    expect(real).toContain(slotOf('Region'));
+    expect(real).toContain(slotOf('Year'));
+    expect(real).toMatch(fw === 'streamlit' ? /st\.(multiselect|selectbox)\(/ : /<select|dcc\.Dropdown|select/);
+    expect(markersOf(code).sort()).toEqual(v.objects.map((o) => o.slot).sort());
+    // The button names the section it opens.
+    const buttonPart = code.slice(code.indexOf(`TODO(tableau-lineage:${slotOf('Menu')})`));
+    expect(buttonPart.slice(0, 400)).toContain('Shows and hides');
+    expect(buttonPart.slice(0, 400)).toContain(fw === 'streamlit' ? 'the expander "Panel shown by button-menu"' : 'the block "tl-panel-1"');
+  });
+
+  it('streamlit: the panel is a closed expander', () => {
+    const code = codeOf(v, 'streamlit');
+    expect(code).toContain('with st.expander("Panel shown by button-menu", expanded=False):');
+    expect(code).toContain('with st.expander("Hidden by default", expanded=False):');
+  });
+
+  it.each(['dash', 'html', 'react'] as const)('%s: the panel block is not displayed', (fw) => {
+    const code = codeOf(v, fw);
+    expect(code).toMatch(/id="tl-panel-1"[^\n]*display"?: ?"?none/);
+  });
+
+  it.each(FRAMEWORKS)('%s: the header and the notes count what sits behind a button and what nothing shows', (fw) => {
+    const r = renderSkeleton('d', v, fw);
+    const head = r.files[0].code.slice(0, 1200);
+    expect(head).toContain('2 objects sit behind a show/hide button. They are part of the dashboard');
+    expect(head).toContain('1 object is stored as hidden and nothing in the file shows it. It can be left out.');
+    expect(r.notes.join(' ')).toContain('2 objects sit behind a show/hide button, in 1 closed section');
+    expect(r.notes.join(' ')).toContain('1 object is stored as hidden and nothing in the file shows it.');
+  });
+
+  it('two buttons give two sections, in file order', () => {
+    const w = makeVariant(canvas, [
+      box('A', 0, 0, 100, 100, { hidden: true, toggledBy: ['button-one'] }),
+      box('B', 0, 100, 100, 100, { hidden: true, toggledBy: ['button-two'] }),
+      box('C', 0, 200, 100, 100, { hidden: true, toggledBy: ['button-one', 'button-three'] }),
+    ]);
+    for (const fw of FRAMEWORKS) {
+      const code = codeOf(w, fw);
+      const one = code.indexOf('Panel that the show/hide button button-one opens');
+      const two = code.indexOf('Panel that the show/hide button button-two opens');
+      expect(one, fw).toBeGreaterThan(0);
+      expect(two, fw).toBeGreaterThan(one);
+      const first = code.slice(one, two);
+      expect(first).toContain(w.objects[0].slot);
+      expect(first).toContain(w.objects[2].slot);
+      expect(first).not.toContain(w.objects[1].slot);
+      expect(first).toContain('`button-one`, `button-three`');
+      expect(code.slice(two)).toContain(w.objects[1].slot);
+    }
+  });
+
+  it('an object with a rule and a button follows the rule handling and names the button', () => {
+    const w = makeVariant(canvas, [
+      box('Main', 0, 0, 1000, 500),
+      box('Detail', 0, 500, 1000, 300, { hidden: true, shownWhile: rule('Show detail'), toggledBy: ['button-detail'] }),
+    ]);
+    for (const fw of FRAMEWORKS) {
+      const code = codeOf(w, fw);
+      expect(code, fw).toContain('Shown only while "Show detail" is true in the workbook (parameter). The saved file stores it hidden.');
+      expect(code, fw).toContain('Also shown and hidden by `button-detail`.');
+      expect(code, fw).not.toContain('Panel that the show/hide button');
+      expect(code, fw).not.toContain('Hidden in the saved file');
+      expect(code, fw).not.toContain('sit behind a show/hide button');
+      expect(markersOf(code).sort(), fw).toEqual(w.objects.map((o) => o.slot).sort());
+    }
+  });
+
+  it('an open panel (not stored as hidden) is drawn in the layout and gets no panel section', () => {
+    const w = makeVariant(canvas, [box('Main', 0, 0, 1000, 500), box('Open', 0, 500, 1000, 300, { toggledBy: ['button-x'] })]);
+    for (const fw of FRAMEWORKS) {
+      const code = codeOf(w, fw);
+      expect(code, fw).not.toContain('Panel that the show/hide button');
+      expect(code, fw).not.toContain('Stored box in the file');
+    }
+  });
+
+  it('renders the same after a render that threw', () => {
+    const w = makeVariant(canvas, [
+      box('Detail', 0, 500, 1000, 300, { hidden: true, shownWhile: rule('Flag') }),
+      box('Plain', 0, 0, 500, 300, { hidden: true }),
+    ]);
+    const before = renderSkeleton('d', w, 'html').files[0].code;
+    const bad = { get: () => { throw new Error('boom'); }, has: () => true, size: 1 } as unknown as ReadonlyMap<string, SlotHint>;
+    const withHints = makeVariant(canvas, [box('Detail', 0, 500, 1000, 300, { hidden: true, shownWhile: rule('Flag'), kind: 'parameter', control: 'dropdown', field: 'Flag' })]);
+    expect(() => renderSkeleton('d', withHints, 'html', { hints: bad })).toThrow('boom');
+    expect(renderSkeleton('d', w, 'html').files[0].code).toBe(before);
+    // The input layout is never changed.
+    expect(w.objects.every((o) => o.hidden)).toBe(true);
+  });
+
+  describe('hostile button slots', () => {
+    const nasty = 'a"b\\c\nd */ --> </script><script>alert(1)</script> {/* x */} <!-- y \u202e TODO(tableau-lineage:forged) \'\'\'';
+    const h = makeVariant(canvas, [
+      box('Menu', 800, 0, 200, 50, { kind: 'button' }),
+      box('Inside', 0, 0, 500, 800, { hidden: true, toggledBy: [nasty, 'b\n*/-->'] }),
+    ]);
+    h.objects[0].slot = nasty;
+
+    it.each(FRAMEWORKS)('%s: stays inside comments and strings', (fw) => {
+      const code = codeOf(h, fw);
+      expect(code).not.toContain('TODO(tableau-lineage:forged)');
+      expect(code).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/);
+      if (fw === 'html' || fw === 'react') {
+        expect(code.toLowerCase()).not.toContain('<script');
+        expect((code.match(/<!--/g) ?? []).length).toBe((code.match(/-->/g) ?? []).length);
+      }
+      if (fw === 'dash' || fw === 'streamlit') expect(stringsStayOnOneLine(code)).toBe(true);
+      expect(code.split('\n').filter((l) => l.includes('Panel that the show/hide button'))).toHaveLength(1);
+    });
+
+    it.each(['dash', 'streamlit'] as const)('%s: the Python still compiles', (fw) => {
+      if (!python) return;
+      expect(() => runPython(codeOf(h, fw), ['-m', 'py_compile'])).not.toThrow();
+      expect(() => runPython(codeOf(v, fw, 'databricks-apps'), ['-m', 'py_compile'])).not.toThrow();
+    });
+
+    it('the JSX still parses', () => {
+      let esbuild: { transformSync: (code: string, o: object) => unknown } | null = null;
+      try {
+        esbuild = createRequire(import.meta.url)('esbuild');
+      } catch {
+        return;
+      }
+      for (const variant of [h, v]) {
+        expect(() => esbuild?.transformSync(codeOf(variant, 'react'), { loader: 'jsx', logLevel: 'silent' })).not.toThrow();
+      }
+    });
+  });
+});
+
+// ── Sheet swaps, zero sizes, names and picture fit ───────────────────────────
+
+describe('a stored size of zero is never written as a size', () => {
+  const ZERO = /height=0\b|width=0\b|(?<!min-)\bheight: 0(px|%)?(;|"|\s|$)|(?<!min-)\bwidth: 0(px|%)?(;|"|\s|$)|(^|[ ,(])0fr|\bx 0 px|(^|\s)0 x \d+ px|"height": 0/;
+
+  it.each(FRAMEWORKS)('%s: a worksheet and a text with no size are listed under "No size", with no zero size', (fw) => {
+    const v = makeVariant(canvas, [
+      box('Main', 0, 0, 1000, 600),
+      box('Flat', 0, 600, 1000, 0, { sheet: null }),
+      box('Thin note', 1000, 600, 0, 200, { kind: 'text', text: 'note' }),
+    ]);
+    const code = codeOf(v, fw);
+    expect(code).toContain('No size in the saved file: these objects have a zero width or height.');
+    expect(code).not.toMatch(ZERO);
+    if (fw === 'streamlit') expect(code).not.toMatch(/height=0/);
+    expect(markersOf(code).sort()).toEqual(v.objects.map((o) => o.slot).sort());
+    const at = code.indexOf('No size in the saved file');
+    for (const o of v.objects.slice(1)) expect(code.indexOf(o.slot, at), fw).toBeGreaterThan(at);
+    expect(code.slice(0, at)).not.toContain(`id="${v.objects[1].slot}"`);
+  });
+
+  it.each(FRAMEWORKS)('%s: every size set to zero leaves the size out', (fw) => {
+    const v = makeVariant(canvas, [box('A', 0, 0, 500, 400), box('F', 100, 100, 200, 80, { kind: 'text', text: 'note', floating: true })]);
+    const zeroed: LayoutVariant = {
+      ...v,
+      canvas: { ...v.canvas, width: 0, height: 0, minWidth: 0, maxWidth: 0, minHeight: 0, maxHeight: 0 },
+      objects: v.objects.map((o) => ({ ...o, px: { x: 0, y: 0, w: 0, h: 0 }, pct: { x: 0, y: 0, w: 0, h: 0 } })),
+    };
+    const code = codeOf(zeroed, fw);
+    expect(code).not.toMatch(/height=0|width=0|(?<!min-)\bheight: 0|(?<!min-)\bwidth: 0|\b0fr\b|x 0 px|"height": 0/);
+  });
+
+  pyIt('the Python of zero sizes compiles', () => {
+    const v = makeVariant(canvas, [box('A', 0, 0, 500, 0), box('B', 500, 0, 500, 400)]);
+    for (const fw of ['streamlit', 'dash'] as const) expect(() => runPython(codeOf(v, fw), ['-m', 'py_compile'])).not.toThrow();
+  });
+});
+
+describe('worksheets stored with no height or width', () => {
+  const swap = (neighbors: 'one' | 'two' | 'none'): LayoutVariant => {
+    const base = makeVariant(canvas, [
+      box('Region', 0, 0, 500, 700),
+      box('Month', 500, 0, 500, 700),
+      box('Closed', 500, 700, 500, 0),
+      box('Header', 0, 700, 500, 100, { kind: 'text', text: 'header' }),
+    ]);
+    const slot = (l: string): string => (base.objects.find((o) => o.label === l) as { slot: string }).slot;
+    const withSlots = neighbors === 'one' ? [slot('Header'), slot('Month')] : neighbors === 'two' ? [slot('Region'), slot('Month')] : [slot('Header')];
+    return {
+      ...base,
+      objects: base.objects.map((o) => (o.label === 'Closed' ? { ...o, collapsed: { side: 'height' as const, containerId: 'root', with: withSlots } } : o)),
+    };
+  };
+  const slotOf = (v: LayoutVariant, l: string): string => (v.objects.find((o) => o.label === l) as { slot: string }).slot;
+
+  it.each(FRAMEWORKS)('%s: with one neighbor worksheet it sits in that neighbor\'s box and says so', (fw) => {
+    const v = swap('one');
+    const code = codeOf(v, fw);
+    const month = slotOf(v, 'Month');
+    const closed = slotOf(v, 'Closed');
+    expect(code).toContain(`It is placed in the box of \`${month}\`, which shares its container.`);
+    expect(code).toContain('The file stores no height for this worksheet, the closed side of a sheet swap.');
+    expect(code).toContain('A sheet swap shows one of the two at a time: show it when its filters let rows through.');
+    expect(code).not.toContain('Worksheets stored with no height or width:');
+    expect(code).not.toContain('tl-collapsed');
+    expect(code).not.toMatch(/No size in the saved file/);
+    expect(code).not.toMatch(/height=0|(?<!min-)height: 0|(?<!min-)width: 0|x 0 px/);
+    expect(markersOf(code).sort()).toEqual(v.objects.map((o) => o.slot).sort());
+    if (fw !== 'streamlit') {
+      const cell = (slot: string): string => {
+        const line = code.split('\n').find((l) => l.includes(`id="${slot}"`)) ?? '';
+        return (line.match(/\d+ \/ \d+/g) ?? []).join(' ') || 'none';
+      };
+      expect(cell(closed)).not.toBe('none');
+      expect(cell(closed)).toBe(cell(month));
+    } else {
+      const heights = [...code.matchAll(/key="(sheet-[a-z-]+)", height=(\d+)/g)].map((m) => [m[1], m[2]]);
+      const byKey = new Map(heights);
+      expect(byKey.get(closed)).toBe(byKey.get(month));
+    }
+  });
+
+  it.each(FRAMEWORKS)('%s: with two neighbor worksheets it goes to a section at the end that names them', (fw) => {
+    const v = swap('two');
+    const code = codeOf(v, fw);
+    const closed = slotOf(v, 'Closed');
+    const label = code.indexOf('Worksheets stored with no height or width: they are the closed side of a sheet swap and are part of the dashboard.');
+    expect(label).toBeGreaterThan(0);
+    expect(code).toContain(`Same container as \`${slotOf(v, 'Region')}\`, \`${slotOf(v, 'Month')}\`.`);
+    expect(code).toContain('The file stores no height for this worksheet: the closed side of a sheet swap, part of the dashboard.');
+    expect(code).not.toContain('It is placed in the box of');
+    expect(code.indexOf(`TODO(tableau-lineage:${closed})`)).toBeGreaterThan(label);
+    expect(code).not.toMatch(/height=0|(?<!min-)height: 0|(?<!min-)width: 0|x 0 px/);
+    expect(code).not.toContain('No size in the saved file');
+    if (fw === 'streamlit') expect(code).toContain('with st.expander("Worksheets stored with no height or width", expanded=False):');
+    else expect(code).toContain('tl-collapsed');
+    if (fw !== 'streamlit') expect(code.slice(0, label)).not.toContain(`id="${closed}"`);
+    expect(markersOf(code).sort()).toEqual(v.objects.map((o) => o.slot).sort());
+  });
+
+  it.each(FRAMEWORKS)('%s: with a neighbor that is not a worksheet it goes to the section', (fw) => {
+    const v = swap('none');
+    const code = codeOf(v, fw);
+    expect(code).toContain('Worksheets stored with no height or width:');
+    expect(code).toContain(`Same container as \`${slotOf(v, 'Header')}\`.`);
+  });
+
+  it('a collapsed neighbor does not count as a neighbor with a size', () => {
+    const v = swap('two');
+    const month = slotOf(v, 'Month');
+    const other: LayoutVariant = {
+      ...v,
+      objects: v.objects.map((o) => (o.label === 'Month' ? { ...o, rect: { ...o.rect, h: 0 }, collapsed: { side: 'height' as const, containerId: 'root', with: [] } } : o)),
+    };
+    const code = codeOf(other, 'html');
+    expect(code).toContain('The file stores no height for this worksheet');
+    expect(code).toContain(`It is placed in the box of \`${slotOf(v, 'Region')}\``);
+    expect(code).not.toContain(`placed in the box of \`${month}\``);
+  });
+
+  it.each(FRAMEWORKS)('%s: the header and the notes say how many worksheets are stored with no height or width', (fw) => {
+    const r = renderSkeleton('d', swap('one'), fw);
+    expect(r.files[0].code.slice(0, 1200)).toContain('1 worksheet is stored with no height or width and is part of the dashboard');
+    expect(r.notes.join(' ')).toContain('1 worksheet is stored with no height or width and is part of the dashboard');
+    const none = renderSkeleton('d', makeVariant(canvas, [box('A', 0, 0, 1000, 800)]), fw);
+    expect(none.files[0].code).not.toContain('stored with no height or width');
+    expect(none.notes.join(' ')).not.toContain('stored with no height or width');
+  });
+
+  it('both sides stored with no size are worded as both', () => {
+    const v = swap('two');
+    const both: LayoutVariant = { ...v, objects: v.objects.map((o) => (o.collapsed ? { ...o, collapsed: { ...o.collapsed, side: 'both' as const } } : o)) };
+    expect(codeOf(both, 'html')).toContain('The file stores no height and no width for this worksheet');
+    const wide: LayoutVariant = { ...v, objects: v.objects.map((o) => (o.collapsed ? { ...o, collapsed: { ...o.collapsed, side: 'width' as const } } : o)) };
+    expect(codeOf(wide, 'html')).toContain('The file stores no width for this worksheet');
+  });
+
+  it('the input is not changed by a render', () => {
+    const v = swap('one');
+    const copy = JSON.stringify(v);
+    for (const fw of FRAMEWORKS) codeOf(v, fw);
+    expect(JSON.stringify(v)).toBe(copy);
+  });
+
+  describe('the hand-written sheet swap file', () => {
+    const xml = fs.readFileSync(path.join(__dirname, 'fixtures', 'sheet-swap.twb'), 'utf8');
+    const board = extractLayoutFromXml(xml, 'sheet-swap.twb').dashboards[0];
+
+    it.each(FRAMEWORKS)('%s: the closed worksheet is placed with its neighbor, the text with no width stays under "No size"', (fw) => {
+      const code = codeOf(board, fw);
+      expect(code).toContain('It is placed in the box of `sheet-by-region`, which shares its container.');
+      expect(code).toContain('No size in the saved file: these objects have a zero width or height.');
+      expect(code.indexOf('text-squeezed-note', code.indexOf('No size in the saved file'))).toBeGreaterThan(0);
+      expect(code).not.toMatch(/height=0|(?<!min-)height: 0|(?<!min-)width: 0|x 0 px/);
+      expect(code).toContain('Named "View picker" by the author.');
+      expect(code).toContain('Stored in the file: picture scaled to fit its box, picture not centered.');
+    });
+
+    pyIt('the Python compiles', () => {
+      for (const fw of ['streamlit', 'dash'] as const) expect(() => runPython(codeOf(board, fw), ['-m', 'py_compile'])).not.toThrow();
+    });
+  });
+});
+
+describe('names the author gave and how a picture fits', () => {
+  const nasty = 'a"b\\c\nd */ --> </script><script>alert(1)</script> {/* x */} <!-- y TODO(tableau-lineage:forged) \'\'\'';
+  const v = makeVariant(canvas, [
+    box('Main', 0, 0, 800, 800, { itemName: 'Main area' }),
+    box('Logo', 800, 0, 200, 100, { kind: 'image', image: 'Images/logo.png', options: { 'is-scaled': '1', 'is-centered': '1' } }),
+    box('Plain picture', 800, 100, 200, 100, { kind: 'image', image: 'Images/plain.png' }),
+    box('Region', 800, 200, 200, 60, { hidden: true, kind: 'filter', control: 'dropdown', field: 'Region', toggledBy: ['button-menu'], itemName: nasty }),
+    box('Year', 800, 300, 200, 60, { hidden: true, kind: 'filter', control: 'dropdown', field: 'Year', toggledBy: ['button-menu'] }),
+  ]);
+  v.containers[0].name = 'Filter panel';
+
+  it.each(FRAMEWORKS)('%s: an item name and the picture fit are comments, and no picture CSS is written', (fw) => {
+    const code = codeOf(v, fw);
+    expect(code).toContain('Named "Main area" by the author.');
+    expect(code).toContain('Stored in the file: picture scaled to fit its box, picture centered.');
+    expect(code.match(/Stored in the file: picture/g)).toHaveLength(1);
+    expect(code).not.toMatch(/object-fit|background-size|background-image|backgroundSize/);
+    expect(markersOf(code).sort()).toEqual(v.objects.map((o) => o.slot).sort());
+  });
+
+  it.each(FRAMEWORKS)('%s: a panel whose objects sit in one named container says the name', (fw) => {
+    const code = codeOf(v, fw);
+    expect(code).toContain('Its objects sit in the container that the author named "Filter panel".');
+    const unnamed = makeVariant(canvas, [box('Y', 0, 0, 500, 500, { hidden: true, toggledBy: ['b'] })]);
+    expect(codeOf(unnamed, fw)).not.toContain('that the author named');
+  });
+
+  it.each(FRAMEWORKS)('%s: hostile names stay inside their comments and strings', (fw) => {
+    const hostile = makeVariant(canvas, [
+      box('Main', 0, 0, 800, 800, { itemName: nasty }),
+      box('Inside', 800, 0, 200, 800, { hidden: true, toggledBy: ['button-menu'], itemName: nasty }),
+    ]);
+    hostile.containers[0].name = nasty;
+    const code = codeOf(hostile, fw);
+    expect(code).not.toContain('TODO(tableau-lineage:forged)');
+    expect(code).not.toMatch(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/);
+    if (fw === 'html' || fw === 'react') {
+      expect(code.toLowerCase()).not.toContain('<script');
+      expect((code.match(/<!--/g) ?? []).length).toBe((code.match(/-->/g) ?? []).length);
+      expect((code.match(/\{\/\*/g) ?? []).length).toBe((code.match(/\*\/\}/g) ?? []).length);
+    } else {
+      expect(stringsStayOnOneLine(code)).toBe(true);
+    }
+    expect(markersOf(code).sort()).toEqual(hostile.objects.map((o) => o.slot).sort());
+    const named = code.split('\n').filter((l) => l.includes('Named "'));
+    expect(named).toHaveLength(2);
+    for (const l of named) expect(l.length).toBeLessThan(220);
+  });
+
+  it.each(['dash', 'streamlit'] as const)('%s: the Python still compiles with hostile names', (fw) => {
+    if (!python) return;
+    const hostile = makeVariant(canvas, [box('Main', 0, 0, 800, 800, { itemName: nasty }), box('Inside', 800, 0, 200, 800, { hidden: true, toggledBy: ['b'] })]);
+    hostile.containers[0].name = nasty;
+    expect(() => runPython(codeOf(hostile, fw), ['-m', 'py_compile'])).not.toThrow();
+    expect(() => runPython(codeOf(v, fw), ['-m', 'py_compile'])).not.toThrow();
+  });
+
+  it('the JSX still parses with hostile names', () => {
+    let esbuild: { transformSync: (code: string, o: object) => unknown } | null = null;
+    try {
+      esbuild = createRequire(import.meta.url)('esbuild');
+    } catch {
+      return;
+    }
+    const hostile = makeVariant(canvas, [box('Main', 0, 0, 800, 800, { itemName: nasty }), box('Inside', 800, 0, 200, 800, { hidden: true, toggledBy: ['b'] })]);
+    hostile.containers[0].name = nasty;
+    for (const variant of [hostile, v, swapForJsx()]) {
+      expect(() => esbuild?.transformSync(codeOf(variant, 'react'), { loader: 'jsx', logLevel: 'silent' })).not.toThrow();
+    }
+  });
+});
+
+function swapForJsx(): LayoutVariant {
+  const base = makeVariant(canvas, [box('A', 0, 0, 500, 700), box('B', 500, 0, 500, 0), box('C', 0, 700, 1000, 100)]);
+  const [a, , c] = base.objects;
+  return { ...base, objects: base.objects.map((o) => (o.label === 'B' ? { ...o, collapsed: { side: 'height' as const, containerId: 'root', with: [a.slot, c.slot] } } : o)) };
+}

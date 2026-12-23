@@ -1,9 +1,12 @@
 import { ChevronDown, Copy, Database, Server } from 'lucide-react';
 import type { SqlExtractResult, SqlConnection } from '../lib/sqlExtractor';
+import { makeT, type TranslationKey } from '../lib/i18n';
 
 interface Props {
   sql: SqlExtractResult | null;
   toast: (msg: string, kind?: 'info' | 'success' | 'error') => void;
+  /** Translator for the toast messages; English when omitted. */
+  t?: (key: TranslationKey) => string;
 }
 
 function ConnChip({ conn }: { conn: SqlConnection | null }) {
@@ -16,15 +19,15 @@ function ConnChip({ conn }: { conn: SqlConnection | null }) {
   );
 }
 
-function CopyButton({ text, toast }: { text: string; toast: Props['toast'] }) {
+function CopyButton({ text, toast, t }: { text: string; toast: Props['toast']; t: (key: TranslationKey) => string }) {
   return (
     <button
       type="button"
       onClick={() => {
         navigator.clipboard
           .writeText(text)
-          .then(() => toast('SQL copied to clipboard', 'success'))
-          .catch(() => toast('Could not copy', 'error'));
+          .then(() => toast(t('sqlCopied'), 'success'))
+          .catch(() => toast(t('couldNotCopy'), 'error'));
       }}
       className="inline-flex items-center gap-1 rounded-md border border-border bg-white px-2 py-1 text-[11px] font-semibold text-muted transition-colors hover:border-brand-500 hover:text-brand-700"
     >
@@ -44,9 +47,9 @@ function SqlBlock({ sqlText }: { sqlText: string }) {
 /**
  * Shows every SQL statement stored in the workbook (Custom SQL, Initial SQL,
  * stored procedures, RAWSQL calcs). Renders nothing when the workbook has none,
- * which is the common case — most workbooks use direct table relations.
+ * which is the common case: most workbooks use direct table relations.
  */
-export function SqlPanel({ sql, toast }: Props) {
+export function SqlPanel({ sql, toast, t = makeT('en') }: Props) {
   if (!sql || !sql.has_sql) return null;
 
   const chips = [
@@ -79,7 +82,7 @@ export function SqlPanel({ sql, toast }: Props) {
                   <span className="text-sm font-semibold text-ink">{q.relation_name}</span>
                   <span className="text-xs text-muted">in {q.datasource}</span>
                   <ConnChip conn={q.connection} />
-                  <CopyButton text={q.sql} toast={toast} />
+                  <CopyButton text={q.sql} toast={toast} t={t} />
                 </div>
                 <SqlBlock sqlText={q.sql} />
               </div>
@@ -97,7 +100,7 @@ export function SqlPanel({ sql, toast }: Props) {
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs text-muted">{q.datasource}</span>
                   <ConnChip conn={q.connection} />
-                  <CopyButton text={q.sql} toast={toast} />
+                  <CopyButton text={q.sql} toast={toast} t={t} />
                 </div>
                 <SqlBlock sqlText={q.sql} />
               </div>
@@ -133,7 +136,7 @@ export function SqlPanel({ sql, toast }: Props) {
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-semibold text-ink">{f.field_name}</span>
                   <span className="text-xs text-muted">in {f.datasource}</span>
-                  <CopyButton text={f.formula} toast={toast} />
+                  <CopyButton text={f.formula} toast={toast} t={t} />
                 </div>
                 <SqlBlock sqlText={f.formula} />
               </div>

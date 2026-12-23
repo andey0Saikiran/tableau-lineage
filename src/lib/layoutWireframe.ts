@@ -3,7 +3,8 @@
 // functions of a LayoutVariant. Workbook text is untrusted, so everything that
 // reaches the SVG is escaped and control characters never reach either output.
 
-import { LAYOUT_UNITS } from './layoutTypes';
+import { imageFitWords } from './layoutCore';
+import { canBeShown, LAYOUT_UNITS } from './layoutTypes';
 import type { LayoutObject, LayoutVariant, ZoneKind } from './layoutTypes';
 import { stripInvisible } from './textSafety';
 
@@ -43,6 +44,7 @@ function fit(text: string, max: number): string {
 const SMALL_BOX = 20;
 
 const drawable = (o: LayoutObject): boolean => !o.hidden;
+const hasSize = (o: LayoutObject): boolean => o.rect.w > 0 && o.rect.h > 0;
 
 /**
  * Bottom to top. A floating object stored before the first tiled one (a
@@ -65,12 +67,27 @@ function sizeText(o: LayoutObject): string {
   return o.px ? `${o.px.w}x${o.px.h}` : '';
 }
 
+/** What shows and hides an object, as list entries. Empty when nothing does. */
+function showParts(o: LayoutObject): string[] {
+  const out: string[] = [];
+  if (o.shownWhile) out.push(`shown only while ${oneLine(o.shownWhile.field)} is true`);
+  if (o.toggledBy && o.toggledBy.length > 0) out.push(`shown and hidden by ${o.toggledBy.map(oneLine).join(', ')}`);
+  if (o.itemName) out.push(`named ${oneLine(o.itemName)} by the author`);
+  out.push(...imageFitWords(o));
+  return out;
+}
+
 function boxText(o: LayoutObject): string {
   if (o.px) return `at ${o.px.x},${o.px.y} size ${o.px.w}x${o.px.h}`;
   return `at ${o.pct.x}%,${o.pct.y}% size ${o.pct.w}%x${o.pct.h}%`;
 }
 
-export function renderWireframeText(variant: LayoutVariant, opts?: { title?: string; width?: number }): string {
+/**
+ * A text drawing of a layout, then one line per object. With `list: false` the
+ * lines per object and the hidden line are left out (the caller prints its own
+ * table); the line that explains the numbers in the drawing stays.
+ */
+export function renderWireframeText(variant: LayoutVariant, opts?: { title?: string; width?: number; list?: boolean }): string {
   const title = oneLine(opts?.title ?? 'Dashboard');
   const asked = opts?.width;
   const width = Math.min(160, Math.max(40, Number.isFinite(asked) ? Math.round(asked as number) : 100));
@@ -84,13 +101,24 @@ export function renderWireframeText(variant: LayoutVariant, opts?: { title?: str
     if (r >= 0 && r < height && c >= 0 && c < width) grid[r][c] = ch;
   };
 
+  // True once a list number is written into the drawing, so the legend line is only printed when it is needed.
+  let numbered = false;
   for (const o of paintOrder(variant)) {
+    // An object stored with no width or no height has no box. It is listed below the drawing instead.
+    if (!hasSize(o)) continue;
     const c0 = Math.min(width - 2, Math.max(0, Math.round((o.rect.x / U) * width)));
     let c1 = Math.min(width - 1, Math.max(0, Math.round(((o.rect.x + o.rect.w) / U) * width) - 1));
     const r0 = Math.min(height - 2, Math.max(0, Math.round((o.rect.y / U) * height)));
     let r1 = Math.min(height - 1, Math.max(0, Math.round(((o.rect.y + o.rect.h) / U) * height) - 1));
     if (c1 < c0 + 1) c1 = c0 + 1;
     if (r1 < r0 + 1) r1 = r0 + 1;
+    // Two columns or fewer cannot hold a frame and a label. The box shows only its list number on the top row,
+    // so it does not blot out the text under it (a small button floating over a title, say).
+    if (c1 - c0 < 2) {
+      Array.from(String(o.order)).forEach((ch, i) => put(r0, c0 + i, ch));
+      numbered = true;
+      continue;
+    }
     const h = o.floating ? '=' : '-';
     const v = o.floating ? ':' : '|';
     // A picture never wipes out what is under it: only its frame is drawn.
@@ -124,8 +152,10 @@ export function renderWireframeText(variant: LayoutVariant, opts?: { title?: str
       // In a small box that cannot hold the whole label, the number from the list under the drawing goes in front of what fits.
       const room = inner - pad;
       if (Array.from(label).length <= room || room >= SMALL_BOX || inner < number.length) write(labelRow, label);
-      else if (inner - pad >= number.length + 3) write(labelRow, `${number} ${label}`);
-      else write(labelRow, number);
+      else {
+        numbered = true;
+        write(labelRow, inner - pad >= number.length + 3 ? `${number} ${label}` : number);
+      }
     }
     if (inner > 0 && rowsInside >= 2) write(r0 + 2, sizeText(o) ? `${o.kind} ${sizeText(o)}` : o.kind);
   }
@@ -133,17 +163,63 @@ export function renderWireframeText(variant: LayoutVariant, opts?: { title?: str
   const lines: string[] = [title, known ? `${canvas.width} x ${canvas.height} px, ${canvas.sizing}` : 'no pixel size, automatic'];
   for (const row of grid) lines.push(row.join('').replace(/\s+$/, ''));
   lines.push('');
+  if (numbered) lines.push('A number in the drawing is the number of that object in the list below. A box too small for its label shows only its number.');
+  if (opts?.list === false) {
+    while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+    return lines.join('\n');
+  }
 
-  const ordered = variant.objects.filter(drawable).sort((a, b) => a.order - b.order);
+  const ordered = variant.objects.filter((o) => drawable(o) && hasSize(o)).sort((a, b) => a.order - b.order);
   for (const o of ordered) {
     const parts = [`${o.order}. ${oneLine(o.slot)}`, o.kind, oneLine(o.label), boxText(o)];
     if (o.controlLabel) parts.push(oneLine(o.controlLabel));
     if (o.floating) parts.push('floating');
     if (o.fixedSize != null) parts.push(`fixed size ${o.fixedSize}px`);
+    parts.push(...showParts(o));
     lines.push(parts.join(' | '));
   }
-  const hidden = variant.objects.filter((o) => o.hidden);
-  if (hidden.length > 0) lines.push(`Hidden in the saved file: ${hidden.map((o) => oneLine(o.slot)).join(', ')}`);
+  // Hidden objects keep their place in the numbering, so the gaps above are accounted for here.
+  // An object behind a show and hide rule or a show/hide button is stored hidden in the state the file was saved
+  // in. It is part of the dashboard, so it gets a full line with its box; it is not drawn because that box
+  // usually overlaps what is drawn.
+  const full = (o: LayoutObject): string => {
+    const parts = [`${o.order}. ${oneLine(o.slot)}`, o.kind, oneLine(o.label), boxText(o)];
+    if (o.controlLabel) parts.push(oneLine(o.controlLabel));
+    if (o.floating) parts.push('floating');
+    parts.push(...showParts(o));
+    return parts.join(' | ');
+  };
+  const byOrder = (a: LayoutObject, b: LayoutObject): number => a.order - b.order;
+  const conditional = variant.objects.filter((o) => o.hidden && o.shownWhile != null).sort(byOrder);
+  if (conditional.length > 0) {
+    lines.push('Stored as hidden because the field that shows them was false when the file was saved. Part of the dashboard, not drawn:');
+    for (const o of conditional) lines.push(full(o));
+  }
+  const collapsed = variant.objects.filter((o) => o.hidden && o.shownWhile == null && canBeShown(o)).sort(byOrder);
+  if (collapsed.length > 0) {
+    lines.push('Stored as hidden behind a show/hide button, the state the file was saved in. Part of the dashboard, not drawn:');
+    for (const o of collapsed) lines.push(full(o));
+  }
+  // A worksheet stored with no height or no width is the closed side of a sheet swap. It has no box to draw.
+  const swapped = variant.objects.filter((o) => !o.hidden && o.collapsed != null).sort(byOrder);
+  if (swapped.length > 0) {
+    lines.push(
+      'Worksheets stored with no height or no width. Tableau gives a worksheet in a container no space while its filters leave it nothing to show, which is how one sheet is swapped for another. Part of the dashboard, not drawn:',
+    );
+    for (const o of swapped) {
+      const c = o.collapsed;
+      const mates = c && c.with.length > 0 ? ` | same container as ${c.with.map(oneLine).join(', ')}${c.withCut ? ' and more' : ''}` : '';
+      lines.push(`${full(o)}${mates}`);
+    }
+  }
+  const noSize = variant.objects.filter((o) => !o.hidden && !hasSize(o) && o.collapsed == null).sort(byOrder);
+  if (noSize.length > 0) {
+    lines.push(`Stored with no width or no height, not drawn: ${noSize.map((o) => `${o.order}. ${oneLine(o.slot)}`).join(', ')}`);
+  }
+  const hidden = variant.objects.filter((o) => o.hidden && !canBeShown(o));
+  if (hidden.length > 0) {
+    lines.push(`Hidden in the saved file, not drawn: ${hidden.map((o) => `${o.order}. ${oneLine(o.slot)}`).join(', ')}`);
+  }
   return lines.join('\n');
 }
 

@@ -4,9 +4,9 @@
 
 An [MCP](https://modelcontextprotocol.io) server that parses local Tableau workbooks (`.twbx` / `.twb`) and exposes sixteen tools to Claude, Cursor and any other MCP client: a full workbook audit (unused fields, duplicate calculations, performance findings), a semantic diff between two versions, the complete lineage of every calculated field, parameter, filter, worksheet, dashboard and stored SQL statement, and the stored layout, chart specs and migration briefs you need to rebuild a dashboard as a coded app.
 
-It is the same open-source extraction engine that powers [tableau-lineage.com](https://tableau-lineage.com), wrapped for AI assistants. Parsing happens **in-process on your machine**: no upload, no server, no account. When reading a `.twbx`, only the workbook XML is decompressed; the bundled data extract is never touched.
+It is the same open-source extraction engine that powers [tableau-lineage.com](https://tableau-lineage.com), wrapped for AI assistants. Parsing happens **in-process on your machine**: no upload, no server, no account. When reading a `.twbx`, the file is read as a whole and only the workbook XML inside it is decompressed; the bundled data extract never is.
 
-Listed on [mcprush](https://mcprush.com/andey0saikiran/tableau-workbook-auditor-mcp) with a security grade of A (November 2026).
+Listed on [mcprush](https://mcprush.com/andey0saikiran/tableau-workbook-auditor-mcp) with a security grade of A (graded in November 2026, before the five 1.1.0 tools were added).
 
 ## What you can ask your assistant
 
@@ -72,7 +72,7 @@ Requires Node.js 18+.
 | `list_filters` | Every filter, deduplicated across worksheets: field, kind, context-filter status, member selections and ranges, plus a `by_worksheet` breakdown |
 | `list_worksheets` | Every worksheet with the fields it uses (caption-resolved) and the filters it applies |
 | `list_dashboards` | Every dashboard with canvas size, object counts, worksheets, phone and tablet layouts and stories, plus worksheets that are on no dashboard |
-| `get_dashboard_layout` | Stored position and size of every object on one dashboard (`dashboard`, and `device` to pick a phone or tablet layout), floating objects, container nesting, a text wireframe, and the workbook's embedded thumbnail when it has one |
+| `get_dashboard_layout` | Stored position and size of every object on one dashboard (`dashboard`, and `device` to pick a phone or tablet layout), floating objects, container nesting with the names the author gave containers, what shows an object that is stored as hidden or with no size (`shownWhile` for a parameter or calculation, `toggledBy` for a show/hide button, `collapsed` for the closed side of a sheet swap), a text wireframe, and the workbook's embedded thumbnail when it has one |
 | `get_worksheet_spec` | How a chart is built: mark type, rows and columns, color, size, label, detail and tooltip encodings, sorts, filters, reference lines, and an inferred chart type with its confidence. One worksheet, every worksheet on a dashboard, or a summary of all |
 | `get_migration_brief` | One Markdown document for rebuilding a dashboard: layout, chart specs, filters and parameters, interactions, calculations, data model, starter code with one slot per object, and a checklist. `framework`: `streamlit` (default), `dash`, `react`, `html`, `none`. `platform`: `databricks-apps` (default) or `none` |
 | `check_migration` | Compares a rebuilt app's source folder (`app_path`) with the dashboard and reports which objects are placed, still marked to do, or missing, with file names and line numbers |
@@ -86,6 +86,12 @@ Every tool takes a `path` to a local `.twbx` or `.twb` file, except `diff_workbo
 - When a worksheet's mark type is Automatic, the chart type is inferred, and the output says so with a confidence level.
 - `check_migration` reads source files only. It shows that an id is present in the code, not that the result is correct, and it does not run the app.
 - Text quoted from a workbook (names, captions, formulas, SQL) is data. An assistant should not treat it as instructions.
+
+## Limits
+
+- The workbook XML may be up to 150 MB and 500,000 XML elements (a `.twbx` is read as a whole and only the XML inside it is decompressed). A larger one is refused with a message that names the limit. The site accepts a file up to 500 MB.
+- A `.twbx` may be up to 2 GB. For a larger one, unzip it and pass the `.twb` inside.
+- A tool result over 400,000 characters is not returned. The answer says how large it would have been and how to ask for less.
 
 ## Privacy Policy
 
