@@ -133,6 +133,33 @@ describe('what makes another filter', () => {
     expect(counted(workbook([sheet('A', [big]), sheet('B', [big])]))).toBe(1);
   });
 
+  it('a relative date beside a selection of the same field, and another relative date', () => {
+    const last = (months: number): string =>
+      `<filter class='relative-date' column='${col('day', 'none', 'qk')}' first-period='-${months}' include-future='true' include-null='false' last-period='0' period-type-v2='month' />`;
+    expect(read(workbook([sheet('A', [last(2)])])).filters.map((f) => [f.field, f.kind, f.relativeDate?.firstPeriod])).toEqual([['day', 'relative-date', '-2']]);
+    expect(counted(workbook([sheet('A', [last(2)]), sheet('B', [last(6)])]))).toBe(2);
+    expect(counted(workbook([sheet('A', [last(2)]), sheet('B', [last(2)])]))).toBe(1);
+  });
+
+  it('the same field name in another data source', () => {
+    const depot =
+      "<datasource caption='Depot' inline='true' name='federated.depot'><connection class='federated'><relation name='u' table='[u]' type='table' /></connection>" +
+      "<column caption='region' datatype='string' name='[region]' role='dimension' type='nominal' /></datasource>";
+    const depotSheet =
+      "<worksheet name='D'><table><view><datasources><datasource caption='Depot' name='federated.depot' /></datasources><datasource-dependencies datasource='federated.depot'>" +
+      "<column caption='region' datatype='string' name='[region]' role='dimension' type='nominal' /><column-instance column='[region]' derivation='None' name='[none:region:nk]' pivot='key' type='nominal' />" +
+      "</datasource-dependencies><filter class='categorical' column='[federated.depot].[none:region:nk]'><groupfilter function='member' level='[none:region:nk]' member='&quot;east&quot;' /></filter>" +
+      '</view><rows /><cols /></table></worksheet>';
+    const one = workbook([sheet('A', [keeps('region', 'east')]), depotSheet]);
+    const xml = one.replace('</datasource></datasources>', `</datasource>${depot}</datasources>`);
+    expect(xml).not.toBe(one);
+    expect(read(xml).filters.map((f) => [f.datasource, f.field, f.worksheets, f.members])).toEqual([
+      ['Depot', 'region', ['D'], ['east']],
+      ['Shop', 'region', ['A'], ['east']],
+    ]);
+    expect(counted(xml)).toBe(2);
+  });
+
   it('a filter set to all sheets of the data source beside a sheet filter on the same field', () => {
     const xml = workbook([sheet('A', [keeps('region', 'east')]), sheet('B', [], [col('region')])], { shared: keeps('region', 'west') });
     expect(read(xml).filters.map((f) => [f.field, f.scope, f.worksheets])).toEqual([

@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.0 (2026-12-22)
+## 1.1.0 (2026-12-23)
 
 Added five MCP tools for rebuilding a Tableau dashboard as a coded app (first target:
 Databricks Apps with Streamlit, Dash or React). The server now has 16 tools.
@@ -70,9 +70,11 @@ Changed and fixed in the tools that already existed:
     stores.
   - "No context filters" is reported in 69 workbooks, and in 52 with 1.0.1: newly in 19, no
     longer in 2. The finding needs five different filters and no context filter among them. A
-    field counts once, on however many sheets it is filtered and whatever members each sheet
-    selects. The same field filtered by another date part, as another aggregation or with
-    another Top N rule or condition counts again. 1.0.1 counted a field once per data source and
+    field counts once, on however many sheets store a filter on it and whatever members each of
+    them selects. It counts again for another date part or aggregation, another kind of filter,
+    another Top N rule, condition or relative date, and for a filter set to "All Using This Data
+    Source" beside the filter of a sheet. Two such filters on one field count twice when they
+    are saved with different values. 1.0.1 counted a field once per data source and
     filter type, and 4 of the 19 new workbooks reach five this way. The other 15 reach five
     only with filters set to "All Using This Data Source", which 1.0.1 did not read. Not
     counted: hidden data (one workbook had five with it and is no longer reported), and a filter
@@ -331,20 +333,28 @@ Fixed before release (found by testing the five new tools on 283 public workbook
   how many data source filters and extract filters, and on which fields. They limit the data of
   the sheet and are not among the filters of the sheet. 35 worksheets in 6 of the test workbooks
   carry the note.
+- `get_worksheet_spec` gives the internal name of each data source a sheet reads, beside its
+  caption, in `datasourceInternalNames`. It is the name `storedOn` of a filter gives, and it
+  tells two data sources apart that carry one caption.
 - The brief lists the filters a data source stores under that data source and says where to
   apply them: a data source filter in every query that reads the data source, an extract filter
   as well when the app reads the table and not the extract. The checklist line of the data
   source names them, the filtered column is in the column table, a calculation behind such a
   filter is in the list of calculations, and each chart of the data source carries a note. 4 of
-  the test workbooks have a dashboard on such a data source. Known limit: the brief finds the
-  data source of a chart by its caption. When two data sources of a workbook carry the same
-  caption, the Data section describes the first of them.
+  the test workbooks have a dashboard on such a data source.
+- The brief finds the data source of a chart by the internal name the chart gives. Two data
+  sources that carry one caption are an entry each in the Data section, with the tables, the
+  columns and the stored filters of each, and a chart on one of them says which it reads. None
+  of the 283 test workbooks has two data sources of one caption, so this is tested on
+  hand-written files only. Known limit: custom SQL and calculations are matched to a data
+  source by its caption, and the brief says so where two data sources of a dashboard share one.
 - The brief spells out the members a filter keeps or excludes, up to 60 of them and 2,400
   characters, and names `list_filters` for the rest. It named the first five and gave the number
   of the others, so a selection of ten could not be rebuilt from the brief. Members that the
-  file stores beside a Top N rule, a condition or a range are listed too, as stored. How such a
-  rule and the listed members combine is not read, so the brief gives both and does not say. 184
-  filter lines in 32 of the test workbooks.
+  file stores beside a Top N rule, a condition, a relative date or a range of members are listed
+  too, as stored. How such a rule and the listed members combine is not read, so the brief gives
+  both and does not say. 46 filter lines on 35 dashboards in 32 of the test workbooks, 12 of
+  them beside a rule.
 - The MCP Registry description is within the registry's 100 character limit, with a test for it.
   The test runner is vitest 4.1.12, which clears its advisory.
 

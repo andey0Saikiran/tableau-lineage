@@ -65,7 +65,8 @@ promise (there is no server to send it to).
 - **Filters, decoded**: every filter deduplicated across worksheets, with its kind
   (categorical / quantitative / relative-date), context-filter status, stored member
   selections and ranges, and a per-worksheet breakdown. A filter stored on a data source or
-  inside its extract is listed apart, with the data source that stores it.
+  inside its extract is listed apart from the worksheet filters, and the `list_filters` tool
+  names the data source that stores it.
 - **Dashboards**: which worksheets each dashboard places, its fixed size and device
   layouts, plus sheets that sit on no dashboard and sheets that are hidden.
 - **Data provenance**: extract or live, connection class / database / server, published

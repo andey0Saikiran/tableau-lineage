@@ -108,6 +108,14 @@ function tidy(s: string, max = MAX_TEXT): string {
   return clip(cleanDataText(s), max);
 }
 
+/**
+ * The internal name of a data source as the readers return it (`storedOn.datasource` of a filter, the
+ * names a worksheet spec lists). One function, so a name found by one reader is found by the others.
+ */
+export function internalDatasourceName(name: string): string {
+  return tidy(name);
+}
+
 /** `"West"` / `"annual \%"` / `%null%` → `West` / `annual %` / `%null%`. */
 function cleanMember(v: string): string {
   const plain = unquoteStored(v);
@@ -328,7 +336,6 @@ export function filterFieldKey(f: WorkbookFilter): string {
     f.field.toLowerCase(),
     f.derivation ?? '',
     f.kind,
-    f.scope ?? '',
     JSON.stringify([f.topN, f.condition, f.relativeDate]),
     f.scope === 'datasource'
       ? JSON.stringify([f.members, f.exclude === true, f.range?.min ?? null, f.range?.max ?? null, f.range?.included_values ?? null, f.rangeFrom ?? null, f.rangeTo ?? null])
@@ -482,8 +489,10 @@ function createFilterReader(root: Element): FilterReader {
       const column = (attr(f, 'column') || '').trim();
       let parsed = parseFieldRef(column);
       // A filter stored on a data source names its column without the data source: the column is that
-      // data source's own, so its caption and its calculation are looked up there and nowhere else.
-      if (parsed.datasource == null && localName(scope) === 'datasource') {
+      // data source's own, so its caption and its calculation are looked up there and nowhere else. A file
+      // that names another data source in the column is read the same way: the filter cuts the rows of the
+      // data source that stores it.
+      if (localName(scope) === 'datasource') {
         const own = attr(scope, 'name');
         if (own) parsed = { ...parsed, datasource: own };
       }
@@ -829,7 +838,7 @@ function extractFiltersFromRoot(root: Element, fileLabel: string): FilterExtract
     const datasource = facts.dsLabel ?? (facts.dsInternal || fileLabel);
     // A filter on a data source is that data source's, in its extract or not. Two data sources can carry
     // one caption, so the internal name keeps their filters apart.
-    const storedOn = loc.type === 'datasource' ? { datasource: tidy(attr(loc.scope, 'name') ?? ''), extract: hasAncestor(f, 'extract', loc.scope) } : null;
+    const storedOn = loc.type === 'datasource' ? { datasource: internalDatasourceName(attr(loc.scope, 'name') ?? ''), extract: hasAncestor(f, 'extract', loc.scope) } : null;
     const selectionKey = storedSelectionKey(facts);
     const key = [
       datasource,

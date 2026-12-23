@@ -1190,6 +1190,40 @@ try {
     Array.isArray(storedAudit.performance) && storedAudit.performance.length > 0
     && !storedAudit.performance.some((p) => p.rule === 'no-context-filter' || p.rule === 'many-filters'),
     JSON.stringify((storedAudit.performance ?? []).map((p) => p.rule)));
+  // The same workbook with a second filter on the sheet and a sixth filter stored on a data source. Counted
+  // as worksheet filters, the stored ones would be six on one place and eight filters with no context filter.
+  // Two more files that differ in one thing each show that the audit does report both findings.
+  const storedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-smoke-stored-'));
+  try {
+    const storedSrc = fs.readFileSync(storedFixture, 'utf8');
+    const sheetFilter = (name) => `<filter class='categorical' column='[federated.north].[none:${name}:nk]'><groupfilter function='member' level='[none:${name}:nk]' member='&quot;x&quot;' /></filter>`;
+    const sheetAnchor = "<filter class='categorical' column='[federated.north].[none:site:nk]'>";
+    const sourceAnchor = "<filter class='categorical' column='[kind]'>";
+    const oneMoreStored = "<filter class='categorical' column='[site]'><groupfilter function='member' level='[site]' member='&quot;pier&quot;' /></filter>";
+    const twoOnSheet = storedSrc.replace(sheetAnchor, sheetFilter('kind') + sheetAnchor).replace(sourceAnchor, oneMoreStored + sourceAnchor);
+    const rulesOf = async (name, text) => {
+      const file = path.join(storedDir, name);
+      fs.writeFileSync(file, text);
+      const list = jsonOf(await rpc('tools/call', { name: 'list_filters', arguments: { path: file } }));
+      const audit = jsonOf(await rpc('tools/call', { name: 'audit_workbook', arguments: { path: file } }));
+      return {
+        stored: (list.filters ?? []).filter((f) => f.storedOn).length,
+        onSheet: (list.by_worksheet ?? {})['Visits By Site']?.length ?? 0,
+        rules: (audit.performance ?? []).map((p) => p.rule).filter((r) => r === 'no-context-filter' || r === 'many-filters'),
+      };
+    };
+    const quiet = await rulesOf('two-on-sheet.twb', twoOnSheet);
+    check('audit_workbook reports neither filter finding for six stored filters beside two filters on one sheet',
+      quiet.stored === 6 && quiet.onSheet === 2 && quiet.rules.length === 0, JSON.stringify(quiet));
+    const fiveOnSheet = await rulesOf('five-on-sheet.twb', storedSrc.replace(sheetAnchor, ['a1', 'a2', 'a3', 'a4'].map(sheetFilter).join('') + sheetAnchor));
+    check('audit_workbook reports no context filter for five filters on one sheet of that workbook',
+      fiveOnSheet.onSheet === 5 && JSON.stringify(fiveOnSheet.rules) === '["no-context-filter"]', JSON.stringify(fiveOnSheet));
+    const sixOnSheet = await rulesOf('six-on-sheet.twb', storedSrc.replace(sheetAnchor, ['a1', 'a2', 'a3', 'a4', 'a5'].map(sheetFilter).join('') + sheetAnchor));
+    check('audit_workbook reports many filters for six filters on one sheet of that workbook',
+      sixOnSheet.onSheet === 6 && sixOnSheet.rules.includes('many-filters') && sixOnSheet.rules.includes('no-context-filter'), JSON.stringify(sixOnSheet));
+  } finally {
+    fs.rmSync(storedDir, { recursive: true, force: true });
+  }
   const storedSpecs = jsonOf(await rpc('tools/call', { name: 'get_worksheet_spec', arguments: { path: storedFixture, dashboard: 'Board' } })).worksheets ?? [];
   const storedNote = (name) => (storedSpecs.find((w) => w.name === name)?.notes ?? []).join(' ');
   check('get_worksheet_spec says in a note that the data source of a sheet stores filters of its own',
@@ -1197,6 +1231,10 @@ try {
     && storedNote('Stock By Shelf').startsWith('The data source Stock stores 1 extract filter of its own. It limits the data of this sheet as well')
     && JSON.stringify(storedSpecs.map((w) => (w.filters ?? []).map((f) => f.field))) === '[["Site"],[]]',
     storedNote('Visits By Site').slice(0, 120));
+  check('get_worksheet_spec gives the internal name of each data source of a sheet beside its caption',
+    JSON.stringify(storedSpecs.map((w) => [w.datasources, w.datasourceInternalNames]))
+      === '[[["Visits"],[{"name":"federated.north","caption":"Visits"}]],[["Stock"],[{"name":"federated.south","caption":"Stock"}]]]',
+    JSON.stringify(storedSpecs.map((w) => [w.datasources, w.datasourceInternalNames])).slice(0, 200));
   const storedBrief = textOf(await rpc('tools/call', { name: 'get_migration_brief', arguments: { path: storedFixture, dashboard: 'Board', framework: 'none', platform: 'none' } }));
   check('the brief lists the filters a data source stores under that data source, with their column and the calculation behind one',
     storedBrief.includes('- Data source filter on `Kind`: categorical; keeps 2 members: walk-in, booked')
@@ -1213,6 +1251,48 @@ try {
     && storedBrief.includes('- [ ] `data-stock` (datasource): Stock, with its 1 extract filter')
     && !storedBrief.includes('Location') && !storedBrief.includes('harbour'),
     (storedBrief.split('\n').filter((l) => l.startsWith('- [ ] `data-')).join(' / ')).slice(0, 200));
+  // Two data sources carry the caption Visits. The sheet is moved to the one the file declares second, which
+  // stores one filter of its own; the first one, with three, is then read by no sheet.
+  const twinDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tl-smoke-twin-'));
+  try {
+    const twinSrc = fs.readFileSync(storedFixture, 'utf8');
+    const at = twinSrc.indexOf('<worksheets>');
+    const second = path.join(twinDir, 'second.twb');
+    fs.writeFileSync(second, twinSrc.slice(0, at) + twinSrc.slice(at).split('federated.north').join('federated.other'));
+    const secondBrief = textOf(await rpc('tools/call', { name: 'get_migration_brief', arguments: { path: second, dashboard: 'Board', framework: 'none', platform: 'none' } }));
+    check('the brief describes the data source the sheet reads, not another one of the same caption declared before it',
+      secondBrief.includes('- Tables: `old_visits.csv` = `[old_visits#csv]`')
+      && secondBrief.includes('- Data source filter on `Location`: categorical; keeps 1 member: harbour')
+      && secondBrief.includes('- [ ] `data-visits` (datasource): Visits, with its 1 data source filter')
+      && secondBrief.includes('Filtered there: Location.')
+      && !secondBrief.includes('walk-in') && !secondBrief.includes('calc-busy') && !secondBrief.includes('Internal name'),
+      (secondBrief.split('\n').filter((l) => l.startsWith('- Data source filter on') || l.startsWith('- [ ] `data-')).join(' / ')).slice(0, 240));
+    // With one more sheet on the second one, the dashboard reads both.
+    const oldSheet = "<worksheet name='Old Visits'><table><view><datasources><datasource caption='Visits' name='federated.other' /></datasources>"
+      + "<datasource-dependencies datasource='federated.other'><column caption='Location' datatype='string' name='[site]' role='dimension' type='nominal' />"
+      + "<column-instance column='[site]' derivation='None' name='[none:site:nk]' pivot='key' type='nominal' /></datasource-dependencies><aggregation value='true' /></view>"
+      + "<panes><pane><mark class='Bar' /></pane></panes><rows>[federated.other].[none:site:nk]</rows><cols /></table></worksheet>";
+    const both = path.join(twinDir, 'both.twb');
+    fs.writeFileSync(both, twinSrc.replace('</worksheets>', oldSheet + '</worksheets>').replace(
+      "<zone h='100000' id='3' name='Stock By Shelf' w='50000' x='50000' y='0' />",
+      "<zone h='50000' id='3' name='Stock By Shelf' w='50000' x='50000' y='0' /><zone h='50000' id='4' name='Old Visits' w='50000' x='50000' y='50000' />"));
+    const bothBrief = textOf(await rpc('tools/call', { name: 'get_migration_brief', arguments: { path: both, dashboard: 'Board', framework: 'none', platform: 'none' } }));
+    const blockOf = (id) => {
+      const lines = bothBrief.split('\n');
+      const from = lines.findIndex((l) => l.startsWith('### `' + id + '`'));
+      const rest = from < 0 ? [] : lines.slice(from + 1);
+      const to = rest.findIndex((l) => l.startsWith('#'));
+      return (to < 0 ? rest : rest.slice(0, to)).join('\n');
+    };
+    check('the brief gives two data sources of one caption an entry each, with the filters each one stores',
+      blockOf('data-visits').includes('- Internal name: `federated.north`.') && blockOf('data-visits').includes('on `Kind`') && !blockOf('data-visits').includes('Location')
+      && blockOf('data-visits-2').includes('- Internal name: `federated.other`.') && blockOf('data-visits-2').includes('on `Location`') && !blockOf('data-visits-2').includes('Kind')
+      && bothBrief.includes('- Data source: `data-visits-2` (internal name `federated.other`). Another data source of this dashboard carries the same caption.')
+      && bothBrief.includes('- [ ] `data-visits-2` (datasource): Visits, with its 1 data source filter'),
+      (bothBrief.split('\n').filter((l) => l.startsWith('### `data-') || l.startsWith('- Internal name')).join(' / ')).slice(0, 240));
+  } finally {
+    fs.rmSync(twinDir, { recursive: true, force: true });
+  }
 } catch (e) {
   console.error('  ❌ FATAL:', e.message);
   failures++;

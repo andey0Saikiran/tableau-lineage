@@ -15,7 +15,7 @@ import { STORED_FILTERS_WHERE, fieldLabel } from './worksheetSpec';
 import { tableNameOf } from './extractor';
 import { TABLE_OBJECT, parseFieldRef, unquoteStored } from './xmlHelpers';
 import type { SqlExtractResult } from './sqlExtractor';
-import { MAX_SUMMARY_MEMBERS } from './filterExtractor';
+import { MAX_SUMMARY_MEMBERS, internalDatasourceName } from './filterExtractor';
 import type { WorkbookFilter } from './filterExtractor';
 import type { CalculatedField, ExtractResult, Parameter } from './types';
 import type {
@@ -241,6 +241,8 @@ interface ActionEntry {
 }
 interface DataEntry {
   caption: string;
+  /** Internal name of the data source, when a sheet of the dashboard gives one. It tells two data sources of one caption apart. */
+  name: string | null;
   id: string;
   model: DatasourceModel | null;
   /** The filters the data source stores itself: data source filters and extract filters. */
@@ -334,6 +336,20 @@ export function tableNamer(model: DataModel): (datasource: DatasourceKey) => (id
 /** Internal name of the data source a stored field reference names, or null when it names none. */
 function refDatasourceName(ref: FieldRef): string | null {
   return parseFieldRef(ref.raw).datasource;
+}
+
+/**
+ * The data sources a sheet reads, in the order of its captions: by internal name where the sheet gives
+ * one, and by caption alone where it gives none.
+ */
+function sheetSources(spec: WorksheetSpec): Array<{ name: string | null; caption: string }> {
+  const out: Array<{ name: string | null; caption: string }> = [];
+  for (const caption of spec.datasources) {
+    const named = spec.datasourceInternalNames.filter((d) => d.caption === caption);
+    if (named.length === 0) out.push({ name: null, caption });
+    else out.push(...named);
+  }
+  return out;
 }
 
 /**
@@ -680,10 +696,13 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
     for (const n of specPlainNames(spec)) addName(n, null);
     for (const f of spec.filters) addFilterCalc(f, ds);
   }
-  // A filter a data source stores can be on a calculation. Every chart of that data source is cut by it,
-  // so its formula belongs to the dashboard as well.
   const modelOf = (caption: string): DatasourceModel | null =>
     input.dataModel.datasources.find((d) => d.label === caption) ?? input.dataModel.datasources.find((d) => d.name === caption) ?? null;
+  const modelByName = new Map<string, DatasourceModel>();
+  for (const d of input.dataModel.datasources) {
+    const key = internalDatasourceName(d.name);
+    if (!modelByName.has(key)) modelByName.set(key, d);
+  }
   // The filters each data source stores, looked up by its internal name and by its caption. Built once: a
   // dashboard can read many data sources and a file can store many such filters.
   const storedByName = new Map<string, WorkbookFilter[]>();
@@ -699,21 +718,35 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
       else map.set(key, [f]);
     }
   }
-  // By internal name when the data model has the data source: two data sources can carry one caption, and
-  // a filter that another data source stores is not listed under this one. By caption only when the data
-  // model does not have a data source of that caption.
-  const storedOf = (caption: string, model: DatasourceModel | null): WorkbookFilter[] =>
-    (model ? storedByName.get(model.name) : storedByCaption.get(caption)) ?? [];
-  const storedSeen = new Set<string>();
+  // The data sources the dashboard's sheets read, each once. A sheet names a data source by its internal
+  // name: two data sources can carry one caption, each is an entry of its own, and a filter that the
+  // other one stores is not listed under this one. A data source a sheet gives no internal name for is
+  // known by its caption: its model is the first data source of that caption, and its stored filters are
+  // those of that model, or those of the caption when the data model has no such data source.
+  // When another sheet of the dashboard gives an internal name for that caption, the data source is that
+  // one, the first such name in the order of the sheets, and not an entry of its own.
+  const nameOfCaption = new Map<string, string>();
+  for (const w of dash.worksheets) {
+    for (const d of specs.get(w)?.datasourceInternalNames ?? []) if (!nameOfCaption.has(d.caption)) nameOfCaption.set(d.caption, d.name);
+  }
+  const sources: Array<Omit<DataEntry, 'id'>> = [];
+  const sourceSeen = new Set<string>();
   for (const w of dash.worksheets) {
     const spec = specs.get(w);
     if (!spec) continue;
-    for (const caption of spec.datasources) {
-      if (storedSeen.has(caption) || caption.toLowerCase() === 'parameters') continue;
-      storedSeen.add(caption);
-      for (const f of storedOf(caption, modelOf(caption))) addFilterCalc(listEntrySpec(f), caption);
+    for (const given of sheetSources(spec)) {
+      const s = given.name == null && nameOfCaption.has(given.caption) ? { name: nameOfCaption.get(given.caption) as string, caption: given.caption } : given;
+      const key = s.name != null ? `name\u0000${s.name}` : `caption\u0000${s.caption}`;
+      if (sourceSeen.has(key) || s.caption.toLowerCase() === 'parameters') continue;
+      sourceSeen.add(key);
+      const model = s.name != null ? modelByName.get(s.name) ?? null : modelOf(s.caption);
+      const stored = (s.name != null ? storedByName.get(s.name) : model ? storedByName.get(internalDatasourceName(model.name)) : storedByCaption.get(s.caption)) ?? [];
+      sources.push({ ...s, model, stored });
     }
   }
+  // A filter a data source stores can be on a calculation. Every chart of that data source is cut by it,
+  // so its formula belongs to the dashboard as well.
+  for (const s of sources) for (const f of s.stored) addFilterCalc(listEntrySpec(f), s.caption);
   for (const o of dash.objects) if (o.kind === 'filter') addName(o.field ?? o.label, null);
   // A calculation that shows or hides a zone is part of the dashboard, even when no sheet reads it.
   const rules = collectRules(dash, objectsInOrder);
@@ -783,25 +816,17 @@ function makePlan(input: BriefInput, dashboardName: string): Plan {
 
   // Data sources the worksheets read.
   const data: DataEntry[] = [];
-  const seen = new Set<string>();
-  for (const w of dash.worksheets) {
-    const spec = specs.get(w);
-    if (!spec) continue;
-    for (const caption of spec.datasources) {
-      if (seen.has(caption) || caption.toLowerCase() === 'parameters') continue;
-      seen.add(caption);
-      const model = modelOf(caption);
-      const id = uniqueId('data-' + (slugify(caption) || 'source'), used);
-      data.push({ caption, id, model, stored: storedOf(caption, model) });
-      items.push({
-        id,
-        kind: 'datasource',
-        label: caption,
-        evidence: 'name',
-        required: true,
-        detail: model ? (model.published ? 'published data source' : null) : 'not described in the data model',
-      });
-    }
+  for (const s of sources) {
+    const id = uniqueId('data-' + (slugify(s.caption) || 'source'), used);
+    data.push({ ...s, id });
+    items.push({
+      id,
+      kind: 'datasource',
+      label: s.caption,
+      evidence: 'name',
+      required: true,
+      detail: s.model ? (s.model.published ? 'published data source' : null) : 'not described in the data model',
+    });
   }
 
   const containers = new Map<string, LayoutContainer>();
@@ -1293,7 +1318,7 @@ function memberList(f: WorksheetFilterSpec): string {
   for (const m of f.members) {
     if (shown.length >= MAX_BRIEF_MEMBERS) break;
     const c = codeMax(m, 80);
-    if (shown.length > 0 && used + c.length > MAX_BRIEF_MEMBER_CHARS) break;
+    if (used + c.length > MAX_BRIEF_MEMBER_CHARS) break;
     shown.push(c);
     used += c.length + 2;
   }
@@ -1306,9 +1331,9 @@ function memberList(f: WorksheetFilterSpec): string {
     const lead = `the file also lists ${stored} member${stored === 1 ? '' : 's'} in this filter${f.exclude ? ', stored as excluded' : ''}`;
     return shown.length === stored ? `${lead}: ${list}` : `${lead}, the first ${shown.length}: ${list}; the list_filters tool has ${held === stored ? 'the rest' : `${held} of them`}`;
   }
-  return shown.length === held && held === stored
-    ? `all ${held}: ${list}`
-    : `the first ${shown.length} of the ${held} the reader lists: ${list}; the list_filters tool has the rest`;
+  if (shown.length < held) return `the first ${shown.length} of the ${held} the reader lists: ${list}; the list_filters tool has the rest`;
+  // Every member the reader holds is here. The file can still store more than the reader holds.
+  return held === stored ? `all ${held}: ${list}` : `the ${held} the reader lists: ${list}`;
 }
 
 /** A filter's saved facts, on one line. The reader's own sentence comes first; the old fields fill in when it has none. */
@@ -1488,6 +1513,13 @@ function sectionCharts(plan: Plan): string[] {
     if (spec.caption) lines.push(`- Caption: ${txtMax(spec.caption, TEXT_CLIP)}`);
     if (spec.titleInserts && spec.titleInserts.length > 0) lines.push(`- Title and caption inserts, filled in by Tableau: ${limited(spec.titleInserts.map(code), 10)}`);
     if (spec.fit) lines.push(`- Fit: ${txt(spec.fit)}`);
+    // Two data sources of the dashboard under one caption: say which of them this chart reads.
+    const twins = sheetSources(spec)
+      .map((s) => (s.name != null ? plan.data.find((d) => d.name === s.name) : undefined))
+      .filter((d): d is DataEntry => d != null && plan.data.some((o) => o !== d && o.caption === d.caption));
+    if (twins.length > 0) {
+      lines.push(`- Data source: ${twins.map((d) => `${code(d.id)} (internal name ${code(d.name ?? '')})`).join(', ')}. Another data source of this dashboard carries the same caption.`);
+    }
     // The note on the filters a data source stores points at the filter list. Here they are in the Data section.
     for (const n of spec.notes) lines.push(`- Note: ${txtMax(n.replace(STORED_FILTERS_WHERE, 'The Data section of this brief lists them.'), 400)}`);
     lines.push('');
@@ -2201,7 +2233,7 @@ function sourceColumns(entry: DataEntry, input: BriefInput): DataColumn[] {
 }
 
 /**
- * The columns the dashboard reads, per data source caption, in order of first
+ * The columns the dashboard reads, per data source entry (by its id), in order of first
  * use. A column counts when a sheet on the dashboard uses it on a shelf, on the
  * marks card, in a filter (also one stored for the whole data source), in a
  * sort, a reference line or Measure Values, or when a calculation the dashboard
@@ -2229,13 +2261,22 @@ function columnsRead(plan: Plan, input: BriefInput): Map<string, ColumnUse[]> {
     }
     return { entry, byCaption, byName, notPlain };
   });
-  const entryFor = (caption: string | null): (typeof lookups)[number] | null => {
+  // The internal name a field reference gives, in the form a data source entry carries it.
+  const refEntryName = (ref: FieldRef): string | null => {
+    const name = refDatasourceName(ref);
+    return name == null ? null : internalDatasourceName(name);
+  };
+  // By caption. Where two data sources of the dashboard carry it, the internal name a field reference
+  // gives decides, then the data sources of the sheet itself, then the first.
+  const entryFor = (caption: string | null, name: string | null = null, own: typeof lookups = []): (typeof lookups)[number] | null => {
     if (caption == null) return null;
-    return lookups.find((l) => l.entry.caption === caption || l.entry.model?.name === caption || l.entry.model?.label === caption) ?? null;
+    const hits = lookups.filter((l) => l.entry.caption === caption || l.entry.model?.name === caption || l.entry.model?.label === caption);
+    if (hits.length < 2) return hits[0] ?? null;
+    return (name != null ? hits.find((l) => l.entry.name === name) : undefined) ?? hits.find((l) => own.includes(l)) ?? hits[0];
   };
   const put = (entry: DataEntry, use: ColumnUse): void => {
-    const per = out.get(entry.caption) ?? new Map<string, ColumnUse>();
-    out.set(entry.caption, per);
+    const per = out.get(entry.id) ?? new Map<string, ColumnUse>();
+    out.set(entry.id, per);
     const key = `${use.table ?? ''}\u0000${use.name}`;
     const prev = per.get(key);
     if (!prev) per.set(key, use);
@@ -2280,21 +2321,24 @@ function columnsRead(plan: Plan, input: BriefInput): Map<string, ColumnUse[]> {
     }
     return hit;
   };
-  const sheetEntries = (spec: WorksheetSpec): typeof lookups => spec.datasources.map(entryFor).filter((l): l is (typeof lookups)[number] => l != null);
+  const sheetEntries = (spec: WorksheetSpec): typeof lookups =>
+    sheetSources(spec)
+      .map((s) => entryFor(s.caption, s.name))
+      .filter((l): l is (typeof lookups)[number] => l != null);
   for (const w of plan.dash.worksheets) {
     const spec = plan.specs.get(w);
     if (!spec) continue;
     const here = sheetEntries(spec);
     for (const ref of specFieldRefs(spec)) {
       if (ref.source !== 'field' || PSEUDO_NAMES.has(ref.field)) continue;
-      const own = entryFor(ref.datasource);
+      const own = entryFor(ref.datasource, refEntryName(ref), here);
       const from = own ? [own] : here;
       if (addName(ref.field, from, ref) || from.length === 0 || from.some((l) => l.notPlain.has(ref.field))) continue;
       // The data source does not list it: keep what the shelf says, and say the rest is not stored.
       put(from[0].entry, { caption: null, name: ref.field, remoteName: null, table: null, type: ref.dataType, role: ref.role, aliases: [], direct: true, viaFilter: [], viaSort: [] });
     }
     for (const f of spec.filters) {
-      const scoped = f.scopeDatasource ? entryFor(f.scopeDatasource) : null;
+      const scoped = f.scopeDatasource ? entryFor(f.scopeDatasource, null, here) : null;
       addName(f.field, scoped ? [scoped] : here);
     }
     for (const n of specPlainNames(spec)) {
@@ -2312,7 +2356,7 @@ function columnsRead(plan: Plan, input: BriefInput): Map<string, ColumnUse[]> {
     const here = sheetEntries(spec);
     for (const { ref, via } of specExtraRefs(spec)) {
       if (ref.source !== 'field' || PSEUDO_NAMES.has(ref.field)) continue;
-      const own = entryFor(ref.datasource);
+      const own = entryFor(ref.datasource, refEntryName(ref), here);
       const from = own ? [own] : here;
       const mark = { kind: via, sheet: w };
       if (addName(ref.field, from, ref, mark) || from.length === 0 || from.some((l) => l.notPlain.has(ref.field))) continue;
@@ -2341,7 +2385,7 @@ function columnsRead(plan: Plan, input: BriefInput): Map<string, ColumnUse[]> {
     for (const ing of c.field.ingredients) addName(ing, from);
   }
   const result = new Map<string, ColumnUse[]>();
-  for (const [caption, per] of out) result.set(caption, [...per.values()]);
+  for (const [id, per] of out) result.set(id, [...per.values()]);
   return result;
 }
 
@@ -2432,6 +2476,12 @@ function sectionData(plan: Plan, input: BriefInput): string[] {
   for (const d of plan.data) {
     lines.push(`### ${code(d.id)}: ${txt(d.caption)}`, '');
     const m = d.model;
+    // Two data sources of the dashboard under one caption: the internal name is what tells them apart.
+    if (d.name != null && plan.data.some((o) => o !== d && o.caption === d.caption)) {
+      lines.push(
+        `- Internal name: ${code(d.name)}. Another data source of this dashboard carries the same caption. Custom SQL and calculations are matched by caption, so they can belong to either.`,
+      );
+    }
     const queries = (input.sql?.custom_sql ?? []).filter((q) => q.datasource === d.caption || (m != null && (q.datasource === m.name || q.datasource === m.label)));
     if (!m) {
       lines.push('- No model details were read for this data source.');
@@ -2463,7 +2513,7 @@ function sectionData(plan: Plan, input: BriefInput): string[] {
     }
     lines.push(...storedFilterLines(d.stored));
     lines.push('');
-    const cols = columns.get(d.caption) ?? [];
+    const cols = columns.get(d.id) ?? [];
     if (cols.length > 0) {
       lines.push('Columns this dashboard reads:', '');
       const rows = cols.slice(0, MAX_COLUMNS).map((c) => [

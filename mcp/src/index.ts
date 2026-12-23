@@ -1209,6 +1209,7 @@ function specJson(s: WorksheetSpec) {
     title: s.title,
     caption: s.caption,
     datasources: s.datasources,
+    datasourceInternalNames: s.datasourceInternalNames,
     mark: s.mark,
     rows: s.rows,
     columns: s.cols,
@@ -1294,7 +1295,7 @@ server.registerTool(
     title: 'Get how a chart is built',
     annotations: { readOnlyHint: true, openWorldHint: false },
     description:
-      'How a worksheet (chart) is built: mark type, what is on rows and columns, the color, size, label, detail and tooltip encodings, sorts, filters, reference lines, and an inferred chart type with its confidence. Give worksheet for one sheet, dashboard for every sheet on that dashboard in reading order, or neither for a summary row per worksheet. For a dashboard, a filter that more than one of its sheets carries is listed once under the top-level sharedFilters, and each sheet names it by id in its own sharedFilters list. The chart type is inferred, especially when the mark type is Automatic. A note says so when the data source of the sheet stores filters of its own (data source filters and extract filters): they are not in the filters of the sheet, and list_filters has them. Colors, fonts, number formats and tooltip text are not covered. ' + NULLS_NOTICE + ' ' + DATA_NOTICE,
+      'How a worksheet (chart) is built: mark type, what is on rows and columns, the color, size, label, detail and tooltip encodings, sorts, filters, reference lines, and an inferred chart type with its confidence. Give worksheet for one sheet, dashboard for every sheet on that dashboard in reading order, or neither for a summary row per worksheet. For a dashboard, a filter that more than one of its sheets carries is listed once under the top-level sharedFilters, and each sheet names it by id in its own sharedFilters list. The chart type is inferred, especially when the mark type is Automatic. A note says so when the data source of the sheet stores filters of its own (data source filters and extract filters): they are not in the filters of the sheet, and list_filters has them. datasources has the captions of the data sources a sheet reads, and datasourceInternalNames has the internal name of each, which is the name storedOn of a filter gives and which tells two data sources of one caption apart. Colors, fonts, number formats and tooltip text are not covered. ' + NULLS_NOTICE + ' ' + DATA_NOTICE,
     inputSchema: {
       path: pathArg,
       worksheet: z.string().optional().describe('Worksheet name.'),

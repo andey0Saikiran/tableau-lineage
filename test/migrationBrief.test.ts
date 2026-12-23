@@ -288,6 +288,7 @@ function specOf(name: string, over: Partial<WorksheetSpec> = {}): WorksheetSpec 
     title: null,
     caption: null,
     datasources: [],
+    datasourceInternalNames: [],
     rows: { expression: '', fields: [] },
     cols: { expression: '', fields: [] },
     panes: [{ id: null, mark: 'Bar', encodings: [], xAxisName: null, yAxisName: null, referenceLines: [] }],
@@ -1091,6 +1092,80 @@ describe('columns this dashboard reads', () => {
     ]);
   });
 
+  it('puts a filter set to all sheets of a data source under the data source of its sheet, when two carry the caption', () => {
+    // Two data sources called Sales. Sheet A reads the first and sheet B the second; B carries a filter on Zone
+    // that is set to all sheets of its data source, which the filter names by caption only.
+    const one = modelOf('Sales', { name: 'federated.one', columns: [dataCol('region', { caption: 'Region' }), dataCol('zone', { caption: 'Zone' })] });
+    const two = modelOf('Sales', { name: 'federated.two', columns: [dataCol('zone', { caption: 'Zone' }), dataCol('store', { caption: 'Store' })] });
+    const input = inputOf([box('A', 0, 0, 500, 300), box('B', 500, 0, 500, 300)], {
+      dataModel: { datasources: [one, two] },
+      specs: [
+        specOf('A', { datasources: ['Sales'], datasourceInternalNames: [{ name: 'federated.one', caption: 'Sales' }], cols: { expression: '', fields: [refOf('Region', { datasource: 'Sales', raw: '[federated.one].[none:region:nk]' })] } }),
+        specOf('B', {
+          datasources: ['Sales'],
+          datasourceInternalNames: [{ name: 'federated.two', caption: 'Sales' }],
+          cols: { expression: '', fields: [refOf('Store', { datasource: 'Sales', raw: '[federated.two].[none:store:nk]' })] },
+          filters: [{ field: 'Zone', kind: 'categorical', isContext: false, members: [], exclude: false, min: null, max: null, sharedWith: [], scope: 'datasource', scopeDatasource: 'Sales' }],
+        }),
+      ],
+    });
+    const md = buildMigrationBrief(input, 'Main').markdown;
+    const block = (id: string): string[] => {
+      const lines = md.split('\n');
+      const from = lines.findIndex((l) => l.startsWith(`### \`${id}\``));
+      const rest = lines.slice(from + 1);
+      const to = rest.findIndex((l) => l.startsWith('#'));
+      return (to < 0 ? rest : rest.slice(0, to)).filter((l) => l.startsWith('| `')).map((l) => l.split(' | ')[0]);
+    };
+    expect(block('data-sales')).toEqual(['| `Region`']);
+    expect(block('data-sales-2')).toEqual(['| `Store`', '| `Zone`']);
+  });
+
+  it('gives a sheet that names no data source the first one the other sheets name for its caption', () => {
+    // Two data sources called Sales. Sheet C comes first and gives the caption only; A names the first, B the second.
+    const one = modelOf('Sales', { name: 'federated.one', columns: [dataCol('region', { caption: 'Region' }), dataCol('extra', { caption: 'Extra' })] });
+    const two = modelOf('Sales', { name: 'federated.two', columns: [dataCol('store', { caption: 'Store' }), dataCol('extra', { caption: 'Extra' })] });
+    const input = inputOf([box('C', 0, 0, 300, 300), box('A', 300, 0, 300, 300), box('B', 600, 0, 300, 300)], {
+      dataModel: { datasources: [one, two] },
+      specs: [
+        specOf('C', { datasources: ['Sales'], cols: { expression: '', fields: [refOf('Extra', { datasource: 'Sales' })] } }),
+        specOf('A', { datasources: ['Sales'], datasourceInternalNames: [{ name: 'federated.one', caption: 'Sales' }], cols: { expression: '', fields: [refOf('Region', { datasource: 'Sales', raw: '[federated.one].[none:region:nk]' })] } }),
+        specOf('B', { datasources: ['Sales'], datasourceInternalNames: [{ name: 'federated.two', caption: 'Sales' }], cols: { expression: '', fields: [refOf('Store', { datasource: 'Sales', raw: '[federated.two].[none:store:nk]' })] } }),
+      ],
+    });
+    const lines = buildMigrationBrief(input, 'Main').markdown.split('\n');
+    const block = (id: string): string[] => {
+      const rest = lines.slice(lines.findIndex((l) => l.startsWith(`### \`${id}\``)) + 1);
+      const to = rest.findIndex((l) => l.startsWith('#'));
+      return to < 0 ? rest : rest.slice(0, to);
+    };
+    const columns = (id: string): string[] => block(id).filter((l) => l.startsWith('| `')).map((l) => l.split(' | ')[0]);
+    expect(lines.filter((l) => l.startsWith('### `data-'))).toEqual(['### `data-sales`: Sales', '### `data-sales-2`: Sales']);
+    expect(block('data-sales').find((l) => l.startsWith('- Internal name'))).toContain('`federated.one`');
+    expect(block('data-sales-2').find((l) => l.startsWith('- Internal name'))).toContain('`federated.two`');
+    expect(columns('data-sales')).toEqual(['| `Extra`', '| `Region`']);
+    expect(columns('data-sales-2')).toEqual(['| `Store`']);
+  });
+
+  it('makes one entry of a data source that one sheet names and another gives by caption only', () => {
+    const model = modelOf('Sales', { name: 'federated.one', columns: [dataCol('region', { caption: 'Region' }), dataCol('store', { caption: 'Store' })] });
+    const named = specOf('A', { datasources: ['Sales'], datasourceInternalNames: [{ name: 'federated.one', caption: 'Sales' }], cols: { expression: '', fields: [refOf('Region')] } });
+    const byCaption = specOf('B', { datasources: ['Sales'], cols: { expression: '', fields: [refOf('Store')] } });
+    for (const order of [
+      [box('A', 0, 0, 500, 300), box('B', 500, 0, 500, 300)],
+      [box('B', 0, 0, 500, 300), box('A', 500, 0, 500, 300)],
+    ]) {
+      const md = buildMigrationBrief(inputOf(order, { dataModel: { datasources: [model] }, specs: [named, byCaption] }), 'Main').markdown;
+      expect(md.split('\n').filter((l) => l.startsWith('### `data-'))).toEqual(['### `data-sales`: Sales']);
+      // Both columns are in the one table, in the order the sheets are read.
+      expect(colRows(md).map((l) => l.split(' | ')[0]).sort()).toEqual(['| `Region`', '| `Store`']);
+      expect(md).not.toContain('Internal name');
+    }
+    // The same when the data model has no such data source: still one entry, under the name the sheet gives.
+    const bare = buildMigrationBrief(inputOf([box('B', 0, 0, 500, 300), box('A', 500, 0, 500, 300)], { dataModel: { datasources: [] }, specs: [named, byCaption] }), 'Main').markdown;
+    expect(bare.split('\n').filter((l) => l.startsWith('### `data-'))).toEqual(['### `data-sales`: Sales']);
+  });
+
   it('marks a name that is not a remote name as local, and says what that means', () => {
     const input = base([dataCol('Local Col', { table: 'T' })], { cols: { expression: '', fields: [refOf('Local Col')] } });
     const md = buildMigrationBrief(input, 'Main').markdown;
@@ -1800,6 +1875,8 @@ describe('filter counts and saved selections', () => {
     // Eighty characters of the member, the mark that it was cut, and the two backticks.
     for (const s of shown) expect(s).toMatch(/^`\d+-x{70,80}\S{0,3}`$/);
     expect(Math.max(...shown.map((s) => s.length))).toBeLessThanOrEqual(86);
+    // The first member, cut at eighty characters.
+    expect(shown[0]).toBe('`0-' + 'x'.repeat(78) + '...`');
     expect(longLine.length).toBeLessThan(2600);
   });
 
@@ -1821,6 +1898,26 @@ describe('filter counts and saved selections', () => {
     expect(cut).toContain('; the list_filters tool has 500 of them; the workbook stores 505 members and the reader lists 500 of them');
     // A rule with no member listed says the rule only.
     expect(chartLine({ topN, summary: 'keeps the top 10 by SUM([Sales]), order DESC' })).toBe('- Filter on `City`: categorical; keeps the top 10 by SUM(\\[Sales\\]), order DESC');
+  });
+
+  it('treats a relative date and a range of members with one end as rules as well', () => {
+    const relativeDate = { period: 'month', firstPeriod: '-2', lastPeriod: '0' } as WorksheetFilterSpec['relativeDate'];
+    expect(chartLine({ members: ['a', 'b'], relativeDate, summary: 'keeps the last 3 months' })).toBe('- Filter on `City`: categorical; keeps the last 3 months; the file also lists 2 members in this filter: `a`, `b`');
+    expect(chartLine({ members: ['a', 'b'], rangeTo: 'c', summary: 'keeps members up to c' })).toBe('- Filter on `City`: categorical; keeps members up to c; the file also lists 2 members in this filter: `a`, `b`');
+    expect(chartLine({ members: ['a', 'b'], rangeFrom: 'a', summary: 'keeps members from a' })).toBe('- Filter on `City`: categorical; keeps members from a; the file also lists 2 members in this filter: `a`, `b`');
+  });
+
+  it('does not say that all members are listed when the file stores more than the reader holds', () => {
+    // Six members held of the eight the file stores. Every member the reader holds is shown, and the line says that much.
+    const six = ['a', 'b', 'c', 'd', 'e', 'f'];
+    expect(chartLine({ members: six, memberCount: 8, membersCut: true, summary: 'keeps 8 members: a, b, c, d, e, and 3 more' })).toBe(
+      '- Filter on `City`: categorical; keeps 8 members: a, b, c, d, e, and 3 more; the 6 the reader lists: `a`, `b`, `c`, `d`, `e`, `f`; the workbook stores 8 members and the reader lists 6 of them',
+    );
+    // Beside a rule the count is the file's, and the line says how many of them the filter list has.
+    const topN = { count: '10', end: 'top', by: 'SUM([Sales])', direction: 'DESC' } as WorksheetFilterSpec['topN'];
+    expect(chartLine({ members: six, memberCount: 8, membersCut: true, topN, summary: 'keeps the top 10 by SUM([Sales]), order DESC' })).toContain(
+      '; the file also lists 8 members in this filter, the first 6: `a`, `b`, `c`, `d`, `e`, `f`; the list_filters tool has 6 of them; the workbook stores 8 members and the reader lists 6 of them',
+    );
   });
 
   it('keeps a member that holds line breaks and Markdown inside its code span', () => {

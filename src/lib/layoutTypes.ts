@@ -798,6 +798,12 @@ export interface WorksheetSpec {
   caption: string | null;
   /** Captions of the data sources the sheet reads. */
   datasources: string[];
+  /**
+   * The same data sources by the internal name the file gives each, with its caption. Two data sources
+   * can carry one caption, and the internal name tells them apart. It is the name `storedOn.datasource`
+   * of a filter gives. A data source the sheet lists without a name is not in this list.
+   */
+  datasourceInternalNames: Array<{ name: string; caption: string }>;
   rows: ShelfSpec;
   cols: ShelfSpec;
   panes: PaneSpec[];

@@ -9,7 +9,7 @@
 // from the file says so in its note or reason.
 
 import { readTwbXml } from './extractor';
-import { MAX_FILTER_MEMBERS, extractFiltersFromXml, unescapeMemberRef, type WorkbookFilter } from './filterExtractor';
+import { MAX_FILTER_MEMBERS, extractFiltersFromXml, internalDatasourceName, unescapeMemberRef, type WorkbookFilter } from './filterExtractor';
 import { filterExcludes, filtersBySheet, readSheetFilters } from './sheetFilters';
 import { canBeSheetZone } from './layoutCore';
 import {
@@ -562,6 +562,26 @@ function readDatasources(view: Element | null, index: FieldIndex): string[] {
 }
 
 /**
+ * The data sources of the sheet's view by internal name, each once, with the caption the sheet shows
+ * for it. `readDatasources` keeps one line per caption; this list keeps one per data source.
+ */
+function readDatasourceNames(view: Element | null, index: FieldIndex): Array<{ name: string; caption: string }> {
+  const out: Array<{ name: string; caption: string }> = [];
+  const list = view ? firstChild(view, 'datasources') : null;
+  if (!list) return out;
+  const seen = new Set<string>();
+  for (const d of childElements(list, 'datasource')) {
+    const raw = attr(d, 'name') || '';
+    const name = internalDatasourceName(raw);
+    const caption = attr(d, 'caption') || index.datasources.get(raw)?.label || raw;
+    if (!name || seen.has(name) || out.length >= MAX_DATASOURCES) continue;
+    seen.add(name);
+    out.push({ name, caption: clip(caption) });
+  }
+  return out;
+}
+
+/**
  * The dashboards that place each worksheet, read once per document (a worksheet that asked for its own
  * answer would walk every dashboard, which is quadratic in the sheets). Filter and legend zones also
  * carry the sheet name, so a zone counts only when its type can be a worksheet's: none in most files,
@@ -876,7 +896,10 @@ function storedFilterNotes(view: Element | null, index: FieldIndex, storedOn: Ma
   const seen = new Set<string>();
   let left = 0;
   for (const d of childElements(list, 'datasource')) {
-    const name = attr(d, 'name') || '';
+    const raw = attr(d, 'name') || '';
+    // The name the stored filters carry: `storedOn.datasource` of a filter.
+    const name = internalDatasourceName(raw);
+    // A sheet can list a data source twice. It gets one note and takes one of the four places.
     if (seen.has(name)) continue;
     seen.add(name);
     const facts = storedOn.get(name);
@@ -885,7 +908,7 @@ function storedFilterNotes(view: Element | null, index: FieldIndex, storedOn: Ma
       left++;
       continue;
     }
-    const label = attr(d, 'caption') || index.datasources.get(name)?.label || name;
+    const label = attr(d, 'caption') || index.datasources.get(raw)?.label || name;
     const { onSource, inExtract } = facts;
     const kinds = [
       onSource > 0 ? `${onSource} data source filter${onSource === 1 ? '' : 's'}` : '',
@@ -978,6 +1001,7 @@ function readWorksheet(ws: Element, index: FieldIndex, doc: DocumentLookups): Wo
     title,
     caption,
     datasources: readDatasources(view, index),
+    datasourceInternalNames: readDatasourceNames(view, index),
     rows,
     cols,
     panes,

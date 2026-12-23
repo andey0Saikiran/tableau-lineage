@@ -255,7 +255,7 @@ describe('FAQ and page head', () => {
   });
   it('is a light-only page and the sitemap date is current', () => {
     expect(read('index.html')).toContain('<meta name="color-scheme" content="light" />');
-    expect(read('public/sitemap.xml')).toContain('<lastmod>2026-12-22</lastmod>');
+    expect(read('public/sitemap.xml')).toContain('<lastmod>2026-12-23</lastmod>');
   });
 });
 
